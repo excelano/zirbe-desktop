@@ -294,9 +294,19 @@ mod tests {
         assert_eq!(data.format, super::FORMAT);
     }
 
+    fn old_message(uid: u32) -> String {
+        format!(
+            r#"{{"folder":"Inbox","uid":{uid},"message_id":"<{uid}@x>","in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"Hi","date":"2026-11-09T12:00:00Z","text":"","attachments":[],"seen":true,"partial":false,"invite":{{"method":"REQUEST","summary":"Lunch","start":{{"value":"20261116T170000Z","zone":null}},"end":null,"location":"","organizer":"Ana","join":null,"sequence":0,"cancelled":false,"answer":null,"ics":""}}}}"#
+        )
+    }
+
     #[test]
     fn an_older_cache_format_loads_empty() {
-        let json = r#"{"format":5,"inbox":{"name":"INBOX","uid_validity":1,"messages":{"1":{"folder":"Inbox","uid":1,"message_id":"<1@x>","in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"Hi","date":"2026-11-09T12:00:00Z","text":"","attachments":[],"seen":true,"partial":false,"invite":{"method":"REQUEST","summary":"Lunch","start":{"value":"20261116T170000Z","zone":null},"end":null,"location":"","organizer":"Ana","join":null,"sequence":0,"cancelled":false,"answer":null,"ics":""}}}}}"#;
+        let json = format!(
+            r#"{{"format":5,"inbox":{{"name":"INBOX","uid_validity":1,"messages":{{"1":{}}}}},"unfiled":[{}],"pinned":["hike"],"unsent":[{{"message_id":"<u@x>","raw":"Subject: Hi"}}],"transcripts":{{"<t@x>":"noon"}}}}"#,
+            old_message(1),
+            old_message(0)
+        );
         let path =
             std::env::temp_dir().join(format!("zirbe-format-test-{}.json", std::process::id()));
         std::fs::write(&path, json).expect("a written cache");
@@ -305,6 +315,45 @@ mod tests {
         assert!(data.inbox.messages.is_empty());
         assert_eq!(data.inbox.uid_validity, 0);
         assert_eq!(data.format, super::FORMAT);
+        assert!(data.pinned.contains("hike"));
+        assert_eq!(data.unsent.len(), 1);
+        assert_eq!(
+            data.transcripts.get("<t@x>").map(String::as_str),
+            Some("noon")
+        );
+        assert_eq!(data.unfiled.len(), 1);
+        assert!(data.unfiled[0].invite.is_none());
+    }
+
+    #[test]
+    fn an_invitation_survives_saving_and_loading() {
+        use crate::zone::Moment;
+        use chrono::{NaiveDate, TimeZone, Utc};
+        let day = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap();
+        let invite = crate::model::Invite {
+            uid: "a".into(),
+            recurrence_id: Some(Moment::Day(day)),
+            start: Some(Moment::At(
+                Utc.with_ymd_and_hms(2026, 11, 16, 1, 0, 0).unwrap(),
+            )),
+            end: Some(Moment::Floating(day.and_hms_opt(19, 0, 0).unwrap())),
+            more_events: 2,
+            ..Default::default()
+        };
+        let mut message: crate::model::Message =
+            serde_json::from_str(&old_message(0)).expect("a message");
+        message.invite = Some(invite.clone());
+        let data = AccountData {
+            format: super::FORMAT,
+            unfiled: vec![message],
+            ..Default::default()
+        };
+        let path =
+            std::env::temp_dir().join(format!("zirbe-invite-test-{}.json", std::process::id()));
+        super::save_data(&path, &data, &mut None).expect("a saved cache");
+        let loaded = load_data(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(loaded.unfiled[0].invite, Some(invite));
     }
 
     #[test]

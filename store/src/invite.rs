@@ -161,6 +161,7 @@ pub(crate) fn parse(ics: &str) -> Option<Invite> {
     let mut events: Vec<Vec<String>> = Vec::new();
     let mut in_zone = false;
     let mut event: Option<Vec<String>> = None;
+    let mut nested = 0usize;
     for raw in unfold(ics) {
         let Some(line) = split(&raw) else {
             continue;
@@ -170,7 +171,10 @@ pub(crate) fn parse(ics: &str) -> Option<Invite> {
             line.value.trim().to_ascii_uppercase().as_str(),
         ) {
             ("BEGIN", "VEVENT") if event.is_none() => event = Some(Vec::new()),
-            ("END", "VEVENT") => events.extend(event.take()),
+            ("END", "VEVENT") if nested == 0 => events.extend(event.take()),
+            ("BEGIN", _) if event.is_some() => nested += 1,
+            ("END", _) if event.is_some() => nested = nested.saturating_sub(1),
+            _ if nested > 0 => {}
             ("BEGIN", "VTIMEZONE") if event.is_none() => {
                 in_zone = true;
                 zone_lines.push(raw);
@@ -319,6 +323,17 @@ mod tests {
                 Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap()
             ))
         );
+    }
+
+    #[test]
+    fn an_alarm_inside_the_event_adds_nothing() {
+        let ics = event(
+            "BEGIN:VEVENT\nUID:a\nSUMMARY:Real\nATTENDEE:mailto:ana@example.com\nBEGIN:VALARM\nACTION:EMAIL\nSUMMARY:Reminder\nATTENDEE:mailto:alarm@example.com\nEND:VALARM\nLOCATION:Room 4\nEND:VEVENT\n",
+        );
+        let invite = parse(&ics).expect("an invite");
+        assert_eq!(invite.summary, "Real");
+        assert_eq!(invite.attendees.len(), 1);
+        assert_eq!(invite.location, "Room 4");
     }
 
     #[test]

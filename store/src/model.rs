@@ -195,7 +195,7 @@ pub struct Message {
     pub flagged: bool,
     #[serde(default)]
     pub reaction: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "readable_invite")]
     pub invite: Option<Invite>,
     #[serde(default)]
     pub waiting: bool,
@@ -205,11 +205,11 @@ pub struct Message {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Method {
-    #[default]
     Request,
     Cancel,
     Reply,
     Counter,
+    #[default]
     Publish,
 }
 
@@ -237,6 +237,13 @@ pub struct Invite {
     pub cancelled: bool,
     pub more_events: usize,
     pub ics: String,
+}
+
+fn readable_invite<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Invite>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 impl Invite {
