@@ -186,6 +186,7 @@ mod tests {
             reaction: None,
             invite: None,
             waiting: false,
+            card: None,
             kinds: Vec::new(),
         }
     }

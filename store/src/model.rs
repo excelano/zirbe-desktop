@@ -201,6 +201,29 @@ pub struct Message {
     pub waiting: bool,
     #[serde(default)]
     pub kinds: Vec<Kind>,
+    #[serde(skip)]
+    pub card: Option<Card>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub title: String,
+    pub state: CardState,
+    pub mine: Option<MyAnswer>,
+    pub invited_as: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardState {
+    Live,
+    Replaced,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MyAnswer {
+    pub answer: String,
+    pub address: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -121,6 +121,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         reaction: content::reaction(&headers),
         invite: invite.or_else(|| content::invite(&headers)),
         waiting: false,
+        card: None,
         kinds: kinds::classify(&facts),
     })
 }

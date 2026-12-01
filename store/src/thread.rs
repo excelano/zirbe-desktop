@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::calendar;
 use crate::model::{Account, Alert, Conversation, Copy, List, Message, Method, Person};
 use crate::subject;
 
@@ -512,13 +513,15 @@ fn conversation(
     }
     let unread = own.iter().filter(|message| !message.seen).count();
     let starts_with_context = context.is_some();
+    let mut messages: Vec<Message> = context.into_iter().chain(own).collect();
+    calendar::mark(&mut messages, me);
     Conversation {
         key,
         account: me.key(),
         title,
         list: None,
         members,
-        messages: context.into_iter().chain(own).collect(),
+        messages,
         starts_with_context,
         unread,
         in_inbox,
@@ -579,6 +582,7 @@ pub(crate) mod tests {
             reaction: None,
             invite: None,
             waiting: false,
+            card: None,
             kinds: Vec::new(),
         }
     }

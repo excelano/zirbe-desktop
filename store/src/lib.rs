@@ -5,6 +5,7 @@
 
 mod actions;
 mod cache;
+mod calendar;
 mod compose;
 mod content;
 mod email;
@@ -128,8 +129,9 @@ use tokio::sync::mpsc;
 pub use compose::{parse_people, reaction, reply};
 pub use kinds::{Kind, is_audio, is_video};
 pub use model::{
-    Account, Alert, Arrival, Attendee, COLOURS, Change, Conversation, Copy, Draft, FolderInfo,
-    INBOX, Invite, Message, Method, Original, Outgoing, Person, Role, Scope, Status,
+    Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,
+    FolderInfo, INBOX, Invite, Message, Method, MyAnswer, Original, Outgoing, Person, Role, Scope,
+    Status,
 };
 pub use presets::{Preset, for_address};
 pub use search::Query;

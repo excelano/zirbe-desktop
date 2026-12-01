@@ -3690,6 +3690,7 @@ mod tests {
             reaction: None,
             invite: None,
             waiting: false,
+            card: None,
             kinds: kinds.to_vec(),
         }
     }
