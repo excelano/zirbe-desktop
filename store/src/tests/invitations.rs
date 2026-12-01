@@ -3,10 +3,10 @@
 
 use std::path::Path;
 
-use super::fake::{Fake, SENT};
+use super::fake::{DRAFTS, Fake, SENT, TRASH};
 use super::harness::Harness;
 use super::worker::{ME, signed_in};
-use crate::{Card, CardState, INBOX, Moment, MyAnswer, Scope};
+use crate::{Card, CardState, INBOX, MailSource, Moment, MyAnswer, Scope};
 
 fn fixture(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -227,4 +227,31 @@ fn a_published_sign_up_slot_shows_as_a_live_card() {
     assert_eq!(slot.start, at("2027-01-09T13:30:00Z"));
     assert_eq!(slot.card.state, CardState::Live);
     assert_eq!(slot.card.mine, None);
+}
+
+#[test]
+fn an_answer_counts_once_a_copy_is_filed_outside_drafts() {
+    let harness = delivered(&[
+        (INBOX, "outlook-invitation.eml"),
+        (DRAFTS, "outlook-sent-answer.eml"),
+    ]);
+    let drafts = harness.folder(DRAFTS);
+    harness.store.open(&drafts);
+    harness.settle();
+    let answered = "<x0ed7e7f708593139@example.com>";
+    assert_eq!(shown(&harness, answered).card.mine, None);
+
+    harness
+        .server
+        .deliver(TRASH, &fixture("outlook-sent-answer.eml"));
+    let trash = harness.folder(TRASH);
+    harness.store.open(&trash);
+    harness.settle();
+    assert_eq!(
+        shown(&harness, answered).card.mine,
+        Some(MyAnswer {
+            answer: "ACCEPTED".into(),
+            address: ME.into(),
+        })
+    );
 }

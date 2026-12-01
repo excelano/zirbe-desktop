@@ -117,31 +117,37 @@ series and each of its occurrences are groups of their own. Only `REQUEST`,
 compared by newness, the tuple of `SEQUENCE`, `DTSTAMP` and the message's date,
 in that order. A message without a `DTSTAMP` is read as stamped at its own
 date. Copies of one message that share a `Message-ID` are the same message,
-whatever folder holds them, and never replace one another.
+whatever folder holds them, and never replace one another. When two messages
+of a group tie on newness, the one later in the conversation's list of messages
+is the newest.
 
 The newest message of a group is Live, whatever its method, so a cancellation
 that is newest keeps its Open in Calendar button. Every earlier message of the
 group is Replaced, or Cancelled when the newest message cancels. A message
 cancels when its method is `CANCEL` or its calendar part says
 `STATUS:CANCELLED`. A cancellation of the series, one without a
-`RECURRENCE-ID`, also makes Cancelled every card of that `UID` that is
-older than it, the series' occurrences included. Across groups the comparison
+`RECURRENCE-ID`, also makes Cancelled every card of that `UID` whose group's
+newest message is older than it, the series' occurrences included, so a series
+invited again after the cancellation stays Live. Across groups the comparison
 is by `DTSTAMP` alone, or by the message's date when there is none, because
 each occurrence counts its own `SEQUENCE`. A `REPLY` or `COUNTER` card is
 always Live.
 
-A card is marked Updated when its message has a `SEQUENCE` above zero or the
-group holds an older message.
+An invitation card is marked Updated when its message has a `SEQUENCE` above zero or the
+group holds an older message. A `REPLY` or `COUNTER` card is never marked
+Updated.
 
 The user's answer appears on the Live card of an invitation. It is the newest
 by message date of the `REPLY` and `COUNTER` messages of the same group that
 are from one of the account's own addresses, its main address or an alias, are
-not held only in the Drafts folder, and have a `SEQUENCE` at least that of the
+not held only in the Drafts folder (a copy filed anywhere else counts), and have a `SEQUENCE` at least that of the
 Live invitation or are dated after it. A reply or counter from anyone else is
 never the user's answer, whoever its attendee lines list. In a qualifying
 message the answer is that of the attendee line with a participation status
 whose address the account owns, and when there is none, of the only attendee
-line with a status. The answer names the address it was given as. A Live card
+line with a status. The answer names the address of the owned attendee line, the first such in the
+calendar part when several, or the message's `From` when it took the only
+attendee line with a status. A Live card
 that cancels does not show it.
 
 When an invitation is addressed to one of the account's aliases, or to several

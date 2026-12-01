@@ -969,8 +969,17 @@ impl<S: Server> Worker<S> {
                 let data = self.data.get(&account.key())?;
                 let drafts = actions::role_folder(&data.folders, Role::Drafts);
                 let mut messages = data.messages();
+                let filed: HashSet<String> = messages
+                    .iter()
+                    .filter(|message| drafts.as_ref() != Some(&message.mailbox))
+                    .filter_map(|message| message.message_id.clone())
+                    .collect();
                 for message in &mut messages {
-                    message.in_drafts = drafts.as_ref() == Some(&message.mailbox);
+                    message.in_drafts = drafts.as_ref() == Some(&message.mailbox)
+                        && !message
+                            .message_id
+                            .as_ref()
+                            .is_some_and(|id| filed.contains(id));
                 }
                 let mut found = thread::conversations(account, &data.started, messages);
                 for conversation in &mut found {
