@@ -194,11 +194,6 @@ part() {
         quoted-printable) qp_decode <"$source" >"$text" ;;
         *) cp "$source" "$text" ;;
     esac
-    if ! [[ $media == text/* || $media == application/ics ]]; then
-        echo "warning: a $media part is left as it came" >&2
-        cat "$source"
-        return
-    fi
     if ends_with_newline "$text"; then newline=yes; fi
     if grep -q $'\r' "$text"; then crlf=yes; fi
     tr -d '\r' <"$text" >"$text.lf"
@@ -235,7 +230,29 @@ part() {
     esac
 }
 
+refuse() {
+    echo "$in: $1" >&2
+    exit 1
+}
+
+unscrubbable=$(awk '/^\001/ {
+    split(substr($0, 2), field, " ")
+    if (!(field[3] ~ /^text\// || field[3] == "application/ics") ||
+        !(field[2] ~ /^(base64|quoted-printable|7bit|8bit|binary)$/))
+        printf "part %s (%s, %s); ", field[1], field[3], field[2]
+}' "$work/skeleton")
+if [[ -n $unscrubbable ]]; then
+    refuse "cannot scrub ${unscrubbable%; }: remove or replace it by hand first"
+fi
+
 scrub "$work/skeleton"
+
+encoded=$(awk 'BEGIN { shown = "\001" } /^[A-Za-z0-9-]+:/ { name = $0; sub(/:.*/, "", name) }
+    /=\?[^?]+\?[BbQq]\?[^?]*\?=/ && name != shown { shown = name; printf "%s; ", name == "" ? "a body line" : name }' "$work/skeleton")
+if [[ -n $encoded ]]; then
+    refuse "encoded words left in ${encoded%; }: rewrite them as plain text by hand first"
+fi
+
 while IFS= read -r line; do
     if [[ $line == $'\001'* ]]; then
         read -r number coding media <<<"${line#$'\001'}"
@@ -243,13 +260,12 @@ while IFS= read -r line; do
     else
         printf '%s\n' "$line"
     fi
-done <"$work/skeleton" | sed 's/$/\r/' >"$out"
+done <"$work/skeleton" | sed 's/$/\r/' >"$work/out.eml"
 
 left=$(cat "$work/skeleton" "$work"/scrubbed* 2>/dev/null |
     grep -ohE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' |
     grep -viE '@([a-z0-9-]+\.)*example\.(com|org)$' | sort -u || true)
 if [[ -n $left ]]; then
-    echo "addresses left in $out:" >&2
-    echo "$left" >&2
-    exit 1
+    refuse "addresses left: ${left//$'\n'/ }"
 fi
+mv "$work/out.eml" "$out"

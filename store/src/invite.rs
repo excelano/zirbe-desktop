@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn an_email_parameter_is_the_address_over_mailto() {
         let ics = event(
-            "BEGIN:VEVENT\nUID:a\nORGANIZER;CN=Ana;EMAIL=Ana@Example.com:mailto:2_RELAY@imip.example.net\nATTENDEE;EMAIL=\"Bo@Example.com\";PARTSTAT=ACCEPTED:mailto:3_RELAY@imip.example.net\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:Cy@Example.com\nEND:VEVENT\n",
+            "BEGIN:VEVENT\nUID:a\nORGANIZER;CN=Ana;EMAIL=Ana@Example.com:mailto:2_RELAY@imip.example.net\nATTENDEE;EMAIL=\"Bo@Example.com\";PARTSTAT=ACCEPTED:mailto:3_RELAY@imip.example.net\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:Cy@Example.com\nATTENDEE;email=Di@Example.com:mailto:4_RELAY@imip.example.net\nEND:VEVENT\n",
         );
         let invite = parse(&ics).expect("an invite");
         let organizer = invite.organizer.expect("an organizer");
@@ -306,6 +306,7 @@ mod tests {
         assert_eq!(organizer.name.as_deref(), Some("Ana"));
         assert_eq!(invite.attendees[0].address, "bo@example.com");
         assert_eq!(invite.attendees[1].address, "cy@example.com");
+        assert_eq!(invite.attendees[2].address, "di@example.com");
     }
 
     #[test]
