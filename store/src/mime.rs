@@ -30,12 +30,14 @@ pub(crate) enum Body<'a> {
         parts: Vec<Part>,
         encrypted: bool,
         notice: bool,
+        calendar: Option<&'a [u8]>,
     },
 }
 
 pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
     let parser = MessageParser::default();
     let headers = parser.parse(fetched.header)?;
+    let mut invite = None;
     let (text, attachments, partial, html, facts) = match &fetched.body {
         Body::Whole => {
             let text = content::text_of(&headers);
@@ -56,6 +58,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
             parts,
             encrypted,
             notice,
+            calendar,
         } => {
             let mut raw = mime.unwrap_or(b"Content-Type: text/plain\r\n\r\n").to_vec();
             raw.extend_from_slice(data);
@@ -73,6 +76,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
                 .partition(|part| part.mime == content::REACTION_MIME);
             facts.reaction |= !reactions.is_empty();
             facts.parts = others;
+            invite = calendar.and_then(|ics| crate::invite::parse(&String::from_utf8_lossy(ics)));
             (text, attachments.clone(), true, *html, facts)
         }
     };
@@ -115,10 +119,54 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         mailing_list: content::mailing_list(&headers),
         flagged: false,
         reaction: content::reaction(&headers),
-        invite: content::invite(&headers),
+        invite: invite.or_else(|| content::invite(&headers)),
         waiting: false,
         kinds: kinds::classify(&facts),
     })
+}
+
+pub(crate) fn calendar_section(structure: &BodyStructure<'_>) -> Option<Vec<u32>> {
+    calendar_leaf(structure, Vec::new()).map(|(section, _)| section)
+}
+
+pub(crate) fn calendar_text(structure: &BodyStructure<'_>, raw: &[u8]) -> Option<Vec<u8>> {
+    let (_, encoding) = calendar_leaf(structure, Vec::new())?;
+    let encoding = match encoding {
+        ContentEncoding::SevenBit => "7bit",
+        ContentEncoding::EightBit => "8bit",
+        ContentEncoding::Binary => "binary",
+        ContentEncoding::Base64 => "base64",
+        ContentEncoding::QuotedPrintable => "quoted-printable",
+        ContentEncoding::Other(other) => other,
+    };
+    let mut part =
+        format!("Content-Type: text/calendar; charset=utf-8\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n")
+            .into_bytes();
+    part.extend_from_slice(raw);
+    let parsed = MessageParser::default().parse(&part)?;
+    Some(parsed.part(0)?.text()?.as_bytes().to_vec())
+}
+
+fn calendar_leaf<'a>(
+    structure: &'a BodyStructure<'_>,
+    path: Vec<u32>,
+) -> Option<(Vec<u32>, &'a ContentEncoding<'a>)> {
+    match structure {
+        BodyStructure::Multipart { bodies, .. } => {
+            bodies.iter().zip(1..).find_map(|(body, number)| {
+                let mut child = path.clone();
+                child.push(number);
+                calendar_leaf(body, child)
+            })
+        }
+        BodyStructure::Text { common, other, .. } | BodyStructure::Basic { common, other, .. }
+            if mime_of(common) == "text/calendar" =>
+        {
+            let section = if path.is_empty() { vec![1] } else { path };
+            Some((section, &other.transfer_encoding))
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn has_html(structure: &BodyStructure<'_>) -> bool {
@@ -373,6 +421,7 @@ Content-Type: text/html; charset=utf-8\r\n\
                 parts: Vec::new(),
                 encrypted: false,
                 notice: false,
+                calendar: None,
             },
             arrived: None,
         })
@@ -588,6 +637,7 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
                 parts: parts_of(structure),
                 encrypted: is_encrypted(structure),
                 notice: is_notice(structure),
+                calendar: None,
             },
             arrived: None,
         })
@@ -1059,5 +1109,93 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
         assert_eq!(whole(legacy).kinds, [Kind::AnythingElse]);
         let authenticated = b"From: a@example.com\r\nSubject: Secret\r\nContent-Type: application/pkcs7-mime; smime-type=authEnveloped-data; name=smime.p7m\r\nContent-Transfer-Encoding: base64\r\n\r\nQUJDREVG\r\n";
         assert_eq!(whole(authenticated).kinds, [Kind::AnythingElse]);
+    }
+
+    const ICS: &str = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:big-1\r\nSUMMARY:Review\r\nDTSTART:20261115T190000Z\r\nDTEND:20261115T200000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    fn invitation_with_pdf(encoding: ContentEncoding<'static>) -> BodyStructure<'static> {
+        multipart(
+            "MIXED",
+            &[],
+            vec![
+                multipart(
+                    "ALTERNATIVE",
+                    &[],
+                    vec![
+                        body_text(),
+                        leaf(
+                            "TEXT",
+                            "HTML",
+                            &[],
+                            None,
+                            None,
+                            ContentEncoding::SevenBit,
+                            40,
+                        ),
+                        leaf("TEXT", "CALENDAR", &[], None, None, encoding, 400),
+                    ],
+                ),
+                leaf(
+                    "APPLICATION",
+                    "PDF",
+                    &[("name", "deck.pdf")],
+                    Some("attachment"),
+                    None,
+                    ContentEncoding::Base64,
+                    4_000_000,
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn calendar_section_finds_the_calendar_leaf() {
+        let structure = invitation_with_pdf(ContentEncoding::SevenBit);
+        assert_eq!(calendar_section(&structure), Some(vec![1, 3]));
+    }
+
+    #[test]
+    fn calendar_section_is_none_without_one() {
+        assert_eq!(calendar_section(&embedded_image(1000)), None);
+    }
+
+    #[test]
+    fn calendar_text_decodes_the_transfer_encoding() {
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(ICS);
+        let structure = invitation_with_pdf(ContentEncoding::Base64);
+        let text = calendar_text(&structure, encoded.as_bytes()).expect("text");
+        assert_eq!(String::from_utf8(text).expect("utf8"), ICS);
+
+        let structure = invitation_with_pdf(ContentEncoding::QuotedPrintable);
+        let quoted = "BEGIN:VCALENDAR\r\nSUMMARY:Caf=C3=A9\r\nEND:VCALENDAR\r\n";
+        let text = calendar_text(&structure, quoted.as_bytes()).expect("text");
+        assert!(String::from_utf8(text).expect("utf8").contains("Caf\u{e9}"));
+    }
+
+    #[test]
+    fn a_large_invitation_still_has_its_invite() {
+        let structure = invitation_with_pdf(ContentEncoding::SevenBit);
+        let header = b"From: a@example.com\r\nSubject: Review\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
+        let message = parse(&Fetched {
+            mailbox: "INBOX",
+            uid: 1,
+            seen: true,
+            header,
+            body: Body::FirstPart {
+                mime: Some(b"Content-Type: text/plain; charset=utf-8\r\n\r\n"),
+                data: b"Hello there.",
+                attachments: attachment_names(&structure),
+                html: has_html(&structure),
+                parts: parts_of(&structure),
+                encrypted: false,
+                notice: false,
+                calendar: Some(ICS.as_bytes()),
+            },
+            arrived: None,
+        })
+        .expect("a message");
+        assert!(message.invite.is_some());
+        assert!(first_part(&structure).invite.is_none());
     }
 }

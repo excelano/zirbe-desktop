@@ -1,13 +1,13 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_imap::Client;
 use async_imap::extensions::idle::IdleResponse;
-use async_imap::imap_proto::{MessageSection, SectionPath};
+use async_imap::imap_proto::{BodyStructure, MessageSection, SectionPath};
 use async_imap::types::{Fetch, Flag, NameAttribute};
 use chrono::Utc;
 use futures::TryStreamExt;
@@ -145,6 +145,18 @@ impl Connection {
             .try_collect()
             .await
             .map_err(failed(host))?;
+        let mut calendars: HashMap<u32, Vec<u8>> = HashMap::new();
+        for fetch in fetched.iter().filter(|fetch| fetch.body().is_none()) {
+            let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure()) else {
+                continue;
+            };
+            let Some(section) = mime::calendar_section(structure) else {
+                continue;
+            };
+            if let Some(text) = self.calendar_of(uid, &section, structure).await {
+                calendars.insert(uid, text);
+            }
+        }
         let mime_path = SectionPath::Part(vec![1], Some(MessageSection::Mime));
         let part_path = SectionPath::Part(vec![1], None);
         let name = mailbox.name.clone();
@@ -180,6 +192,7 @@ impl Connection {
                                 .unwrap_or_default(),
                             encrypted: fetch.bodystructure().is_some_and(mime::is_encrypted),
                             notice: fetch.bodystructure().is_some_and(mime::is_notice),
+                            calendar: calendars.get(&uid).map(Vec::as_slice),
                         },
                         arrived,
                     })
@@ -191,6 +204,31 @@ impl Connection {
             }
         }
         Ok(())
+    }
+
+    async fn calendar_of(
+        &mut self,
+        uid: u32,
+        section: &[u32],
+        structure: &BodyStructure<'_>,
+    ) -> Option<Vec<u8>> {
+        let number = section
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(".");
+        let fetched: Vec<Fetch> = self
+            .session
+            .uid_fetch(uid.to_string(), format!("(UID BODY.PEEK[{number}])"))
+            .await
+            .ok()?
+            .try_collect()
+            .await
+            .ok()?;
+        let raw = fetched
+            .iter()
+            .find_map(|fetch| fetch.section(&SectionPath::Part(section.to_vec(), None)))?;
+        mime::calendar_text(structure, raw)
     }
 
     async fn store(&mut self, host: &str, set: &str, query: &str) -> Result<(), String> {
