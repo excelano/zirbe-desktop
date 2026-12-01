@@ -86,11 +86,13 @@ never qualifies.
 A message qualifies when its method is `REQUEST`, `CANCEL` or `PUBLISH` and its
 calendar part names the same organizer as the earliest message, or when its
 method is `REPLY` or `COUNTER`, it is from one of the earliest message's
-attendees and, if both name an organizer, the organizer is the same. Addresses
-compare ignoring case. When the earliest message names no organizer, only a
-`REPLY` or `COUNTER` from its attendees qualifies. A message that does not
-qualify stays apart even with the same `UID`, such as a meeting that moved to
-another organizer. The account's own messages count like anyone else's.
+attendees and, if both name an organizer, the organizer is the same. An
+organizer's or attendee's address is its `EMAIL` parameter when it has one, and
+its `mailto:` value otherwise, and addresses compare ignoring case. When the
+earliest message names no organizer, only a `REPLY` or `COUNTER` from its
+attendees qualifies. A message that does not qualify stays apart even with the
+same `UID`, such as a meeting that moved to another organizer. The account's
+own messages count like anyone else's.
 
 Outside mailing lists, whole threads join: a qualifying message brings the
 conversation its headers already place it in, so an invitation sent as a reply

@@ -82,7 +82,10 @@ fn meeting_link(text: &str) -> Option<String> {
 }
 
 fn person(line: &Line<'_>) -> (String, Option<String>) {
-    let address = line.value.trim();
+    let address = param(line, "EMAIL")
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .unwrap_or_else(|| line.value.trim());
     let address = address
         .get(..7)
         .filter(|prefix| prefix.eq_ignore_ascii_case("mailto:"))
@@ -290,6 +293,19 @@ mod tests {
         assert_eq!(invite.attendees[1].name, None);
         assert_eq!(invite.attendees[1].answer, None);
         assert!(invite.answer().is_none());
+    }
+
+    #[test]
+    fn an_email_parameter_is_the_address_over_mailto() {
+        let ics = event(
+            "BEGIN:VEVENT\nUID:a\nORGANIZER;CN=Ana;EMAIL=Ana@Example.com:mailto:2_RELAY@imip.example.net\nATTENDEE;EMAIL=\"Bo@Example.com\";PARTSTAT=ACCEPTED:mailto:3_RELAY@imip.example.net\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:Cy@Example.com\nEND:VEVENT\n",
+        );
+        let invite = parse(&ics).expect("an invite");
+        let organizer = invite.organizer.expect("an organizer");
+        assert_eq!(organizer.address, "ana@example.com");
+        assert_eq!(organizer.name.as_deref(), Some("Ana"));
+        assert_eq!(invite.attendees[0].address, "bo@example.com");
+        assert_eq!(invite.attendees[1].address, "cy@example.com");
     }
 
     #[test]

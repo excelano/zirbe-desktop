@@ -178,20 +178,19 @@ fn a_proton_invitation_in_chicago_time() {
 }
 
 #[test]
-fn icloud_names_a_new_relay_organizer_each_time_so_its_cancellation_stays_apart() {
+fn an_icloud_cancellation_joins_its_invitation_through_the_organizers_email() {
     let harness = delivered(&[
         (INBOX, "icloud-invitation.eml"),
         (INBOX, "icloud-cancellation.eml"),
     ]);
     let invitation = shown(&harness, "<67714195.197024209.1796150593275@example.com>");
     let cancellation = shown(&harness, "<1043545010.196156976.1796150896103@example.com>");
-    assert_ne!(invitation.conversation, cancellation.conversation);
+    assert_eq!(invitation.conversation, cancellation.conversation);
     for shown in [&invitation, &cancellation] {
         assert_eq!(shown.card.title, "Zirbe probe icloud mail");
         assert_eq!(shown.start, at("2026-12-17T16:00:00Z"));
+        assert_eq!(shown.card.state, CardState::Cancelled);
     }
-    assert_eq!(invitation.card.state, CardState::Live);
-    assert_eq!(cancellation.card.state, CardState::Cancelled);
 }
 
 #[test]
