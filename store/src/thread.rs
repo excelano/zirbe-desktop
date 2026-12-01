@@ -410,19 +410,26 @@ fn events(messages: &[Message]) -> HashMap<(String, u32), String> {
         .filter_map(|message| {
             let invite = message.invite.as_ref()?;
             let first = earliest.get(invite.uid.as_str())?.invite.as_ref()?;
-            let from_organizer = match (&first.organizer, &invite.organizer) {
+            let same_organizer = match (&first.organizer, &invite.organizer) {
                 (Some(event), Some(own)) => event.address.eq_ignore_ascii_case(&own.address),
                 _ => false,
             };
-            let from_attendee = matches!(invite.method, Method::Reply | Method::Counter)
-                && message.from.as_ref().is_some_and(|from| {
-                    first
-                        .attendees
-                        .iter()
-                        .any(|attendee| attendee.address.eq_ignore_ascii_case(&from.address))
-                });
-            (from_organizer || from_attendee)
-                .then(|| (place(message), format!("calendar:{}", invite.uid)))
+            let qualifies = match invite.method {
+                Method::Reply | Method::Counter => {
+                    let organizers_agree = match (&first.organizer, &invite.organizer) {
+                        (Some(_), Some(_)) => same_organizer,
+                        _ => true,
+                    };
+                    organizers_agree
+                        && message.from.as_ref().is_some_and(|from| {
+                            first.attendees.iter().any(|attendee| {
+                                attendee.address.eq_ignore_ascii_case(&from.address)
+                            })
+                        })
+                }
+                _ => same_organizer,
+            };
+            qualifies.then(|| (place(message), format!("calendar:{}", invite.uid)))
         })
         .collect()
 }
@@ -1062,7 +1069,7 @@ pub(crate) mod tests {
             ),
             crate::model::Method::Reply,
             "evt-1",
-            None,
+            Some("ana@example.com"),
             &["eve@example.net"],
         );
         assert_eq!(

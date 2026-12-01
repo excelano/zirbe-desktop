@@ -79,11 +79,12 @@ Some services send a meeting's updates and answers without `In-Reply-To` or
 identifier, so the messages that carry it join one conversation, under a check
 that they belong to the meeting. The earliest message held with a given `UID`
 decides the meeting's organizer and attendees. A later message with that `UID`
-qualifies when its calendar part names the same organizer, ignoring case, or
-when its method is `REPLY` or `COUNTER` and it is from one of those attendees.
-A message with an empty `UID` never qualifies, and one that does not qualify
-stays apart even with the same `UID`, such as a meeting that moved to another
-organizer. The account's own messages count like anyone else's.
+qualifies when its method is `REQUEST`, `CANCEL` or `PUBLISH` and its
+calendar part names the same organizer, ignoring case, or when its method is
+`REPLY` or `COUNTER`, it is from one of those attendees and, if it names an
+organizer, the organizer is the same. A message with an empty `UID` never
+qualifies, and one that does not qualify stays apart even with the same `UID`,
+such as a meeting that moved to another organizer. The account's own messages count like anyone else's.
 
 Whole threads join: a qualifying message brings the conversation its headers
 already place it in, so an invitation sent as a reply in an email thread pulls
