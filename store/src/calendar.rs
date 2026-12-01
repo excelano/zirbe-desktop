@@ -16,7 +16,7 @@ const TITLE_PREFIXES: &[&str] = &[
 
 type Newness = (u32, Option<DateTime<Utc>>, DateTime<Utc>);
 
-pub(crate) fn mark(messages: &mut [Message], me: &Account) {
+pub fn mark(messages: &mut [Message], me: &Account) {
     let cards: Vec<Option<Card>> = (0..messages.len())
         .map(|index| card(messages, index, me))
         .collect();
@@ -39,6 +39,7 @@ fn card(messages: &[Message], index: usize, me: &Account) -> Option<Card> {
             state: CardState::Live,
             mine: None,
             invited_as: None,
+            updated: false,
         });
     }
     let newest = &messages[newest_of_group(messages, invite)];
@@ -52,13 +53,21 @@ fn card(messages: &[Message], index: usize, me: &Account) -> Option<Card> {
                 && other.uid == invite.uid
                 && newness(message) > newness(newest)
         });
-    let state = if series_cancelled || newest_invite.cancelled {
+    let state = if series_cancelled {
         CardState::Cancelled
     } else if same_message(&messages[index], newest) {
         CardState::Live
+    } else if newest_invite.cancelled {
+        CardState::Cancelled
     } else {
         CardState::Replaced
     };
+    let updated = invite.sequence > 0
+        || messages.iter().any(|other| {
+            other.invite.as_ref().is_some_and(|other_invite| {
+                takes_part(other_invite) && in_group(other_invite, invite)
+            }) && newness(other) < newness(&messages[index])
+        });
     let mine = (state == CardState::Live)
         .then(|| my_answer(messages, newest, me))
         .flatten();
@@ -67,6 +76,7 @@ fn card(messages: &[Message], index: usize, me: &Account) -> Option<Card> {
         state,
         mine,
         invited_as: invited_as(invite, me),
+        updated,
     })
 }
 
@@ -276,7 +286,7 @@ mod tests {
             mail("b", "ana@example.com", 2, Method::Cancel, 1),
         ]);
         assert_eq!(state(&found[0]), CardState::Cancelled);
-        assert_eq!(state(&found[1]), CardState::Cancelled);
+        assert_eq!(state(&found[1]), CardState::Live);
     }
 
     #[test]
@@ -287,7 +297,7 @@ mod tests {
         ));
         let found = marked(vec![invitation("a", 1, 0), cancel]);
         assert_eq!(state(&found[0]), CardState::Live);
-        assert_eq!(state(&found[1]), CardState::Cancelled);
+        assert_eq!(state(&found[1]), CardState::Live);
     }
 
     #[test]
@@ -301,7 +311,9 @@ mod tests {
             occurrence,
             mail("c", "ana@example.com", 3, Method::Cancel, 1),
         ]);
-        assert!(found.iter().all(|m| state(m) == CardState::Cancelled));
+        assert_eq!(state(&found[0]), CardState::Cancelled);
+        assert_eq!(state(&found[1]), CardState::Cancelled);
+        assert_eq!(state(&found[2]), CardState::Live);
     }
 
     #[test]
@@ -447,7 +459,8 @@ mod tests {
             Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap(),
         ));
         let found = marked(vec![occurrence, series]);
-        assert!(found.iter().all(|m| state(m) == CardState::Cancelled));
+        assert_eq!(state(&found[0]), CardState::Cancelled);
+        assert_eq!(state(&found[1]), CardState::Live);
     }
 
     #[test]

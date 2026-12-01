@@ -126,6 +126,7 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio::sync::mpsc;
 
+pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, reply};
 pub use kinds::{Kind, is_audio, is_video};
 pub use model::{

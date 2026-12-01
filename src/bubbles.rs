@@ -103,6 +103,7 @@ enum Mark {
 }
 
 struct Style<'a> {
+    widest: f32,
     palette: &'a Palette,
     settings: &'a Settings,
     expanded: &'a HashMap<String, String>,
@@ -163,7 +164,9 @@ pub fn show(
     palette: &Palette,
     view: &View<'_>,
 ) -> Option<Action> {
+    let widest = (ui.available_width() * 0.72).min(560.0);
     let style = Style {
+        widest,
         palette,
         settings: view.settings,
         expanded: view.expanded,
@@ -175,7 +178,6 @@ pub fn show(
     let reactions = reactions_of(conversation, view.pending, &me.address);
     let mut action = None;
     let group = conversation.members.len() > 1 || conversation.list.is_some();
-    let widest = (ui.available_width() * 0.72).min(560.0);
     let mut previous: Option<&Message> = None;
     let mut people_before: Option<BTreeSet<String>> = None;
     for (index, message) in conversation.messages.iter().enumerate() {
@@ -307,27 +309,37 @@ pub fn show(
                 pos2(left + EDGE + AVATAR + 8.0, top),
                 pos2(left + ui.available_width() - EDGE, top),
             );
-            let chosen = invitation(ui, message, mine, row, Some(details), view, me, palette);
+            let around = Around {
+                mine,
+                shape: row,
+                view,
+                me,
+                palette,
+            };
+            let chosen = invitation(ui, message, &around, Some(details));
             let shape = Rect::from_min_max(row.min, pos2(row.max.x, ui.cursor().top()));
-            if ui
+            let open = ui
                 .data(|data| data.get_temp::<bool>(details))
-                .unwrap_or(false)
-            {
+                .unwrap_or(false);
+            if open || !message.attachments.is_empty() {
                 ui.add_space(4.0);
-                let (opened, _) = bubble(ui, message, mine, widest, &style, avatar, mark);
-                (chosen.or(opened), shape)
+            }
+            if !open && avatar == Some(true) && !is_answer(message) {
+                let spot = Rect::from_min_size(
+                    pos2(left + EDGE, shape.bottom() - AVATAR),
+                    vec2(AVATAR, AVATAR),
+                );
+                list::avatar(ui, spot, message.from.as_ref(), style.faces);
+            }
+            if open || !message.attachments.is_empty() {
+                let shown = open.then_some(avatar).flatten();
+                let (other, _) = bubble(ui, message, mine, &style, shown, mark, !open);
+                (chosen.or(other), shape)
             } else {
-                if avatar == Some(true) && !is_answer(message) {
-                    let spot = Rect::from_min_size(
-                        pos2(left + EDGE, shape.bottom() - AVATAR),
-                        vec2(AVATAR, AVATAR),
-                    );
-                    list::avatar(ui, spot, message.from.as_ref(), style.faces);
-                }
                 (chosen, shape)
             }
         } else {
-            bubble(ui, message, mine, widest, &style, avatar, mark)
+            bubble(ui, message, mine, &style, avatar, mark, false)
         };
         if !message.seen
             && !mine
@@ -352,9 +364,14 @@ pub fn show(
             });
         }
         if message.card.is_none() && message.invite.is_some() {
-            choice = choice.or(invitation(
-                ui, message, mine, shape, None, view, me, palette,
-            ));
+            let around = Around {
+                mine,
+                shape,
+                view,
+                me,
+                palette,
+            };
+            choice = choice.or(invitation(ui, message, &around, None));
         }
         let extra = extras(ui, message, mine, shape, view);
         if let Some(choice) = choice.or(extra) {
@@ -684,19 +701,34 @@ fn details_button(ui: &mut Ui, id: egui::Id, palette: &Palette) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct Around<'a> {
+    mine: bool,
+    shape: Rect,
+    view: &'a View<'a>,
+    me: &'a Account,
+    palette: &'a Palette,
+}
+
 fn invitation(
     ui: &mut Ui,
     message: &Message,
-    mine: bool,
-    shape: Rect,
+    around: &Around<'_>,
     details: Option<egui::Id>,
-    view: &View<'_>,
-    me: &Account,
-    palette: &Palette,
 ) -> Option<Choice> {
+    let Around {
+        mine,
+        shape,
+        view,
+        me,
+        palette,
+    } = *around;
     let invite = message.invite.as_ref()?;
     let mut chosen = None;
+    let menu = (
+        view.expanded.get(&key_of(message)),
+        view.settings
+            .images_for(message.from.as_ref().map(|from| from.address.as_str())),
+    );
     ui.add_space(4.0);
     if is_answer(message) {
         if let Some(attendee) = invite.answer() {
@@ -711,20 +743,28 @@ fn invitation(
             } else {
                 attendee.name.as_deref().unwrap_or(&attendee.address)
             };
-            let text = format!("{who} {said} {}", invite.summary);
+            let title = message
+                .card
+                .as_ref()
+                .map_or(invite.summary.as_str(), |card| card.title.as_str());
+            let text = format!("{who} {said} {title}");
             ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(text)
-                        .size(11.5)
-                        .italics()
-                        .color(palette.secondary),
+                let line = ui.add(
+                    egui::Label::new(
+                        RichText::new(text)
+                            .size(11.5)
+                            .italics()
+                            .color(palette.secondary),
+                    )
+                    .sense(Sense::click()),
                 );
                 if let Some(id) = details.filter(|_| message.card.is_some()) {
                     details_button(ui, id, palette);
+                    message_menu(&line, message, menu.0, menu.1, &mut chosen);
                 }
             });
         }
-        return None;
+        return chosen;
     }
     let card = message.card.as_ref();
     let state = card.map(|card| card.state);
@@ -737,12 +777,14 @@ fn invitation(
         Some(CardState::Live) if invite.method == Method::Publish => {
             Some(("Event", palette.secondary))
         }
-        Some(CardState::Live) if invite.sequence > 0 => Some(("Updated", palette.accent)),
+        Some(CardState::Live) if card.is_some_and(|card| card.updated) => {
+            Some(("Updated", palette.accent))
+        }
         _ => None,
     };
     let title = card.map_or(invite.summary.as_str(), |card| card.title.as_str());
     placed(ui, mine, shape, 320.0, &mut |ui| {
-        egui::Frame::new()
+        let frame = egui::Frame::new()
             .fill(palette.field)
             .stroke(egui::Stroke::new(1.0, palette.separator))
             .corner_radius(12.0)
@@ -835,6 +877,10 @@ fn invitation(
                     details_button(ui, id, palette);
                 }
             });
+        if details.is_some() {
+            let area = frame.response.interact(Sense::click());
+            message_menu(&area, message, menu.0, menu.1, &mut chosen);
+        }
     });
     chosen
 }
@@ -909,14 +955,63 @@ fn extras(
     chosen
 }
 
+fn message_menu(
+    area: &egui::Response,
+    message: &Message,
+    full: Option<&String>,
+    images_by_default: bool,
+    chosen: &mut Option<Choice>,
+) {
+    area.context_menu(|ui| {
+        if message.message_id.is_some() && message.uid != 0 {
+            ui.horizontal(|ui| {
+                for emoji in REACTIONS {
+                    if ui.button(RichText::new(emoji).size(16.0)).clicked() {
+                        *chosen = Some(Choice::React(emoji));
+                        ui.close();
+                    }
+                }
+            });
+            ui.separator();
+        }
+        let mut item = |ui: &mut Ui, label: &str, choice: Choice| {
+            if ui.button(label).clicked() {
+                *chosen = Some(choice);
+                ui.close();
+            }
+        };
+        item(ui, "Reply to This Message", Choice::ReplyTo);
+        item(ui, "Forward…", Choice::Forward);
+        item(ui, "Copy Text", Choice::Copy);
+        if message.html {
+            item(
+                ui,
+                "Web View",
+                Choice::Web {
+                    images: images_by_default,
+                },
+            );
+            item(ui, "Web View with Images", Choice::Web { images: true });
+        }
+        if message.quoted {
+            let quoted = if full.is_some() {
+                "Hide Quoted Text"
+            } else {
+                "Show Quoted Text"
+            };
+            item(ui, quoted, Choice::Quoted);
+        }
+    });
+}
+
 fn bubble(
     ui: &mut Ui,
     message: &Message,
     mine: bool,
-    widest: f32,
     style: &Style<'_>,
     avatar: Option<bool>,
     mark: Mark,
+    folded: bool,
 ) -> (Option<Choice>, Rect) {
     let palette = style.palette;
     let images_by_default = style
@@ -932,26 +1027,23 @@ fn bubble(
     } else {
         palette.secondary
     };
-    let inner = widest - 2.0 * PADDING.x;
+    let inner = style.widest - 2.0 * PADDING.x;
     let full = style.expanded.get(&key_of(message));
     let hearing = style.hearing == Some(key_of(message).as_str());
     let job = content(message, full, hearing, color, inner);
-    let has_text = !job.text.is_empty();
+    let has_text = !folded && !job.text.is_empty();
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job.clone()));
     let text = if has_text { galley.size() } else { Vec2::ZERO };
     let separate_images = !images_by_default;
-    let controls_width = if !message.html {
+    let html = message.html && !folded;
+    let controls_width = if !html {
         0.0
     } else if separate_images {
         label_width(ui, WEB_VIEW, tone) + label_width(ui, SHOW_IMAGES, tone) + 3.0 * CONTROL_GAP
     } else {
         label_width(ui, WEB_VIEW, tone)
     };
-    let controls_height = if message.html {
-        CONTROLS + CHIP_GAP
-    } else {
-        0.0
-    };
+    let controls_height = if html { CONTROLS + CHIP_GAP } else { 0.0 };
     let fold = (message.quoted && has_text).then_some(if full.is_some() {
         HIDE_QUOTED
     } else {
@@ -1033,7 +1125,7 @@ fn bubble(
     let mut top = inside.top();
     let control =
         |text: &str| egui::Button::new(RichText::new(text).size(13.0).color(tone)).frame(false);
-    if message.html {
+    if html {
         let web_width = label_width(ui, WEB_VIEW, tone);
         let images_width = label_width(ui, SHOW_IMAGES, tone);
         let web = Rect::from_min_size(pos2(inside.left(), top), vec2(web_width, CONTROLS));
@@ -1094,36 +1186,7 @@ fn bubble(
         top += CONTROLS + CHIP_GAP;
     }
     let area = area.on_hover_text(dates::stamp(message.date, style.clock));
-    area.context_menu(|ui| {
-        if message.message_id.is_some() && message.uid != 0 {
-            ui.horizontal(|ui| {
-                for emoji in REACTIONS {
-                    if ui.button(RichText::new(emoji).size(16.0)).clicked() {
-                        chosen = Some(Choice::React(emoji));
-                        ui.close();
-                    }
-                }
-            });
-            ui.separator();
-        }
-        let mut item = |ui: &mut Ui, label: &str, choice: Choice| {
-            if ui.button(label).clicked() {
-                chosen = Some(choice);
-                ui.close();
-            }
-        };
-        item(ui, "Reply to This Message", Choice::ReplyTo);
-        item(ui, "Forward…", Choice::Forward);
-        item(ui, "Copy Text", Choice::Copy);
-        if message.quoted {
-            let quoted = if full.is_some() {
-                "Hide Quoted Text"
-            } else {
-                "Show Quoted Text"
-            };
-            item(ui, quoted, Choice::Quoted);
-        }
-    });
+    message_menu(&area, message, full, images_by_default, &mut chosen);
     for (index, name) in message.attachments.iter().enumerate() {
         let spot = Rect::from_min_size(pos2(inside.left(), top), vec2(inside.width(), CHIP));
         let choice = if is_audio(name) {

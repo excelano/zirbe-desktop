@@ -73,7 +73,7 @@ fn google_keeps_an_event_moved_to_another_calendar_apart_from_its_invitation() {
     }
     assert_eq!(invitation.card.state, CardState::Live);
     assert_eq!(update.card.state, CardState::Live);
-    assert_eq!(cancellation.card.state, CardState::Cancelled);
+    assert_eq!(cancellation.card.state, CardState::Live);
     assert_ne!(invitation.conversation, update.conversation);
     assert_ne!(invitation.conversation, cancellation.conversation);
     assert_ne!(update.conversation, cancellation.conversation);
@@ -118,7 +118,7 @@ fn an_exchange_series_stays_live_beside_its_cancelled_occurrence() {
     assert_eq!(series.card.state, CardState::Live);
     assert_eq!(occurrence.card.title, "Unitempo Zirbe weekly");
     assert_eq!(occurrence.start, at("2026-12-18T16:00:00Z"));
-    assert_eq!(occurrence.card.state, CardState::Cancelled);
+    assert_eq!(occurrence.card.state, CardState::Live);
 }
 
 #[test]
@@ -213,9 +213,10 @@ fn an_icloud_cancellation_joins_its_invitation_through_the_organizers_email() {
             shown.organizer.as_deref(),
             Some("organizer-icloud@example.com")
         );
-        assert_eq!(shown.card.state, CardState::Cancelled);
         assert_eq!(shown.card.mine, None);
     }
+    assert_eq!(invitation.card.state, CardState::Cancelled);
+    assert_eq!(cancellation.card.state, CardState::Live);
 }
 
 #[test]

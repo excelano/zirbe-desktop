@@ -211,6 +211,7 @@ pub struct Card {
     pub state: CardState,
     pub mine: Option<MyAnswer>,
     pub invited_as: Option<String>,
+    pub updated: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

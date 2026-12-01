@@ -8,7 +8,7 @@ use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Copy, Draft, FolderInfo, MailSource, Message,
     Person, Reply, Role, Scope, Status,
 };
-use zirbe_store::{Attendee, Card, CardState, Invite, Method, Moment, MyAnswer};
+use zirbe_store::{Attendee, Invite, Method, Moment, mark_cards};
 
 const ME: &str = "sam@example.com";
 const ALIAS: &str = "sam.rivera@example.com";
@@ -169,7 +169,6 @@ fn meeting(
     from: Person,
     sent: DateTime<Utc>,
     invite: Invite,
-    card: Option<Card>,
 ) -> Conversation {
     let mut found = conversation(
         key,
@@ -178,7 +177,6 @@ fn meeting(
         vec![line(from, sent, AGENDA)],
     );
     found.messages[0].invite = Some(invite);
-    found.messages[0].card = card;
     found
 }
 
@@ -198,13 +196,18 @@ fn event(uid: &str, summary: &str, organizer: &Person) -> Invite {
     }
 }
 
-fn card(title: &str, state: CardState) -> Option<Card> {
-    Some(Card {
-        title: title.into(),
-        state,
-        mine: None,
-        invited_as: None,
-    })
+fn demo_account() -> Account {
+    Account {
+        address: ME.into(),
+        name: "Sam Rivera".into(),
+        imap_host: "imap.example.com".into(),
+        imap_port: 993,
+        smtp_host: "smtp.example.com".into(),
+        smtp_port: 587,
+        colour: Some(0),
+        aliases: vec![ALIAS.into()],
+        ..Account::default()
+    }
 }
 
 fn meetings() -> Vec<Conversation> {
@@ -219,7 +222,7 @@ fn meetings() -> Vec<Conversation> {
     };
 
     let (start, end) = hours(3, 14, 1);
-    let planning = meeting(
+    let mut planning = meeting(
         "planning",
         "Quarterly planning",
         dana.clone(),
@@ -231,8 +234,9 @@ fn meetings() -> Vec<Conversation> {
             join: Some(teams.into()),
             ..event("planning@contoso.example", "Quarterly planning", &dana)
         },
-        card("Quarterly planning", CardState::Live),
     );
+
+    planning.messages[0].attachments = vec!["agenda.pdf".into()];
 
     let mut review = meeting(
         "review",
@@ -245,7 +249,6 @@ fn meetings() -> Vec<Conversation> {
             location: "Room 4".into(),
             ..event("review@contoso.example", "Design review", &dana)
         },
-        card("Design review", CardState::Replaced),
     );
     let mut update = review.messages[0].clone();
     update.uid = 2;
@@ -258,7 +261,6 @@ fn meetings() -> Vec<Conversation> {
         sequence: 1,
         ..event("review@contoso.example", "Design review", &dana)
     });
-    update.card = card("Design review", CardState::Live);
     review.messages.push(update);
     settle(&mut review);
 
@@ -273,7 +275,6 @@ fn meetings() -> Vec<Conversation> {
             location: "Harbour Grill".into(),
             ..event("dinner@contoso.example", "Offsite dinner", &dana)
         },
-        card("Offsite dinner", CardState::Cancelled),
     );
     let mut cancel = dinner.messages[0].clone();
     cancel.uid = 2;
@@ -283,12 +284,12 @@ fn meetings() -> Vec<Conversation> {
         method: Method::Cancel,
         cancelled: true,
         sequence: 1,
+        summary: "Canceled: Offsite dinner".into(),
         start: hours(5, 19, 2).0,
         end: hours(5, 19, 2).1,
         location: "Harbour Grill".into(),
         ..event("dinner@contoso.example", "Offsite dinner", &dana)
     });
-    cancel.card = card("Offsite dinner", CardState::Live);
     dinner.messages.push(cancel);
     settle(&mut dinner);
 
@@ -301,18 +302,33 @@ fn meetings() -> Vec<Conversation> {
             start: hours(2, 13, 1).0,
             end: hours(2, 13, 1).1,
             join: Some("https://meet.example.com/abc-defg-hij".into()),
+            attendees: vec![Attendee {
+                address: ALIAS.into(),
+                name: None,
+                answer: None,
+            }],
             ..event("sync@contoso.example", "Hiring sync", &dana)
         },
-        Some(Card {
-            title: "Hiring sync".into(),
-            state: CardState::Live,
-            mine: Some(MyAnswer {
-                answer: "ACCEPTED".into(),
-                address: ALIAS.into(),
-            }),
-            invited_as: Some(ALIAS.into()),
-        }),
     );
+    let mut reply = answered.messages[0].clone();
+    reply.uid = 2;
+    reply.mailbox = "Sent".into();
+    reply.message_id = Some("<answered.1@example.com>".into());
+    reply.date = at(2, 8, 30);
+    reply.from = Some(person("Sam Rivera", ALIAS));
+    reply.to = vec![dana.clone()];
+    reply.seen = true;
+    reply.html = false;
+    reply.invite = Some(Invite {
+        method: Method::Reply,
+        attendees: vec![Attendee {
+            address: ALIAS.into(),
+            name: None,
+            answer: Some("ACCEPTED".into()),
+        }],
+        ..event("sync@contoso.example", "Accepted: Hiring sync", &dana)
+    });
+    answered.messages.push(reply);
     settle(&mut answered);
 
     let service = person("cPanel", "cpanel@hosting.example.net");
@@ -326,7 +342,6 @@ fn meetings() -> Vec<Conversation> {
             end: hours(6, 9, 1).1,
             ..event("handover@hosting.example.net", "Website handover", &jo)
         },
-        card("Website handover", CardState::Live),
     );
     website.members = vec![jo.clone()];
     website.messages[0].from = Some(person("cPanel", "cpanel@hosting.example.net"));
@@ -347,10 +362,14 @@ fn meetings() -> Vec<Conversation> {
             attendees: Vec::new(),
             ..event("fair@example.org", "Book fair", &jo)
         },
-        card("Book fair", CardState::Live),
     );
 
-    vec![planning, review, dinner, answered, website, fair]
+    let mut all = vec![planning, review, dinner, answered, website, fair];
+    let me = demo_account();
+    for found in &mut all {
+        mark_cards(&mut found.messages, &me);
+    }
+    all
 }
 
 impl Demo {
@@ -494,17 +513,7 @@ impl Demo {
         }
         Demo {
             conversations: Mutex::new(Arc::new(conversations)),
-            account: Mutex::new(Account {
-                address: ME.into(),
-                name: "Sam Rivera".into(),
-                imap_host: "imap.example.com".into(),
-                imap_port: 993,
-                smtp_host: "smtp.example.com".into(),
-                smtp_port: 587,
-                colour: Some(0),
-                aliases: vec![ALIAS.into()],
-                ..Account::default()
-            }),
+            account: Mutex::new(demo_account()),
             blocked: Mutex::new(Vec::new()),
         }
     }
