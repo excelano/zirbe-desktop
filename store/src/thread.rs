@@ -29,27 +29,37 @@ pub(crate) fn conversations(
             .find_map(|person| posts.get(&person.address.to_lowercase()).cloned())
     };
     let events = events(&messages);
-    let event_lists: HashMap<&str, String> = messages
-        .iter()
-        .filter_map(|message| {
-            Some((
-                events.get(&place(message))?.as_str(),
-                direct_list_of(message)?,
-            ))
-        })
+    let mut event_lists: HashMap<&str, (&Message, String)> = HashMap::new();
+    for (message, event) in messages.iter().zip(&events) {
+        let (Some(event), Some(list)) = (event, direct_list_of(message)) else {
+            continue;
+        };
+        let known = event_lists
+            .entry(event.as_str())
+            .or_insert((message, list.clone()));
+        if earlier(message, known.0) {
+            *known = (message, list);
+        }
+    }
+    let event_lists: HashMap<String, String> = event_lists
+        .into_iter()
+        .map(|(event, (_, list))| (event.to_string(), list))
         .collect();
-    let list_of = |message: &Message| -> Option<String> {
-        direct_list_of(message).or_else(|| {
-            let event = events.get(&place(message))?;
-            event_lists.get(event.as_str()).cloned()
-        })
-    };
     let mut lists: HashMap<String, Vec<Message>> = HashMap::new();
     let mut rest = Vec::new();
-    for message in messages {
-        match list_of(&message) {
+    let mut rest_events = Vec::new();
+    for (message, event) in messages.into_iter().zip(events) {
+        let list = direct_list_of(&message).or_else(|| {
+            event
+                .as_ref()
+                .and_then(|event| event_lists.get(event).cloned())
+        });
+        match list {
             Some(id) => lists.entry(id).or_default().push(message),
-            None => rest.push(message),
+            None => {
+                rest.push(message);
+                rest_events.push(event);
+            }
         }
     }
     let posted: HashMap<String, Message> = lists
@@ -62,28 +72,29 @@ pub(crate) fn conversations(
         .chain(lists.values().flatten())
         .filter_map(|message| message.message_id.clone())
         .collect();
-    let mut found: Vec<Conversation> = join_orphans(threads(me, started, rest, &events), &held)
-        .into_iter()
-        .map(|mut conversation| {
-            if !conversation.starts_with_context
-                && let Some(first) = conversation.messages.first()
-                && let Some(answered) = first
-                    .in_reply_to
-                    .iter()
-                    .chain(first.references.iter().rev())
-                    .find_map(|id| posted.get(id))
-            {
-                conversation.messages.insert(0, answered.clone());
-                conversation.starts_with_context = true;
-            }
-            conversation
-        })
-        .chain(
-            lists
-                .into_iter()
-                .map(|(id, copies)| list_conversation(me, started, &id, copies)),
-        )
-        .collect();
+    let mut found: Vec<Conversation> =
+        join_orphans(threads(me, started, rest, &rest_events), &held)
+            .into_iter()
+            .map(|mut conversation| {
+                if !conversation.starts_with_context
+                    && let Some(first) = conversation.messages.first()
+                    && let Some(answered) = first
+                        .in_reply_to
+                        .iter()
+                        .chain(first.references.iter().rev())
+                        .find_map(|id| posted.get(id))
+                {
+                    conversation.messages.insert(0, answered.clone());
+                    conversation.starts_with_context = true;
+                }
+                conversation
+            })
+            .chain(
+                lists
+                    .into_iter()
+                    .map(|(id, copies)| list_conversation(me, started, &id, copies)),
+            )
+            .collect();
     found.sort_by(|a, b| b.latest().cmp(&a.latest()).then_with(|| a.key.cmp(&b.key)));
     found
 }
@@ -188,12 +199,12 @@ fn threads(
     me: &Account,
     started: &BTreeSet<String>,
     messages: Vec<Message>,
-    events: &HashMap<(String, u32), String>,
+    events: &[Option<String>],
 ) -> Vec<Conversation> {
     let mut parent: Vec<usize> = (0..messages.len()).collect();
     let mut owner: HashMap<&str, usize> = HashMap::new();
     for (index, message) in messages.iter().enumerate() {
-        let event = events.get(&place(message)).map(String::as_str);
+        let event = events[index].as_deref();
         for id in ids(message).chain(event) {
             match owner.get(id) {
                 Some(&other) => union(&mut parent, index, other),
@@ -386,11 +397,19 @@ fn without_duplicates(copies: &[&Message]) -> Vec<Message> {
         .collect()
 }
 
-fn place(message: &Message) -> (String, u32) {
-    (message.mailbox.clone(), message.uid)
+fn earlier(a: &Message, b: &Message) -> bool {
+    let key = |message: &Message| {
+        (
+            message.date,
+            message.message_id.clone(),
+            message.mailbox.clone(),
+            message.uid,
+        )
+    };
+    key(a) < key(b)
 }
 
-fn events(messages: &[Message]) -> HashMap<(String, u32), String> {
+fn events(messages: &[Message]) -> Vec<Option<String>> {
     let mut earliest: HashMap<&str, &Message> = HashMap::new();
     for message in messages {
         let Some(invite) = message
@@ -401,13 +420,13 @@ fn events(messages: &[Message]) -> HashMap<(String, u32), String> {
             continue;
         };
         let known = earliest.entry(invite.uid.as_str()).or_insert(message);
-        if message.date < known.date {
+        if earlier(message, known) {
             *known = message;
         }
     }
     messages
         .iter()
-        .filter_map(|message| {
+        .map(|message| {
             let invite = message.invite.as_ref()?;
             let first = earliest.get(invite.uid.as_str())?.invite.as_ref()?;
             let same_organizer = match (&first.organizer, &invite.organizer) {
@@ -429,7 +448,7 @@ fn events(messages: &[Message]) -> HashMap<(String, u32), String> {
                 }
                 _ => same_organizer,
             };
-            qualifies.then(|| (place(message), format!("calendar:{}", invite.uid)))
+            qualifies.then(|| format!("calendar:{}", invite.uid))
         })
         .collect()
 }
@@ -513,7 +532,7 @@ fn conversation(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::model::Scope;
+    use crate::model::{Attendee, Invite, Scope};
     use chrono::{TimeZone, Utc};
 
     pub(crate) const ME: &str = "me@example.org";
@@ -822,8 +841,8 @@ pub(crate) mod tests {
     #[test]
     fn an_answer_to_a_meeting_stays_with_the_invitation() {
         let mut answer = message("yes", &["invite"], "ana@example.com", 2);
-        answer.invite = Some(crate::model::Invite {
-            method: crate::model::Method::Reply,
+        answer.invite = Some(Invite {
+            method: Method::Reply,
             ..Default::default()
         });
         let found = conversations(
@@ -964,12 +983,12 @@ pub(crate) mod tests {
 
     fn meeting(
         mut message: Message,
-        method: crate::model::Method,
+        method: Method,
         uid: &str,
         organizer: Option<&str>,
         attendees: &[&str],
     ) -> Message {
-        message.invite = Some(crate::model::Invite {
+        message.invite = Some(Invite {
             method,
             uid: uid.into(),
             organizer: organizer.map(|address| Person {
@@ -978,7 +997,7 @@ pub(crate) mod tests {
             }),
             attendees: attendees
                 .iter()
-                .map(|address| crate::model::Attendee {
+                .map(|address| Attendee {
                     address: address.to_string(),
                     name: None,
                     answer: None,
@@ -996,7 +1015,7 @@ pub(crate) mod tests {
                 &[ME, "ben@example.com"],
                 &[],
             ),
-            crate::model::Method::Request,
+            Method::Request,
             "evt-1",
             Some("Ana@Example.com"),
             &[ME, "ben@example.com"],
@@ -1020,7 +1039,7 @@ pub(crate) mod tests {
     fn an_answer_without_headers_joins_its_invitation() {
         let mut answer = meeting(
             addressed(message("yes", &[], ME, 3), &["ana@example.com"], &[]),
-            crate::model::Method::Reply,
+            Method::Reply,
             "evt-1",
             Some("ana@example.com"),
             &[ME],
@@ -1067,7 +1086,7 @@ pub(crate) mod tests {
                 &["ana@example.com"],
                 &[],
             ),
-            crate::model::Method::Reply,
+            Method::Reply,
             "evt-1",
             Some("ana@example.com"),
             &["eve@example.net"],
@@ -1108,5 +1127,177 @@ pub(crate) mod tests {
         assert_eq!(found.len(), 1);
         assert!(found[0].list.is_some());
         assert_eq!(found[0].messages.len(), 2);
+    }
+
+    #[test]
+    fn plain_unfiled_sent_mail_stays_apart_from_an_unfiled_answer() {
+        let mut answer = meeting(
+            addressed(message("yes", &[], ME, 3), &["ana@example.com"], &[]),
+            Method::Reply,
+            "evt-1",
+            Some("ana@example.com"),
+            &[ME],
+        );
+        let mut plain = addressed(message("note", &[], ME, 4), &["zoe@example.com"], &[]);
+        for sent in [&mut answer, &mut plain] {
+            sent.mailbox = "INBOX.Sent".into();
+            sent.uid = 0;
+        }
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![invitation("invite", "ana@example.com", 1), answer, plain],
+        );
+        let ids: Vec<Vec<&str>> = found
+            .iter()
+            .map(|c| {
+                let mut ids: Vec<&str> = c
+                    .messages
+                    .iter()
+                    .filter_map(|m| m.message_id.as_deref())
+                    .collect();
+                ids.sort();
+                ids
+            })
+            .collect();
+        assert_eq!(found.len(), 2);
+        assert!(ids.contains(&vec!["<invite>", "<yes>"]));
+        assert!(ids.contains(&vec!["<note>"]));
+    }
+
+    #[test]
+    fn an_update_listed_before_its_invitation_still_joins_it() {
+        assert_eq!(
+            found_uids(vec![
+                invitation("update", "ana@example.com", 5),
+                invitation("invite", "ana@example.com", 1),
+            ]),
+            [vec![1, 5]]
+        );
+    }
+
+    #[test]
+    fn a_counter_from_an_attendee_joins() {
+        let counter = meeting(
+            addressed(
+                message("later", &[], "ben@example.com", 3),
+                &["ana@example.com"],
+                &[],
+            ),
+            Method::Counter,
+            "evt-1",
+            Some("ana@example.com"),
+            &["ben@example.com"],
+        );
+        assert_eq!(
+            found_uids(vec![invitation("invite", "ana@example.com", 1), counter]),
+            [vec![1, 3]]
+        );
+    }
+
+    #[test]
+    fn a_cancellation_from_the_organizer_joins() {
+        let mut cancel = invitation("cancel", "ana@example.com", 4);
+        cancel.invite.as_mut().unwrap().method = Method::Cancel;
+        assert_eq!(
+            found_uids(vec![invitation("invite", "ana@example.com", 1), cancel]),
+            [vec![1, 4]]
+        );
+    }
+
+    #[test]
+    fn an_answer_matches_attendees_ignoring_case() {
+        let answer = meeting(
+            addressed(
+                message("yes", &[], "BEN@Example.COM", 3),
+                &["ana@example.com"],
+                &[],
+            ),
+            Method::Reply,
+            "evt-1",
+            Some("ANA@example.com"),
+            &["BEN@Example.COM"],
+        );
+        assert_eq!(
+            found_uids(vec![invitation("invite", "ana@example.com", 1), answer]),
+            [vec![1, 3]]
+        );
+    }
+
+    #[test]
+    fn two_copies_of_an_update_make_one_bubble_in_the_meeting() {
+        let update = invitation("update", "ana@example.com", 5);
+        let mut copy = update.clone();
+        copy.mailbox = "Archive".into();
+        copy.uid = 9;
+        assert_eq!(
+            found_uids(vec![
+                invitation("invite", "ana@example.com", 1),
+                update,
+                copy
+            ]),
+            [vec![1, 5]]
+        );
+    }
+
+    #[test]
+    fn an_earliest_invitation_without_an_organizer_admits_only_its_attendees_answers() {
+        let mut first = invitation("first", "ana@example.com", 1);
+        first.invite.as_mut().unwrap().organizer = None;
+        let second = invitation("second", "ana@example.com", 2);
+        let answer = meeting(
+            addressed(
+                message("yes", &[], "ben@example.com", 3),
+                &["ana@example.com"],
+                &[],
+            ),
+            Method::Reply,
+            "evt-1",
+            Some("ana@example.com"),
+            &["ben@example.com"],
+        );
+        assert_eq!(
+            found_uids(vec![first, second, answer]),
+            [vec![1], vec![2], vec![3]]
+        );
+    }
+
+    #[test]
+    fn messages_sent_at_the_same_moment_decide_the_event_by_message_id() {
+        let build = || {
+            let a = invitation("a", "ana@example.com", 5);
+            let mut b = invitation("b", "eve@example.net", 5);
+            b.uid = 6;
+            b.invite.as_mut().unwrap().organizer = Some(Person {
+                name: None,
+                address: "eve@example.net".into(),
+            });
+            (a, b, invitation("update", "ana@example.com", 7))
+        };
+        let (a, b, update) = build();
+        let forward = found_uids(vec![a, b, update]);
+        let (a, b, update) = build();
+        let backward = found_uids(vec![update, b, a]);
+        assert_eq!(forward, backward);
+        assert_eq!(forward, [vec![5, 7], vec![6]]);
+    }
+
+    #[test]
+    fn an_update_adopts_the_list_of_the_earliest_qualifying_list_message() {
+        let list_named = |mut message: Message, id: &str| {
+            message.mailing_list = Some(List {
+                id: id.into(),
+                name: id.into(),
+                post: None,
+            });
+            message
+        };
+        let first = list_named(invitation("one", "ana@example.com", 1), "a.example.org");
+        let second = list_named(invitation("two", "ana@example.com", 2), "b.example.org");
+        let update = invitation("update", "ana@example.com", 5);
+        let found = conversations(&account(), &BTreeSet::new(), vec![second, update, first]);
+        assert_eq!(found.len(), 2);
+        let joined = found.iter().find(|c| c.title == "a.example.org").unwrap();
+        assert_eq!(joined.messages.len(), 2);
     }
 }

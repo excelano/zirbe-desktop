@@ -78,19 +78,28 @@ Some services send a meeting's updates and answers without `In-Reply-To` or
 `References`. The `UID` of a meeting's calendar part counts as a threading
 identifier, so the messages that carry it join one conversation, under a check
 that they belong to the meeting. The earliest message held with a given `UID`
-decides the meeting's organizer and attendees. A later message with that `UID`
-qualifies when its method is `REQUEST`, `CANCEL` or `PUBLISH` and its
-calendar part names the same organizer, ignoring case, or when its method is
-`REPLY` or `COUNTER`, it is from one of those attendees and, if it names an
-organizer, the organizer is the same. A message with an empty `UID` never
-qualifies, and one that does not qualify stays apart even with the same `UID`,
-such as a meeting that moved to another organizer. The account's own messages count like anyone else's.
+decides the meeting's organizer and attendees; messages sent at the same moment
+are ordered by the lower `Message-ID`, then by folder and position. That
+message is held to the same check as every other. A message with an empty `UID`
+never qualifies.
 
-Whole threads join: a qualifying message brings the conversation its headers
-already place it in, so an invitation sent as a reply in an email thread pulls
-that thread together with the meeting's other messages. The mailing list rule
-and the private replies rule apply after this, so an invitation posted to a
-list stays in the list's conversation and its updates join it there.
+A message qualifies when its method is `REQUEST`, `CANCEL` or `PUBLISH` and its
+calendar part names the same organizer as the earliest message, or when its
+method is `REPLY` or `COUNTER`, it is from one of the earliest message's
+attendees and, if both name an organizer, the organizer is the same. Addresses
+compare ignoring case. When the earliest message names no organizer, only a
+`REPLY` or `COUNTER` from its attendees qualifies. A message that does not
+qualify stays apart even with the same `UID`, such as a meeting that moved to
+another organizer. The account's own messages count like anyone else's.
+
+Outside mailing lists, whole threads join: a qualifying message brings the
+conversation its headers already place it in, so an invitation sent as a reply
+in an email thread pulls that thread together with the meeting's other
+messages. The mailing list rule and the private replies rule apply after this.
+A qualifying message with no list of its own belongs to the list conversation
+of the earliest qualifying message of that `UID` that has one, so an
+invitation posted to a list stays in the list's conversation and its updates
+join it there; the other messages of an update's own thread do not follow it.
 
 ## Copies
 
