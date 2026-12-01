@@ -21,9 +21,7 @@ mod secrets;
 mod server;
 mod smtp;
 mod subject;
-#[allow(dead_code)]
 mod windows_zones;
-#[allow(dead_code)]
 mod zone;
 async fn settle_changes<S: Session>(
     connection: &mut S,
@@ -130,8 +128,8 @@ use tokio::sync::mpsc;
 pub use compose::{parse_people, reaction, reply};
 pub use kinds::{Kind, is_audio, is_video};
 pub use model::{
-    Account, Alert, Arrival, COLOURS, Change, Conversation, Copy, Draft, FolderInfo, INBOX, Invite,
-    Message, Original, Outgoing, Person, Role, Scope, Status, When,
+    Account, Alert, Arrival, Attendee, COLOURS, Change, Conversation, Copy, Draft, FolderInfo,
+    INBOX, Invite, Message, Method, Original, Outgoing, Person, Role, Scope, Status,
 };
 pub use presets::{Preset, for_address};
 pub use search::Query;

@@ -266,25 +266,24 @@ impl Demo {
         ];
         let mut conversations = conversations;
         if let Some(hike) = conversations.iter_mut().find(|c| c.key == "hike") {
-            let start = at(-5, 7, 30).format("%Y%m%dT%H%M%SZ").to_string();
-            let end = at(-5, 13, 0).format("%Y%m%dT%H%M%SZ").to_string();
             hike.messages[0].invite = Some(zirbe_store::Invite {
-                method: "REQUEST".into(),
+                method: zirbe_store::Method::Request,
+                uid: "hike@example.com".into(),
+                recurrence_id: None,
+                stamp: None,
                 summary: "Ridge trail hike".into(),
-                start: Some(zirbe_store::When {
-                    value: start,
-                    zone: None,
-                }),
-                end: Some(zirbe_store::When {
-                    value: end,
-                    zone: None,
-                }),
+                start: Some(zirbe_store::Moment::At(at(-5, 7, 30))),
+                end: Some(zirbe_store::Moment::At(at(-5, 13, 0))),
                 location: "North trailhead car park".into(),
-                organizer: "Ana Lopez".into(),
+                organizer: Some(zirbe_store::Person {
+                    name: Some("Ana Lopez".into()),
+                    address: "ana@example.com".into(),
+                }),
+                attendees: Vec::new(),
                 join: None,
                 sequence: 0,
                 cancelled: false,
-                answer: None,
+                more_events: 0,
                 ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".into(),
             });
             let mut thumbs_up = hike.messages[2].clone();

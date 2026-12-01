@@ -11,7 +11,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, TextFormat,
     Ui, UiBuilder, Vec2, pos2, vec2,
 };
-use zirbe_store::{Account, Conversation, Message, When};
+use zirbe_store::{Account, Conversation, Message, Method, Moment};
 
 use crate::audio::{self, Sound};
 use crate::contacts::Faces;
@@ -555,13 +555,7 @@ fn badge(ui: &Ui, shape: Rect, mine: bool, emojis: &[String], palette: &Palette)
     painter.galley(rect.min + vec2(7.0, 3.0), galley, palette.text);
 }
 
-fn when(moment: &When, clock: Clock) -> String {
-    let value = moment.value.trim();
-    if value.len() == 8 {
-        return chrono::NaiveDate::parse_from_str(value, "%Y%m%d")
-            .map(|date| format!("{} (all day)", date.format("%a %-d %b")))
-            .unwrap_or_else(|_| value.to_string());
-    }
+fn when(moment: &Moment, clock: Clock) -> String {
     let time = |naive: chrono::NaiveDateTime| {
         let hours = match clock {
             Clock::TwelveHour => naive.format("%-I:%M %p").to_string(),
@@ -569,17 +563,10 @@ fn when(moment: &When, clock: Clock) -> String {
         };
         format!("{} {hours}", naive.format("%a %-d %b"))
     };
-    if let Some(utc) = value.strip_suffix('Z') {
-        return chrono::NaiveDateTime::parse_from_str(utc, "%Y%m%dT%H%M%S")
-            .map(|naive| time(naive.and_utc().with_timezone(&Local).naive_local()))
-            .unwrap_or_else(|_| value.to_string());
-    }
-    let shown = chrono::NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
-        .map(time)
-        .unwrap_or_else(|_| value.to_string());
-    match &moment.zone {
-        Some(zone) => format!("{shown} ({zone})"),
-        None => shown,
+    match moment {
+        Moment::At(at) => time(at.with_timezone(&Local).naive_local()),
+        Moment::Day(date) => format!("{} (all day)", date.format("%a %-d %b")),
+        Moment::Floating(naive) => time(*naive),
     }
 }
 
@@ -604,9 +591,10 @@ fn extras(
     };
     if let Some(invite) = &message.invite {
         ui.add_space(4.0);
-        if invite.method == "REPLY" {
-            if let Some((who, answer)) = &invite.answer {
-                let said = match answer.as_str() {
+        if invite.method == Method::Reply {
+            if let Some(attendee) = invite.answer() {
+                let who = attendee.name.as_deref().unwrap_or(&attendee.address);
+                let said = match attendee.answer.as_deref().unwrap_or_default() {
                     "ACCEPTED" => "accepted",
                     "DECLINED" => "declined",
                     "TENTATIVE" => "said maybe to",
@@ -669,9 +657,9 @@ fn extras(
                                     .color(palette.secondary),
                             );
                         }
-                        if !invite.organizer.is_empty() {
+                        if let Some(organizer) = &invite.organizer {
                             ui.label(
-                                RichText::new(format!("From {}", invite.organizer))
+                                RichText::new(format!("From {}", organizer.display()))
                                     .size(12.0)
                                     .color(palette.secondary),
                             );

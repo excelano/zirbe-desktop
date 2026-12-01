@@ -1,7 +1,8 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use crate::model::{Invite, When};
+use crate::model::{Attendee, Invite, Method, Person};
+use crate::zone::{Moment, Zones, resolve};
 
 const MEETINGS: [&str; 4] = [
     "teams.microsoft.com",
@@ -80,26 +81,49 @@ fn meeting_link(text: &str) -> Option<String> {
         .map(|word| word.trim_end_matches(['.', ',', ';']).to_string())
 }
 
-pub(crate) fn parse(ics: &str) -> Option<Invite> {
-    let mut invite = Invite {
-        ics: ics.to_string(),
-        ..Invite::default()
-    };
-    let mut in_event = false;
-    let mut seen_event = false;
+fn person(line: &Line<'_>) -> (String, Option<String>) {
+    let address = line.value.trim();
+    let address = address
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("mailto:"))
+        .map_or(address, |_| &address[7..]);
+    (
+        address.trim().to_ascii_lowercase(),
+        param(line, "CN").map(str::to_string),
+    )
+}
+
+fn moment(line: &Line<'_>, zones: &Zones) -> Option<Moment> {
+    let date = param(line, "VALUE").is_some_and(|kind| kind.eq_ignore_ascii_case("DATE"))
+        || line.value.trim().len() == 8;
+    resolve(line.value, param(line, "TZID"), date, zones)
+}
+
+fn method(text: Option<&str>) -> Method {
+    match text.map(|text| text.trim().to_ascii_uppercase()).as_deref() {
+        None | Some("PUBLISH") => Method::Publish,
+        Some("CANCEL") => Method::Cancel,
+        Some("REPLY") => Method::Reply,
+        Some("COUNTER") => Method::Counter,
+        Some(_) => Method::Request,
+    }
+}
+
+fn read_event(lines: &[String], zones: &Zones, invite: &mut Invite) {
     let mut link_sources = Vec::new();
-    for raw in unfold(ics) {
-        let Some(line) = split(&raw) else {
+    for raw in lines {
+        let Some(line) = split(raw) else {
             continue;
         };
         match (line.name.as_str(), line.value) {
-            ("METHOD", method) => invite.method = method.trim().to_ascii_uppercase(),
-            ("BEGIN", "VEVENT") if !seen_event => in_event = true,
-            ("END", "VEVENT") if in_event => {
-                in_event = false;
-                seen_event = true;
+            ("UID", value) => invite.uid = value.trim().to_string(),
+            ("RECURRENCE-ID", _) => invite.recurrence_id = moment(&line, zones),
+            ("DTSTAMP", _) => {
+                invite.stamp = match resolve(line.value, None, false, zones) {
+                    Some(Moment::At(at)) => Some(at),
+                    _ => None,
+                }
             }
-            _ if !in_event => {}
             ("SUMMARY", value) => invite.summary = unescape(value),
             ("LOCATION", value) => {
                 invite.location = unescape(value);
@@ -109,75 +133,222 @@ pub(crate) fn parse(ics: &str) -> Option<Invite> {
             ("URL" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" | "X-GOOGLE-CONFERENCE", value) => {
                 link_sources.insert(0, unescape(value))
             }
-            ("DTSTART", value) => {
-                invite.start = Some(When {
-                    value: value.trim().to_string(),
-                    zone: param(&line, "TZID").map(str::to_string),
-                })
-            }
-            ("DTEND", value) => {
-                invite.end = Some(When {
-                    value: value.trim().to_string(),
-                    zone: param(&line, "TZID").map(str::to_string),
-                })
-            }
-            ("ORGANIZER", value) => {
-                invite.organizer = param(&line, "CN")
-                    .map(str::to_string)
-                    .unwrap_or_else(|| value.trim_start_matches("mailto:").to_string())
+            ("DTSTART", _) => invite.start = moment(&line, zones),
+            ("DTEND", _) => invite.end = moment(&line, zones),
+            ("ORGANIZER", _) => {
+                let (address, name) = person(&line);
+                invite.organizer = Some(Person { name, address });
             }
             ("SEQUENCE", value) => invite.sequence = value.trim().parse().unwrap_or(0),
             ("STATUS", value) => invite.cancelled |= value.trim().eq_ignore_ascii_case("CANCELLED"),
-            ("ATTENDEE", value) if invite.method == "REPLY" => {
-                let who = param(&line, "CN")
-                    .map(str::to_string)
-                    .unwrap_or_else(|| value.trim_start_matches("mailto:").to_string());
-                if let Some(answer) = param(&line, "PARTSTAT") {
-                    invite.answer = Some((who, answer.to_ascii_uppercase()));
-                }
+            ("ATTENDEE", _) => {
+                let (address, name) = person(&line);
+                invite.attendees.push(Attendee {
+                    address,
+                    name,
+                    answer: param(&line, "PARTSTAT").map(str::to_ascii_uppercase),
+                });
             }
             _ => {}
         }
     }
-    if !seen_event {
-        return None;
-    }
-    invite.cancelled |= invite.method == "CANCEL";
     invite.join = link_sources.iter().find_map(|text| meeting_link(text));
+}
+
+pub(crate) fn parse(ics: &str) -> Option<Invite> {
+    let mut method_text = None;
+    let mut zone_lines: Vec<String> = Vec::new();
+    let mut events: Vec<Vec<String>> = Vec::new();
+    let mut in_zone = false;
+    let mut event: Option<Vec<String>> = None;
+    for raw in unfold(ics) {
+        let Some(line) = split(&raw) else {
+            continue;
+        };
+        match (
+            line.name.as_str(),
+            line.value.trim().to_ascii_uppercase().as_str(),
+        ) {
+            ("BEGIN", "VEVENT") if event.is_none() => event = Some(Vec::new()),
+            ("END", "VEVENT") => events.extend(event.take()),
+            ("BEGIN", "VTIMEZONE") if event.is_none() => {
+                in_zone = true;
+                zone_lines.push(raw);
+            }
+            ("END", "VTIMEZONE") if in_zone => {
+                in_zone = false;
+                zone_lines.push(raw);
+            }
+            _ if in_zone => zone_lines.push(raw),
+            ("METHOD", _) if event.is_none() => method_text = Some(line.value.to_string()),
+            _ => {
+                if let Some(event) = &mut event {
+                    event.push(raw);
+                }
+            }
+        }
+    }
+    let at = events
+        .iter()
+        .position(|lines| {
+            !lines
+                .iter()
+                .any(|raw| split(raw).is_some_and(|line| line.name == "RECURRENCE-ID"))
+        })
+        .unwrap_or(0);
+    let master = events.get(at)?;
+    let zones = Zones::read(&zone_lines);
+    let mut invite = Invite {
+        method: method(method_text.as_deref()),
+        ics: ics.to_string(),
+        ..Invite::default()
+    };
+    read_event(master, &zones, &mut invite);
+    invite.cancelled |= invite.method == Method::Cancel;
+    let mut uids: Vec<&str> = events
+        .iter()
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(|raw| split(raw))
+                .find(|line| line.name == "UID")
+                .map_or("", |line| line.value.trim())
+        })
+        .collect();
+    uids.sort_unstable();
+    uids.dedup();
+    invite.more_events = uids.len().saturating_sub(1);
     Some(invite)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use chrono::{TimeZone, Utc};
 
-    const REQUEST: &str = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nSUMMARY:Troop committee\\, November\r\nDTSTART;TZID=Central Standard Time:20261115T190000\r\nDTEND;TZID=Central Standard Time:20261115T200000\r\nORGANIZER;CN=\"Harris, J.R.\":mailto:jr@example.com\r\nLOCATION:Room 4\r\nDESCRIPTION:Join here: https://teams.microsoft.com/l/meetup-join/abc\r\n 123 or call in.\r\nSEQUENCE:1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    use super::parse;
+    use crate::model::Method;
+    use crate::zone::Moment;
+
+    const REQUEST: &str = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VTIMEZONE\r\nTZID:Central Standard Time\r\nBEGIN:STANDARD\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:-0500\r\nTZOFFSETTO:-0600\r\nRRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=1SU;BYMONTH=11\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nDTSTART:16010101T020000\r\nTZOFFSETFROM:-0600\r\nTZOFFSETTO:-0500\r\nRRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=2SU;BYMONTH=3\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:troop-1\r\nDTSTAMP:20261101T120000Z\r\nSUMMARY:Troop committee\\, November\r\nDTSTART;TZID=Central Standard Time:20261115T190000\r\nDTEND;TZID=Central Standard Time:20261115T200000\r\nORGANIZER;CN=\"Harris, J.R.\":mailto:JR@example.com\r\nATTENDEE;CN=Ana Lopez;PARTSTAT=NEEDS-ACTION:mailto:Ana@Example.com\r\nATTENDEE:mailto:bo@example.com\r\nLOCATION:Room 4\r\nDESCRIPTION:Join here: https://teams.microsoft.com/l/meetup-join/abc\r\n 123 or call in.\r\nSEQUENCE:1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+    fn event(lines: &str) -> String {
+        format!("BEGIN:VCALENDAR\nMETHOD:REQUEST\n{lines}END:VCALENDAR\n")
+    }
 
     #[test]
     fn reads_an_invitation() {
         let invite = parse(REQUEST).expect("an invite");
+        assert_eq!(invite.method, Method::Request);
         assert_eq!(invite.summary, "Troop committee, November");
-        assert_eq!(invite.organizer, "Harris, J.R.");
+        let organizer = invite.organizer.expect("an organizer");
+        assert_eq!(organizer.name.as_deref(), Some("Harris, J.R."));
+        assert_eq!(organizer.address, "jr@example.com");
         assert_eq!(invite.location, "Room 4");
         assert_eq!(
             invite.join.as_deref(),
             Some("https://teams.microsoft.com/l/meetup-join/abc123")
         );
-        let start = invite.start.expect("a start");
-        assert_eq!(start.value, "20261115T190000");
-        assert_eq!(start.zone.as_deref(), Some("Central Standard Time"));
+        assert!(invite.start.is_some());
         assert_eq!(invite.sequence, 1);
+        assert_eq!(
+            invite.stamp,
+            Some(Utc.with_ymd_and_hms(2026, 11, 1, 12, 0, 0).unwrap())
+        );
         assert!(!invite.cancelled);
+    }
+
+    #[test]
+    fn exchange_times_resolve_through_their_vtimezone() {
+        let invite = parse(REQUEST).expect("an invite");
+        assert_eq!(
+            invite.start,
+            Some(Moment::At(
+                Utc.with_ymd_and_hms(2026, 11, 16, 1, 0, 0).unwrap()
+            ))
+        );
+        assert_eq!(
+            invite.end,
+            Some(Moment::At(
+                Utc.with_ymd_and_hms(2026, 11, 16, 2, 0, 0).unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn uid_attendees_and_organizer_address() {
+        let invite = parse(REQUEST).expect("an invite");
+        assert_eq!(invite.uid, "troop-1");
+        assert_eq!(invite.attendees.len(), 2);
+        assert_eq!(invite.attendees[0].address, "ana@example.com");
+        assert_eq!(invite.attendees[0].name.as_deref(), Some("Ana Lopez"));
+        assert_eq!(invite.attendees[0].answer.as_deref(), Some("NEEDS-ACTION"));
+        assert_eq!(invite.attendees[1].address, "bo@example.com");
+        assert_eq!(invite.attendees[1].name, None);
+        assert_eq!(invite.attendees[1].answer, None);
+        assert!(invite.answer().is_none());
+    }
+
+    #[test]
+    fn master_is_the_vevent_without_recurrence_id() {
+        let ics = event(
+            "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261201T100000Z\nSUMMARY:Moved one\nDTSTART:20261201T110000Z\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nSUMMARY:The series\nDTSTART:20261124T100000Z\nEND:VEVENT\n",
+        );
+        let invite = parse(&ics).expect("an invite");
+        assert_eq!(invite.summary, "The series");
+        assert_eq!(invite.recurrence_id, None);
+        assert_eq!(invite.more_events, 0);
+    }
+
+    #[test]
+    fn first_event_is_the_master_when_all_are_overrides() {
+        let ics = event(
+            "BEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261201T100000Z\nSUMMARY:One\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261208T100000Z\nSUMMARY:Two\nEND:VEVENT\n",
+        );
+        assert_eq!(parse(&ics).expect("an invite").summary, "One");
+    }
+
+    #[test]
+    fn cancelled_occurrence_carries_its_recurrence_id() {
+        let ics = "BEGIN:VCALENDAR\nMETHOD:CANCEL\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261201T100000Z\nSTATUS:CANCELLED\nSUMMARY:Weekly\nEND:VEVENT\nEND:VCALENDAR\n";
+        let invite = parse(ics).expect("a cancellation");
+        assert!(invite.cancelled);
+        assert_eq!(invite.method, Method::Cancel);
+        assert_eq!(
+            invite.recurrence_id,
+            Some(Moment::At(
+                Utc.with_ymd_and_hms(2026, 12, 1, 10, 0, 0).unwrap()
+            ))
+        );
+    }
+
+    #[test]
+    fn publish_and_missing_method_are_events() {
+        let body = "BEGIN:VEVENT\nUID:a\nSUMMARY:Fair\nEND:VEVENT\n";
+        let publish = format!("BEGIN:VCALENDAR\nMETHOD:PUBLISH\n{body}END:VCALENDAR\n");
+        assert_eq!(parse(&publish).expect("an event").method, Method::Publish);
+        let none = format!("BEGIN:VCALENDAR\n{body}END:VCALENDAR\n");
+        assert_eq!(parse(&none).expect("an event").method, Method::Publish);
+        let odd = format!("BEGIN:VCALENDAR\nMETHOD:REFRESH\n{body}END:VCALENDAR\n");
+        assert_eq!(parse(&odd).expect("an event").method, Method::Request);
+    }
+
+    #[test]
+    fn shared_file_counts_its_other_events() {
+        let ics = event(
+            "BEGIN:VEVENT\nUID:a\nSUMMARY:One\nEND:VEVENT\nBEGIN:VEVENT\nUID:b\nSUMMARY:Two\nEND:VEVENT\nBEGIN:VEVENT\nUID:c\nSUMMARY:Three\nEND:VEVENT\n",
+        );
+        let invite = parse(&ics).expect("an invite");
+        assert_eq!(invite.summary, "One");
+        assert_eq!(invite.more_events, 2);
     }
 
     #[test]
     fn reads_a_reply_and_a_cancellation() {
         let reply = "BEGIN:VCALENDAR\nMETHOD:REPLY\nBEGIN:VEVENT\nATTENDEE;PARTSTAT=ACCEPTED;CN=Ana Lopez:mailto:ana@example.com\nSUMMARY:Lunch\nDTSTART:20261116T170000Z\nEND:VEVENT\nEND:VCALENDAR\n";
         let invite = parse(reply).expect("a reply");
-        assert_eq!(
-            invite.answer,
-            Some(("Ana Lopez".to_string(), "ACCEPTED".to_string()))
-        );
+        let answer = invite.answer().expect("an answer");
+        assert_eq!(answer.name.as_deref(), Some("Ana Lopez"));
+        assert_eq!(answer.answer.as_deref(), Some("ACCEPTED"));
         let cancel = reply.replace("METHOD:REPLY", "METHOD:CANCEL");
         assert!(parse(&cancel).expect("a cancellation").cancelled);
     }

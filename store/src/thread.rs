@@ -753,7 +753,7 @@ pub(crate) mod tests {
     fn an_answer_to_a_meeting_stays_with_the_invitation() {
         let mut answer = message("yes", &["invite"], "ana@example.com", 2);
         answer.invite = Some(crate::model::Invite {
-            method: "REPLY".into(),
+            method: crate::model::Method::Reply,
             ..Default::default()
         });
         let found = conversations(

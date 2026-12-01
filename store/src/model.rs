@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::kinds::Kind;
+use crate::zone::Moment;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
@@ -202,25 +203,52 @@ pub struct Message {
     pub kinds: Vec<Kind>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Invite {
-    pub method: String,
-    pub summary: String,
-    pub start: Option<When>,
-    pub end: Option<When>,
-    pub location: String,
-    pub organizer: String,
-    pub join: Option<String>,
-    pub sequence: u32,
-    pub cancelled: bool,
-    pub answer: Option<(String, String)>,
-    pub ics: String,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Method {
+    #[default]
+    Request,
+    Cancel,
+    Reply,
+    Counter,
+    Publish,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct When {
-    pub value: String,
-    pub zone: Option<String>,
+pub struct Attendee {
+    pub address: String,
+    pub name: Option<String>,
+    pub answer: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub method: Method,
+    pub uid: String,
+    pub recurrence_id: Option<Moment>,
+    pub stamp: Option<DateTime<Utc>>,
+    pub summary: String,
+    pub start: Option<Moment>,
+    pub end: Option<Moment>,
+    pub location: String,
+    pub organizer: Option<Person>,
+    pub attendees: Vec<Attendee>,
+    pub join: Option<String>,
+    pub sequence: u32,
+    pub cancelled: bool,
+    pub more_events: usize,
+    pub ics: String,
+}
+
+impl Invite {
+    pub fn answer(&self) -> Option<&Attendee> {
+        match self.method {
+            Method::Reply | Method::Counter => self
+                .attendees
+                .iter()
+                .find(|attendee| attendee.answer.is_some()),
+            _ => None,
+        }
+    }
 }
 
 impl Message {

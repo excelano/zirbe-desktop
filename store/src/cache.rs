@@ -31,7 +31,7 @@ pub(crate) struct Listing {
     pub at: i64,
 }
 
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -291,6 +291,19 @@ mod tests {
         assert_eq!(sent.name, "INBOX.Sent");
         assert!(sent.messages.is_empty());
         assert_eq!(data.unfiled[0].mailbox, "INBOX.Sent");
+        assert_eq!(data.format, super::FORMAT);
+    }
+
+    #[test]
+    fn an_older_cache_format_loads_empty() {
+        let json = r#"{"format":5,"inbox":{"name":"INBOX","uid_validity":1,"messages":{"1":{"folder":"Inbox","uid":1,"message_id":"<1@x>","in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"Hi","date":"2026-11-09T12:00:00Z","text":"","attachments":[],"seen":true,"partial":false,"invite":{"method":"REQUEST","summary":"Lunch","start":{"value":"20261116T170000Z","zone":null},"end":null,"location":"","organizer":"Ana","join":null,"sequence":0,"cancelled":false,"answer":null,"ics":""}}}}}"#;
+        let path =
+            std::env::temp_dir().join(format!("zirbe-format-test-{}.json", std::process::id()));
+        std::fs::write(&path, json).expect("a written cache");
+        let data = load_data(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(data.inbox.messages.is_empty());
+        assert_eq!(data.inbox.uid_validity, 0);
         assert_eq!(data.format, super::FORMAT);
     }
 
