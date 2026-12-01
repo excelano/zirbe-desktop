@@ -21,6 +21,7 @@ struct Rule {
     month: u32,
     ordinal: i32,
     weekday: Weekday,
+    until: Option<NaiveDateTime>,
 }
 
 struct Observance {
@@ -37,7 +38,7 @@ impl Observance {
             for year in [year - 1, year] {
                 if let Some(day) = rule.day_in(year) {
                     let onset = day.and_time(self.start.time());
-                    if onset > self.start {
+                    if onset > self.start && rule.until.is_none_or(|until| onset <= until) {
                         onsets.push(onset);
                     }
                 }
@@ -54,7 +55,9 @@ impl Rule {
             let ahead = (self.weekday.num_days_from_monday() + 7
                 - first.weekday().num_days_from_monday())
                 % 7;
-            first.checked_add_days(Days::new(u64::from(ahead) + 7 * (self.ordinal as u64 - 1)))
+            let day = first
+                .checked_add_days(Days::new(u64::from(ahead) + 7 * (self.ordinal as u64 - 1)))?;
+            (day.month() == self.month).then_some(day)
         } else {
             let next = if self.month == 12 {
                 NaiveDate::from_ymd_opt(year + 1, 1, 1)?
@@ -74,10 +77,21 @@ impl Rule {
     fn parse(value: &str) -> Option<Rule> {
         let mut month = None;
         let mut by_day = None;
+        let mut until = None;
         for part in value.split(';') {
-            match part.split_once('=')? {
+            let Some(pair) = part.split_once('=') else {
+                continue;
+            };
+            match pair {
                 ("BYMONTH", number) => month = number.parse().ok(),
                 ("BYDAY", day) => by_day = Some(day),
+                ("UNTIL", end) => {
+                    until = parse_wall(end.trim_end_matches('Z')).or_else(|| {
+                        NaiveDate::parse_from_str(end, "%Y%m%d")
+                            .ok()?
+                            .and_hms_opt(23, 59, 59)
+                    })
+                }
                 _ => {}
             }
         }
@@ -102,6 +116,7 @@ impl Rule {
                 "SU" => Weekday::Sun,
                 _ => return None,
             },
+            until,
         })
     }
 }
@@ -246,8 +261,7 @@ pub(crate) fn resolve(
         return Some(Moment::Floating(wall));
     };
     let windows = strip_prefix_ignoring_case(tzid, "tzone://Microsoft/").unwrap_or(tzid);
-    let instant = tzid
-        .parse::<Tz>()
+    let instant = Tz::from_str_insensitive(tzid)
         .ok()
         .and_then(|zone| iana_instant(zone, wall))
         .or_else(|| {
@@ -394,6 +408,10 @@ END:VTIMEZONE",
             Some(utc("2026-03-07T18:00"))
         );
         assert_eq!(
+            at("Custom", "20261101T013000"),
+            Some(utc("2026-11-01T06:30"))
+        );
+        assert_eq!(
             at("Custom", "20261101T120000"),
             Some(utc("2026-11-01T18:00"))
         );
@@ -409,6 +427,59 @@ END:VTIMEZONE",
             at("Europe Custom", "20261025T120000"),
             Some(utc("2026-10-25T11:00"))
         );
+    }
+
+    #[test]
+    fn a_retired_rule_stops_at_its_until() {
+        let zones = Zones::read(&lines(
+            "BEGIN:VTIMEZONE
+TZID:Old US
+BEGIN:STANDARD
+DTSTART:16010101T020000
+TZOFFSETFROM:-0500
+TZOFFSETTO:-0600
+RRULE:FREQ=YEARLY;BYDAY=-1SU;BYMONTH=10;UNTIL=20061029T070000Z
+END:STANDARD
+BEGIN:STANDARD
+DTSTART:20071104T020000
+TZOFFSETFROM:-0500
+TZOFFSETTO:-0600
+RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11;
+END:STANDARD
+BEGIN:DAYLIGHT
+DTSTART:16010101T020000
+TZOFFSETFROM:-0600
+TZOFFSETTO:-0500
+RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=4;UNTIL=20060402T080000Z
+END:DAYLIGHT
+BEGIN:DAYLIGHT
+DTSTART:20070311T020000
+TZOFFSETFROM:-0600
+TZOFFSETTO:-0500
+RRULE:FREQ=YEARLY;BYDAY=2SU;BYMONTH=3
+END:DAYLIGHT
+END:VTIMEZONE",
+        ));
+        assert_eq!(
+            resolve("20261028T120000", Some("Old US"), false, &zones),
+            Some(utc("2026-10-28T17:00"))
+        );
+    }
+
+    #[test]
+    fn iana_name_ignores_case() {
+        assert_eq!(
+            zoned("20261202T130000", "america/chicago"),
+            Some(utc("2026-12-02T19:00"))
+        );
+    }
+
+    #[test]
+    fn an_ordinal_past_the_month_has_no_day() {
+        let rule = Rule::parse("FREQ=YEARLY;BYMONTH=2;BYDAY=5SU").unwrap();
+        assert_eq!(rule.day_in(2026), None);
+        let rule = Rule::parse("FREQ=YEARLY;BYMONTH=11;BYDAY=5SU").unwrap();
+        assert_eq!(rule.day_in(2026), NaiveDate::from_ymd_opt(2026, 11, 29));
     }
 
     #[test]
