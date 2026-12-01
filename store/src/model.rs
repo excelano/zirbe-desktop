@@ -203,6 +203,8 @@ pub struct Message {
     pub kinds: Vec<Kind>,
     #[serde(skip)]
     pub card: Option<Card>,
+    #[serde(skip)]
+    pub in_drafts: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,14 +273,20 @@ fn readable_invite<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Invite {
-    pub fn answer(&self) -> Option<&Attendee> {
-        match self.method {
-            Method::Reply | Method::Counter => self
-                .attendees
-                .iter()
-                .find(|attendee| attendee.answer.is_some()),
-            _ => None,
+    pub fn answer(&self, from: Option<&str>) -> Option<&Attendee> {
+        if !matches!(self.method, Method::Reply | Method::Counter) {
+            return None;
         }
+        let answering = || {
+            self.attendees
+                .iter()
+                .filter(|attendee| attendee.answer.is_some())
+        };
+        answering()
+            .find(|attendee| {
+                from.is_some_and(|from| attendee.address.trim().eq_ignore_ascii_case(from.trim()))
+            })
+            .or_else(|| answering().next())
     }
 }
 

@@ -731,8 +731,10 @@ fn invitation(
     );
     ui.add_space(4.0);
     if is_answer(message) {
-        if let Some(attendee) = invite.answer() {
+        let sender = message.from.as_ref().map(|from| from.address.as_str());
+        if let Some(attendee) = invite.answer(sender) {
             let said = match attendee.answer.as_deref().unwrap_or_default() {
+                _ if invite.method == Method::Counter => "proposed a new time for",
                 "ACCEPTED" => "accepted",
                 "DECLINED" => "declined",
                 "TENTATIVE" => "said maybe to",

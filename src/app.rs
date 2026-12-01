@@ -3691,6 +3691,7 @@ mod tests {
             invite: None,
             waiting: false,
             card: None,
+            in_drafts: false,
             kinds: kinds.to_vec(),
         }
     }

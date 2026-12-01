@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_cache_format_loads_empty() {
+    fn an_older_cache_format_keeps_all_but_its_messages() {
         let json = format!(
             r#"{{"format":5,"inbox":{{"name":"INBOX","uid_validity":1,"messages":{{"1":{}}}}},"unfiled":[{}],"pinned":["hike"],"unsent":[{{"message_id":"<u@x>","raw":"Subject: Hi"}}],"transcripts":{{"<t@x>":"noon"}}}}"#,
             old_message(1),

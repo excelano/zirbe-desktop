@@ -79,7 +79,8 @@ Some services send a meeting's updates and answers without `In-Reply-To` or
 identifier, so the messages that carry it join one conversation, under a check
 that they belong to the meeting. The earliest message held with a given `UID`
 decides the meeting's organizer and attendees; messages sent at the same moment
-are ordered by the lower `Message-ID`, then by folder and position. That
+are ordered by the lower `Message-ID`, a message without a `Message-ID` sorting
+before one with, then by folder name, then by IMAP UID. That
 message is held to the same check as every other. A message with an empty `UID`
 never qualifies.
 
@@ -102,6 +103,59 @@ A qualifying message with no list of its own belongs to the list conversation
 of the earliest qualifying message of that `UID` that has one, so an
 invitation posted to a list stays in the list's conversation and its updates
 join it there; the other messages of an update's own thread do not follow it.
+
+## Meeting cards
+
+A message whose calendar part is a `REQUEST`, `CANCEL` or `PUBLISH` carries a
+card, and so does one whose part is a `REPLY` or `COUNTER`. A message carries
+none when it has no calendar part, and a context message at the top of a
+conversation carries none.
+
+The messages of one meeting are grouped by `UID` and `RECURRENCE-ID`, so the
+series and each of its occurrences are groups of their own. Only `REQUEST`,
+`CANCEL` and `PUBLISH` messages belong to a group. Messages in a group are
+compared by newness, the tuple of `SEQUENCE`, `DTSTAMP` and the message's date,
+in that order. A message without a `DTSTAMP` is read as stamped at its own
+date. Copies of one message that share a `Message-ID` are the same message,
+whatever folder holds them, and never replace one another.
+
+The newest message of a group is Live, whatever its method, so a cancellation
+that is newest keeps its Open in Calendar button. Every earlier message of the
+group is Replaced, or Cancelled when the newest message cancels. A message
+cancels when its method is `CANCEL` or its calendar part says
+`STATUS:CANCELLED`. A cancellation of the series, one without a
+`RECURRENCE-ID`, also makes Cancelled every card of that `UID` that is
+older than it, the series' occurrences included. Across groups the comparison
+is by `DTSTAMP` alone, or by the message's date when there is none, because
+each occurrence counts its own `SEQUENCE`. A `REPLY` or `COUNTER` card is
+always Live.
+
+A card is marked Updated when its message has a `SEQUENCE` above zero or the
+group holds an older message.
+
+The user's answer appears on the Live card of an invitation. It is the newest
+by message date of the `REPLY` and `COUNTER` messages of the same group that
+are from one of the account's own addresses, its main address or an alias, are
+not held only in the Drafts folder, and have a `SEQUENCE` at least that of the
+Live invitation or are dated after it. A reply or counter from anyone else is
+never the user's answer, whoever its attendee lines list. In a qualifying
+message the answer is that of the attendee line with a participation status
+whose address the account owns, and when there is none, of the only attendee
+line with a status. The answer names the address it was given as. A Live card
+that cancels does not show it.
+
+When an invitation is addressed to one of the account's aliases, or to several
+of its addresses and not the main one, the card records the first of the
+account's addresses it names as the one invited. It records nothing when the
+main address is among the attendees.
+
+A card's title is the summary of its own calendar part, except for a `CANCEL`
+or `REPLY`, whose summary some services prefix with `Canceled: `,
+`Cancelled: `, `Accepted: `, `Declined: `, `Tentative: ` or
+`Tentatively accepted: `. When the conversation holds a `REQUEST` or `PUBLISH`
+of the same `UID` with a summary, the newest, preferring the same group, gives
+the title of every `CANCEL`, `REPLY` and `COUNTER` card. Otherwise the
+prefix is removed, ignoring case, from a `CANCEL` or `REPLY` summary.
 
 ## Copies
 

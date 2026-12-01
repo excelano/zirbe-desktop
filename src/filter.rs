@@ -187,6 +187,7 @@ mod tests {
             invite: None,
             waiting: false,
             card: None,
+            in_drafts: false,
             kinds: Vec::new(),
         }
     }

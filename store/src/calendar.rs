@@ -14,7 +14,7 @@ const TITLE_PREFIXES: &[&str] = &[
     "Tentatively accepted: ",
 ];
 
-type Newness = (u32, Option<DateTime<Utc>>, DateTime<Utc>);
+type Newness = (u32, DateTime<Utc>, DateTime<Utc>);
 
 pub fn mark(messages: &mut [Message], me: &Account) {
     let cards: Vec<Option<Card>> = (0..messages.len())
@@ -51,7 +51,7 @@ fn card(messages: &[Message], index: usize, me: &Account) -> Option<Card> {
             other.cancelled
                 && other.recurrence_id.is_none()
                 && other.uid == invite.uid
-                && newness(message) > newness(newest)
+                && stamped(message) > stamped(newest)
         });
     let state = if series_cancelled {
         CardState::Cancelled
@@ -91,11 +91,19 @@ fn in_group(a: &Invite, b: &Invite) -> bool {
     a.uid == b.uid && a.recurrence_id == b.recurrence_id
 }
 
+fn stamped(message: &Message) -> DateTime<Utc> {
+    message
+        .invite
+        .as_ref()
+        .and_then(|invite| invite.stamp)
+        .unwrap_or(message.date)
+}
+
 fn newness(message: &Message) -> Newness {
     let invite = message.invite.as_ref();
     (
         invite.map_or(0, |invite| invite.sequence),
-        invite.and_then(|invite| invite.stamp),
+        stamped(message),
         message.date,
     )
 }
@@ -151,30 +159,30 @@ fn my_answer(messages: &[Message], live: &Message, me: &Account) -> Option<MyAns
         .iter()
         .filter_map(|message| {
             let invite = message.invite.as_ref()?;
-            if !matches!(invite.method, Method::Reply | Method::Counter)
+            let from = message
+                .from
+                .as_ref()
+                .filter(|from| me.owns(&from.address))?;
+            if message.in_drafts
+                || !matches!(invite.method, Method::Reply | Method::Counter)
                 || !in_group(invite, live_invite)
                 || (invite.sequence < live_invite.sequence && message.date <= live.date)
             {
                 return None;
             }
-            let mut answering = invite
-                .attendees
-                .iter()
-                .filter(|attendee| attendee.answer.is_some());
-            let owned = invite
-                .attendees
-                .iter()
-                .find(|attendee| attendee.answer.is_some() && me.owns(&attendee.address));
-            let (attendee, address) = match owned {
-                Some(attendee) => (attendee, attendee.address.as_str()),
-                None => {
-                    let only = answering.next().filter(|_| answering.next().is_none())?;
-                    let from = message
-                        .from
-                        .as_ref()
-                        .filter(|from| me.owns(&from.address))?;
-                    (only, from.address.as_str())
-                }
+            let answering = || {
+                invite
+                    .attendees
+                    .iter()
+                    .filter(|attendee| attendee.answer.is_some())
+            };
+            let attendee = answering()
+                .find(|attendee| me.owns(&attendee.address))
+                .or_else(|| answering().next().filter(|_| answering().count() == 1))?;
+            let address = if me.owns(&attendee.address) {
+                attendee.address.as_str()
+            } else {
+                from.address.as_str()
             };
             Some((
                 message.date,
@@ -378,6 +386,57 @@ mod tests {
         assert_eq!(found[2].card.as_ref().unwrap().mine, None);
         assert_eq!(state(&found[0]), CardState::Replaced);
         assert_eq!(found[0].card.as_ref().unwrap().mine, None);
+    }
+
+    #[test]
+    fn a_counter_from_someone_else_listing_me_is_not_my_answer() {
+        let mut counter = mail("b", "ben@example.com", 2, Method::Counter, 0);
+        counter.invite.as_mut().unwrap().attendees = vec![
+            Attendee {
+                address: "ben@example.com".into(),
+                name: None,
+                answer: None,
+            },
+            Attendee {
+                address: ME.into(),
+                name: None,
+                answer: Some("ACCEPTED".into()),
+            },
+        ];
+        let found = marked(vec![invitation("a", 1, 0), counter]);
+        assert_eq!(found[0].card.as_ref().unwrap().mine, None);
+    }
+
+    #[test]
+    fn an_answer_held_only_in_drafts_is_not_mine() {
+        let mut reply = answer("b", ME, 2, 0, "ACCEPTED");
+        reply.in_drafts = true;
+        let found = marked(vec![invitation("a", 1, 0), reply]);
+        assert_eq!(found[0].card.as_ref().unwrap().mine, None);
+    }
+
+    #[test]
+    fn a_series_cancellation_is_compared_by_stamp_not_sequence() {
+        let mut occurrence = invitation("a", 1, 2);
+        occurrence.invite.as_mut().unwrap().recurrence_id = Some(crate::Moment::At(
+            Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap(),
+        ));
+        let found = marked(vec![
+            occurrence,
+            mail("b", "ana@example.com", 2, Method::Cancel, 1),
+        ]);
+        assert_eq!(state(&found[0]), CardState::Cancelled);
+    }
+
+    #[test]
+    fn a_missing_stamp_reads_as_the_message_date() {
+        let mut stamped = invitation("a", 1, 1);
+        stamped.invite.as_mut().unwrap().stamp =
+            Some(Utc.with_ymd_and_hms(2000, 1, 1, 0, 0, 0).unwrap());
+        let unstamped = invitation("b", 2, 1);
+        let found = marked(vec![stamped, unstamped]);
+        assert_eq!(state(&found[0]), CardState::Replaced);
+        assert_eq!(state(&found[1]), CardState::Live);
     }
 
     #[test]

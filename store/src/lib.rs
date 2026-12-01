@@ -967,7 +967,12 @@ impl<S: Server> Worker<S> {
             .iter()
             .filter_map(|account| {
                 let data = self.data.get(&account.key())?;
-                let mut found = thread::conversations(account, &data.started, data.messages());
+                let drafts = actions::role_folder(&data.folders, Role::Drafts);
+                let mut messages = data.messages();
+                for message in &mut messages {
+                    message.in_drafts = drafts.as_ref() == Some(&message.mailbox);
+                }
+                let mut found = thread::conversations(account, &data.started, messages);
                 for conversation in &mut found {
                     conversation.pinned = data.pinned.contains(&conversation.key);
                     conversation.alert = data

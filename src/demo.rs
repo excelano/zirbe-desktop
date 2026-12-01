@@ -103,6 +103,7 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
                 invite: None,
                 waiting: false,
                 card: None,
+                in_drafts: false,
                 kinds: Vec::new(),
             }
         })
@@ -626,6 +627,7 @@ impl MailSource for Demo {
             invite: None,
             waiting: false,
             card: None,
+            in_drafts: false,
             kinds: Vec::new(),
         };
         match key.and_then(|key| conversations.iter_mut().find(|c| c.key == key)) {

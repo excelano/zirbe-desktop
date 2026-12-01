@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(invite.attendees[1].address, "bo@example.com");
         assert_eq!(invite.attendees[1].name, None);
         assert_eq!(invite.attendees[1].answer, None);
-        assert!(invite.answer().is_none());
+        assert!(invite.answer(None).is_none());
     }
 
     #[test]
@@ -378,7 +378,7 @@ mod tests {
     fn reads_a_reply_and_a_cancellation() {
         let reply = "BEGIN:VCALENDAR\nMETHOD:REPLY\nBEGIN:VEVENT\nATTENDEE;PARTSTAT=ACCEPTED;CN=Ana Lopez:mailto:ana@example.com\nSUMMARY:Lunch\nDTSTART:20261116T170000Z\nEND:VEVENT\nEND:VCALENDAR\n";
         let invite = parse(reply).expect("a reply");
-        let answer = invite.answer().expect("an answer");
+        let answer = invite.answer(None).expect("an answer");
         assert_eq!(answer.name.as_deref(), Some("Ana Lopez"));
         assert_eq!(answer.answer.as_deref(), Some("ACCEPTED"));
         let cancel = reply.replace("METHOD:REPLY", "METHOD:CANCEL");
