@@ -760,7 +760,8 @@ fn invitation(
                 );
                 if let Some(id) = details.filter(|_| message.card.is_some()) {
                     details_button(ui, id, palette);
-                    message_menu(&line, message, menu.0, menu.1, &mut chosen);
+                    let folded = !ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+                    message_menu(&line, message, menu, folded, &mut chosen);
                 }
             });
         }
@@ -784,102 +785,104 @@ fn invitation(
     };
     let title = card.map_or(invite.summary.as_str(), |card| card.title.as_str());
     placed(ui, mine, shape, 320.0, &mut |ui| {
-        let frame = egui::Frame::new()
-            .fill(palette.field)
-            .stroke(egui::Stroke::new(1.0, palette.separator))
-            .corner_radius(12.0)
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                ui.set_width(300.0);
-                if let Some((text, color)) = heading {
-                    ui.label(RichText::new(text).size(11.5).strong().color(color));
-                }
-                ui.label(RichText::new(title).size(14.0).strong().color(palette.text));
-                if live && invite.method == Method::Publish && invite.more_events > 0 {
-                    ui.label(
-                        RichText::new(format!("and {} more", invite.more_events))
-                            .size(12.0)
-                            .color(palette.secondary),
-                    );
-                }
-                if let Some(start) = &invite.start {
-                    ui.label(
-                        RichText::new(span(start, invite.end.as_ref(), view.clock))
-                            .size(12.5)
-                            .color(palette.text),
-                    );
-                }
-                if !invite.location.is_empty() {
-                    ui.label(
-                        RichText::new(&invite.location)
-                            .size(12.0)
-                            .color(palette.secondary),
-                    );
-                }
-                if let Some(organizer) = &invite.organizer {
-                    let from = match relayed(message) {
-                        Some((_, sender)) => {
-                            format!("{} via {}", organizer.display(), sender.address)
-                        }
-                        None => organizer.display().to_string(),
-                    };
-                    ui.label(
-                        RichText::new(format!("From {from}"))
-                            .size(12.0)
-                            .color(palette.secondary),
-                    );
-                }
-                if let Some(card) = card {
-                    if let Some(alias) = &card.invited_as {
+        let area = ui.scope_builder(UiBuilder::new().sense(Sense::click()), |ui| {
+            egui::Frame::new()
+                .fill(palette.field)
+                .stroke(egui::Stroke::new(1.0, palette.separator))
+                .corner_radius(12.0)
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(300.0);
+                    if let Some((text, color)) = heading {
+                        ui.label(RichText::new(text).size(11.5).strong().color(color));
+                    }
+                    ui.label(RichText::new(title).size(14.0).strong().color(palette.text));
+                    if live && invite.method == Method::Publish && invite.more_events > 0 {
                         ui.label(
-                            RichText::new(format!("To {alias}"))
+                            RichText::new(format!("and {} more", invite.more_events))
                                 .size(12.0)
                                 .color(palette.secondary),
                         );
                     }
-                    let said = card.mine.as_ref().and_then(|mine| {
-                        let said = match mine.answer.as_str() {
-                            "ACCEPTED" => "You accepted",
-                            "DECLINED" => "You declined",
-                            "TENTATIVE" => "You said maybe",
-                            "DELEGATED" => "You delegated it",
-                            _ => return None,
-                        };
-                        Some(if mine.address.eq_ignore_ascii_case(me.address.trim()) {
-                            said.to_string()
-                        } else {
-                            format!("{said} as {}", mine.address)
-                        })
-                    });
-                    if let Some(said) = said.filter(|_| live) {
-                        ui.label(RichText::new(said).size(12.5).strong().color(palette.text));
+                    if let Some(start) = &invite.start {
+                        ui.label(
+                            RichText::new(span(start, invite.end.as_ref(), view.clock))
+                                .size(12.5)
+                                .color(palette.text),
+                        );
                     }
-                }
-                if live {
-                    ui.horizontal(|ui| {
-                        if let Some(link) = &invite.join
-                            && !cancelling
-                            && ui.button("Join").on_hover_text(link).clicked()
-                        {
-                            chosen = Some(Choice::Join(link.clone()));
-                        }
-                        let label = if invite.method == Method::Publish {
-                            "Add to Calendar"
-                        } else {
-                            "Open in Calendar"
+                    if !invite.location.is_empty() {
+                        ui.label(
+                            RichText::new(&invite.location)
+                                .size(12.0)
+                                .color(palette.secondary),
+                        );
+                    }
+                    if let Some(organizer) = &invite.organizer {
+                        let from = match relayed(message) {
+                            Some((_, sender)) => {
+                                format!("{} via {}", organizer.display(), sender.address)
+                            }
+                            None => organizer.display().to_string(),
                         };
-                        if ui.button(label).clicked() {
-                            chosen = Some(Choice::OpenInCalendar);
+                        ui.label(
+                            RichText::new(format!("From {from}"))
+                                .size(12.0)
+                                .color(palette.secondary),
+                        );
+                    }
+                    if let Some(card) = card {
+                        if let Some(alias) = &card.invited_as {
+                            ui.label(
+                                RichText::new(format!("To {alias}"))
+                                    .size(12.0)
+                                    .color(palette.secondary),
+                            );
                         }
-                    });
-                }
-                if let Some(id) = details {
-                    details_button(ui, id, palette);
-                }
-            });
-        if details.is_some() {
-            let area = frame.response.interact(Sense::click());
-            message_menu(&area, message, menu.0, menu.1, &mut chosen);
+                        let said = card.mine.as_ref().and_then(|mine| {
+                            let said = match mine.answer.as_str() {
+                                "ACCEPTED" => "You accepted",
+                                "DECLINED" => "You declined",
+                                "TENTATIVE" => "You said maybe",
+                                "DELEGATED" => "You delegated it",
+                                _ => return None,
+                            };
+                            Some(if mine.address.eq_ignore_ascii_case(me.address.trim()) {
+                                said.to_string()
+                            } else {
+                                format!("{said} as {}", mine.address)
+                            })
+                        });
+                        if let Some(said) = said.filter(|_| live && !cancelling) {
+                            ui.label(RichText::new(said).size(12.5).strong().color(palette.text));
+                        }
+                    }
+                    if live {
+                        ui.horizontal(|ui| {
+                            if let Some(link) = &invite.join
+                                && !cancelling
+                                && ui.button("Join").on_hover_text(link).clicked()
+                            {
+                                chosen = Some(Choice::Join(link.clone()));
+                            }
+                            let label = if invite.method == Method::Publish {
+                                "Add to Calendar"
+                            } else {
+                                "Open in Calendar"
+                            };
+                            if ui.button(label).clicked() {
+                                chosen = Some(Choice::OpenInCalendar);
+                            }
+                        });
+                    }
+                    if let Some(id) = details {
+                        details_button(ui, id, palette);
+                    }
+                });
+        });
+        if let Some(id) = details {
+            let folded = !ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+            message_menu(&area.response, message, menu, folded, &mut chosen);
         }
     });
     chosen
@@ -958,8 +961,8 @@ fn extras(
 fn message_menu(
     area: &egui::Response,
     message: &Message,
-    full: Option<&String>,
-    images_by_default: bool,
+    (full, images_by_default): (Option<&String>, bool),
+    folded: bool,
     chosen: &mut Option<Choice>,
 ) {
     area.context_menu(|ui| {
@@ -983,7 +986,7 @@ fn message_menu(
         item(ui, "Reply to This Message", Choice::ReplyTo);
         item(ui, "Forward…", Choice::Forward);
         item(ui, "Copy Text", Choice::Copy);
-        if message.html {
+        if message.html && folded {
             item(
                 ui,
                 "Web View",
@@ -993,7 +996,7 @@ fn message_menu(
             );
             item(ui, "Web View with Images", Choice::Web { images: true });
         }
-        if message.quoted {
+        if message.quoted && !folded {
             let quoted = if full.is_some() {
                 "Hide Quoted Text"
             } else {
@@ -1186,7 +1189,13 @@ fn bubble(
         top += CONTROLS + CHIP_GAP;
     }
     let area = area.on_hover_text(dates::stamp(message.date, style.clock));
-    message_menu(&area, message, full, images_by_default, &mut chosen);
+    message_menu(
+        &area,
+        message,
+        (full, images_by_default),
+        folded,
+        &mut chosen,
+    );
     for (index, name) in message.attachments.iter().enumerate() {
         let spot = Rect::from_min_size(pos2(inside.left(), top), vec2(inside.width(), CHIP));
         let choice = if is_audio(name) {
