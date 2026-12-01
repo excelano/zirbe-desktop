@@ -72,6 +72,25 @@ deleting the private conversation never moves it.
 A reaction and an answer to a meeting invitation never split off, whoever they
 go to. They stay with the message they answer.
 
+## Meeting messages
+
+Some services send a meeting's updates and answers without `In-Reply-To` or
+`References`. The `UID` of a meeting's calendar part counts as a threading
+identifier, so the messages that carry it join one conversation, under a check
+that they belong to the meeting. The earliest message held with a given `UID`
+decides the meeting's organizer and attendees. A later message with that `UID`
+qualifies when its calendar part names the same organizer, ignoring case, or
+when its method is `REPLY` or `COUNTER` and it is from one of those attendees.
+A message with an empty `UID` never qualifies, and one that does not qualify
+stays apart even with the same `UID`, such as a meeting that moved to another
+organizer. The account's own messages count like anyone else's.
+
+Whole threads join: a qualifying message brings the conversation its headers
+already place it in, so an invitation sent as a reply in an email thread pulls
+that thread together with the meeting's other messages. The mailing list rule
+and the private replies rule apply after this, so an invitation posted to a
+list stays in the list's conversation and its updates join it there.
+
 ## Copies
 
 A message filed in more than one folder is one bubble in its conversation, and
