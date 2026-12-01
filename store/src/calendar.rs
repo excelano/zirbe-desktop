@@ -47,7 +47,7 @@ fn card(messages: &[Message], index: usize, me: &Account) -> Option<Card> {
         .iter()
         .filter_map(|message| message.invite.as_ref().map(|other| (message, other)))
         .any(|(message, other)| {
-            other.method == Method::Cancel
+            other.cancelled
                 && other.recurrence_id.is_none()
                 && other.uid == invite.uid
                 && newness(message) > newness(newest)
@@ -60,7 +60,7 @@ fn card(messages: &[Message], index: usize, me: &Account) -> Option<Card> {
         CardState::Replaced
     };
     let mine = (state == CardState::Live)
-        .then(|| my_answer(messages, newest_invite, me))
+        .then(|| my_answer(messages, newest, me))
         .flatten();
     Some(Card {
         title,
@@ -135,34 +135,46 @@ fn without_prefix(summary: &str) -> String {
         .unwrap_or_else(|| summary.to_string())
 }
 
-fn my_answer(messages: &[Message], live: &Invite, me: &Account) -> Option<MyAnswer> {
+fn my_answer(messages: &[Message], live: &Message, me: &Account) -> Option<MyAnswer> {
+    let live_invite = live.invite.as_ref()?;
     messages
         .iter()
         .filter_map(|message| {
             let invite = message.invite.as_ref()?;
-            let attendee = invite.answer()?;
-            if !in_group(invite, live) || invite.sequence < live.sequence {
+            if !matches!(invite.method, Method::Reply | Method::Counter)
+                || !in_group(invite, live_invite)
+                || (invite.sequence < live_invite.sequence && message.date <= live.date)
+            {
                 return None;
             }
-            let address = if me.owns(&attendee.address) {
-                attendee.address.clone()
-            } else {
-                message
-                    .from
-                    .as_ref()
-                    .filter(|from| me.owns(&from.address))?
-                    .address
-                    .to_lowercase()
+            let mut answering = invite
+                .attendees
+                .iter()
+                .filter(|attendee| attendee.answer.is_some());
+            let owned = invite
+                .attendees
+                .iter()
+                .find(|attendee| attendee.answer.is_some() && me.owns(&attendee.address));
+            let (attendee, address) = match owned {
+                Some(attendee) => (attendee, attendee.address.as_str()),
+                None => {
+                    let only = answering.next().filter(|_| answering.next().is_none())?;
+                    let from = message
+                        .from
+                        .as_ref()
+                        .filter(|from| me.owns(&from.address))?;
+                    (only, from.address.as_str())
+                }
             };
             Some((
-                newness(message),
+                message.date,
                 MyAnswer {
                     answer: attendee.answer.clone()?,
-                    address,
+                    address: address.trim().to_lowercase(),
                 },
             ))
         })
-        .max_by_key(|(newness, _)| *newness)
+        .max_by_key(|(date, _)| *date)
         .map(|(_, answer)| answer)
 }
 
@@ -424,6 +436,80 @@ mod tests {
         request.invite.as_mut().unwrap().summary = "Canceled: a policy".into();
         let found = marked(vec![request]);
         assert_eq!(found[0].card.as_ref().unwrap().title, "Canceled: a policy");
+    }
+
+    #[test]
+    fn a_cancelled_series_request_cancels_its_occurrences() {
+        let mut series = invitation("a", 2, 1);
+        series.invite.as_mut().unwrap().cancelled = true;
+        let mut occurrence = invitation("b", 1, 0);
+        occurrence.invite.as_mut().unwrap().recurrence_id = Some(crate::Moment::At(
+            Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap(),
+        ));
+        let found = marked(vec![occurrence, series]);
+        assert!(found.iter().all(|m| state(m) == CardState::Cancelled));
+    }
+
+    #[test]
+    fn my_answer_is_found_among_several_attendees() {
+        let mut reply = answer("b", ME, 2, 0, "ACCEPTED");
+        let listed = &mut reply.invite.as_mut().unwrap().attendees;
+        listed.insert(
+            0,
+            Attendee {
+                address: "ben@example.com".into(),
+                name: None,
+                answer: Some("DECLINED".into()),
+            },
+        );
+        listed[1].address = "Me@Example.org".into();
+        let found = marked(vec![invitation("a", 1, 0), reply]);
+        assert_eq!(
+            found[0].card.as_ref().unwrap().mine,
+            Some(MyAnswer {
+                answer: "ACCEPTED".into(),
+                address: ME.into()
+            })
+        );
+    }
+
+    #[test]
+    fn someone_elses_answer_in_a_reply_from_me_is_not_mine() {
+        let mut reply = answer("b", ME, 2, 0, "ACCEPTED");
+        let listed = &mut reply.invite.as_mut().unwrap().attendees;
+        listed[0].address = "ben@example.com".into();
+        listed.push(Attendee {
+            address: "cy@example.com".into(),
+            name: None,
+            answer: Some("DECLINED".into()),
+        });
+        let found = marked(vec![invitation("a", 1, 0), reply]);
+        assert_eq!(found[0].card.as_ref().unwrap().mine, None);
+    }
+
+    #[test]
+    fn a_later_answer_without_a_sequence_counts() {
+        let found = marked(vec![
+            answer("early", ME, 1, 0, "DECLINED"),
+            invitation("a", 2, 2),
+            answer("late", ME, 3, 0, "ACCEPTED"),
+        ]);
+        assert_eq!(
+            found[1]
+                .card
+                .as_ref()
+                .unwrap()
+                .mine
+                .as_ref()
+                .unwrap()
+                .answer,
+            "ACCEPTED"
+        );
+        let found = marked(vec![
+            answer("early", ME, 1, 0, "DECLINED"),
+            invitation("a", 2, 2),
+        ]);
+        assert_eq!(found[1].card.as_ref().unwrap().mine, None);
     }
 
     #[test]

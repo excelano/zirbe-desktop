@@ -74,7 +74,7 @@ pub(crate) fn conversations(
         .filter_map(|message| message.message_id.clone())
         .collect();
     let mut found: Vec<Conversation> =
-        join_orphans(threads(me, started, rest, &rest_events), &held)
+        join_orphans(threads(me, started, rest, &rest_events), &held, me)
             .into_iter()
             .map(|mut conversation| {
                 if !conversation.starts_with_context
@@ -100,7 +100,11 @@ pub(crate) fn conversations(
     found
 }
 
-fn join_orphans(mut found: Vec<Conversation>, held: &HashSet<String>) -> Vec<Conversation> {
+fn join_orphans(
+    mut found: Vec<Conversation>,
+    held: &HashSet<String>,
+    me: &Account,
+) -> Vec<Conversation> {
     let people = |conversation: &Conversation| -> BTreeSet<String> {
         conversation
             .members
@@ -146,6 +150,7 @@ fn join_orphans(mut found: Vec<Conversation>, held: &HashSet<String>) -> Vec<Con
         let skip = usize::from(into.starts_with_context);
         into.messages.extend(joined.messages);
         into.messages[skip..].sort_by_key(|message| message.date);
+        calendar::mark(&mut into.messages[skip..], me);
         into.copies.extend(joined.copies);
         into.unread += joined.unread;
         into.flagged |= joined.flagged;
@@ -513,8 +518,9 @@ fn conversation(
     }
     let unread = own.iter().filter(|message| !message.seen).count();
     let starts_with_context = context.is_some();
-    let mut messages: Vec<Message> = context.into_iter().chain(own).collect();
-    calendar::mark(&mut messages, me);
+    let mut own = own;
+    calendar::mark(&mut own, me);
+    let messages: Vec<Message> = context.into_iter().chain(own).collect();
     Conversation {
         key,
         account: me.key(),
@@ -944,6 +950,58 @@ pub(crate) mod tests {
         assert!(private.starts_with_context);
         assert_eq!(private.messages[0].message_id.as_deref(), Some("<a>"));
         assert_eq!(private.copies.len(), 1);
+    }
+
+    #[test]
+    fn a_superseded_invitation_shown_as_context_is_not_live() {
+        let invite = |id: &str, sequence: u32, minute: u32| {
+            let mut mail = addressed(
+                message(id, &[], "ana@example.com", minute),
+                &[ME, "ben@example.com"],
+                &[],
+            );
+            mail.invite = Some(Invite {
+                method: crate::model::Method::Request,
+                uid: "lunch@x".into(),
+                summary: "Lunch".into(),
+                sequence,
+                organizer: Some(Person {
+                    name: None,
+                    address: "ana@example.com".into(),
+                }),
+                ..Invite::default()
+            });
+            mail
+        };
+        let mut answer = addressed(message("c", &["a"], ME, 3), &["ana@example.com"], &[]);
+        answer.mailbox = "INBOX.Sent".into();
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![invite("a", 0, 1), invite("b", 1, 2), answer],
+        );
+        assert!(
+            found
+                .iter()
+                .any(|conversation| conversation.starts_with_context)
+        );
+        for conversation in &found {
+            for message in conversation
+                .messages
+                .iter()
+                .skip(usize::from(conversation.starts_with_context))
+                .filter(|message| message.invite.is_some())
+            {
+                assert!(message.card.is_some());
+            }
+            if conversation.starts_with_context {
+                let context = &conversation.messages[0];
+                assert_ne!(
+                    context.card.as_ref().map(|card| card.state),
+                    Some(crate::model::CardState::Live)
+                );
+            }
+        }
     }
 
     fn orphan(id: &str, from: &str, minute: u32, subject: &str) -> Message {
