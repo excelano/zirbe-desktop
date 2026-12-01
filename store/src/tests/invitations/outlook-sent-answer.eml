@@ -1,0 +1,32 @@
+From: Me Example <me@example.org>
+To: Outlook Organizer <organizer-outlook@example.com>
+Subject: Accepted: Test from Zirbe Test (outlook.com personal)
+Date: Tue, 01 Dec 2026 16:40:00 +0000
+Message-ID: <answer-outlook-invitation@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="answer-boundary"
+
+--answer-boundary
+Content-Type: text/plain; charset=utf-8
+
+Me Example has accepted.
+--answer-boundary
+Content-Type: text/calendar; charset=utf-8; method=REPLY
+
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Example//Calendar//EN
+METHOD:REPLY
+BEGIN:VEVENT
+UID:xec4d31499df0a0b0
+DTSTAMP:20261201T164000Z
+SEQUENCE:1
+ORGANIZER;CN=Outlook Organizer:mailto:organizer-outlook@example.com
+ATTENDEE;CN=Me Example;PARTSTAT=ACCEPTED:mailto:me@example.org
+SUMMARY:Test from Zirbe Test (outlook.com personal)
+DTSTART:20261201T170000Z
+DTEND:20261201T173000Z
+END:VEVENT
+END:VCALENDAR
+
+--answer-boundary--

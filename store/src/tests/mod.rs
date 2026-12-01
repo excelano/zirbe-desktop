@@ -3,5 +3,6 @@
 
 mod fake;
 mod harness;
+mod invitations;
 mod live;
 mod worker;

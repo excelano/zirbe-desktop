@@ -10,7 +10,7 @@ use crate::{
 };
 
 const PASSWORD: &str = "right";
-const ME: &str = "me@example.org";
+pub(super) const ME: &str = "me@example.org";
 
 fn account() -> Account {
     Account {
@@ -27,7 +27,7 @@ fn fresh() -> Harness<Fake> {
     Harness::new(Fake::new(PASSWORD), account())
 }
 
-fn signed_in(seed: impl FnOnce(&Fake)) -> Harness<Fake> {
+pub(super) fn signed_in(seed: impl FnOnce(&Fake)) -> Harness<Fake> {
     let harness = fresh();
     seed(&harness.server);
     harness.sign_in(PASSWORD).expect("a sign-in");

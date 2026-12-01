@@ -1,0 +1,82 @@
+MIME-Version: 1.0
+Reply-To: Google Organizer <organizer-google@example.com>
+Sender: Google Calendar <notifications-google@example.com>
+Message-ID: <xf95dfe0cf04376cc@example.com>
+Date: Sat, 28 Nov 2026 04:51:51 +0000
+Subject: Canceled event: Unitempo move test google (delete me) @ Sun Dec 20,
+ 2026 9am - 9:30am (CST) (me@example.org)
+From: Google Organizer <organizer-google@example.com>
+To: me@example.org
+Content-Type: multipart/mixed; boundary="0000000000005f875506614eefa9"
+
+--0000000000005f875506614eefa9
+Content-Type: multipart/alternative; boundary="0000000000005f875406614eefa7"
+
+--0000000000005f875406614eefa7
+Content-Type: text/plain; charset="UTF-8"; format=flowed; delsp=yes
+Content-Transfer-Encoding: base64
+
+VGhpcyBldmVudCBoYXMgYmVlbiBjYW5jZWxlZC4NCg0KVW5pdGVtcG8gbW92ZSB0ZXN0IGdvb2ds
+ZSAoZGVsZXRlIG1lKQ0KU3VuZGF5IERlYyAyMCwgMjAyNiDii4UgOWFtIOKAkyA5OjMwYW0NCkNl
+bnRyYWwgVGltZSAtIENoaWNhZ28NCg0KDQoNCkd1ZXN0cw0KbWVAZXhhbXBsZS5vcmcNCg0KDQp+
+fi8vfn4NClNlbnQgYnkgR29vZ2xlIENhbGVuZGFyOiBodHRwczovL2NhbGVuZGFyLmdvb2dsZS5j
+b20vY2FsZW5kYXIvDQoNCllvdSBhcmUgcmVjZWl2aW5nIHRoaXMgZW1haWwgYmVjYXVzZSB5b3Ug
+YXJlIGFuIGF0dGVuZGVlIG9uIHRoZSBldmVudC4NCg0KRm9yd2FyZGluZyB0aGlzIGludml0YXRp
+b24gY291bGQgYWxsb3cgYW55IHJlY2lwaWVudCB0byBzZW5kIGEgcmVzcG9uc2UgdG8gIA0KdGhl
+IG9yZ2FuaXplciwgYmUgYWRkZWQgdG8gdGhlIGd1ZXN0IGxpc3QsIGludml0ZSBvdGhlcnMgcmVn
+YXJkbGVzcyBvZiAgDQp0aGVpciBvd24gaW52aXRhdGlvbiBzdGF0dXMsIG9yIG1vZGlmeSB5b3Vy
+IFJTVlAuDQoNCkxlYXJuIG1vcmUgaHR0cHM6Ly9zdXBwb3J0Lmdvb2dsZS5jb20vY2FsZW5kYXIv
+YW5zd2VyLzM3MTM1I2ZvcndhcmRpbmcNCg==
+--0000000000005f875406614eefa7
+Content-Type: text/html; charset="UTF-8"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body><p>The HTML of this message is left out of the fixture.</p></bo=
+dy></html>
+--0000000000005f875406614eefa7
+Content-Type: text/calendar; charset="UTF-8"; method=CANCEL
+Content-Transfer-Encoding: 7bit
+
+BEGIN:VCALENDAR
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+METHOD:CANCEL
+BEGIN:VEVENT
+DTSTART:20261220T150000Z
+DTEND:20261220T153000Z
+DTSTAMP:20261128T045151Z
+ORGANIZER;CN=Unitempo Other Test:mailto:other-calendar-google@example.com
+UID:c44ef37cgme1gh6c0jrm05cab0@example.com
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;CN=me
+ @example.org;X-NUM-GUESTS=0:mailto:me@example.org
+CREATED:20261128T044746Z
+DESCRIPTION:
+LAST-MODIFIED:20261128T045145Z
+LOCATION:
+SEQUENCE:1
+STATUS:CANCELLED
+SUMMARY:Unitempo move test google (delete me)
+TRANSP:OPAQUE
+END:VEVENT
+END:VCALENDAR
+
+--0000000000005f875406614eefa7--
+--0000000000005f875506614eefa9
+Content-Type: application/ics; name="invite.ics"
+Content-Disposition: attachment; filename="invite.ics"
+Content-Transfer-Encoding: base64
+
+QkVHSU46VkNBTEVOREFSDQpQUk9ESUQ6LS8vR29vZ2xlIEluYy8vR29vZ2xlIENhbGVuZGFyIDcw
+LjkwNTQvL0VODQpWRVJTSU9OOjIuMA0KQ0FMU0NBTEU6R1JFR09SSUFODQpNRVRIT0Q6Q0FOQ0VM
+DQpCRUdJTjpWRVZFTlQNCkRUU1RBUlQ6MjAyNjEyMjBUMTUwMDAwWg0KRFRFTkQ6MjAyNjEyMjBU
+MTUzMDAwWg0KRFRTVEFNUDoyMDI2MTEyOFQwNDUxNTFaDQpPUkdBTklaRVI7Q049VW5pdGVtcG8g
+T3RoZXIgVGVzdDptYWlsdG86b3RoZXItY2FsZW5kYXItZ29vZ2xlQGV4YW1wbGUuY29tDQpVSUQ6
+YzQ0ZWYzN2NnbWUxZ2g2YzBqcm0wNWNhYjBAZXhhbXBsZS5jb20NCkFUVEVOREVFO0NVVFlQRT1J
+TkRJVklEVUFMO1JPTEU9UkVRLVBBUlRJQ0lQQU5UO1BBUlRTVEFUPU5FRURTLUFDVElPTjtDTj1t
+ZQ0KIEBleGFtcGxlLm9yZztYLU5VTS1HVUVTVFM9MDptYWlsdG86bWVAZXhhbXBsZS5vcmcNCkNS
+RUFURUQ6MjAyNjExMjhUMDQ0NzQ2Wg0KREVTQ1JJUFRJT046DQpMQVNULU1PRElGSUVEOjIwMjYx
+MTI4VDA0NTE0NVoNCkxPQ0FUSU9OOg0KU0VRVUVOQ0U6MQ0KU1RBVFVTOkNBTkNFTExFRA0KU1VN
+TUFSWTpVbml0ZW1wbyBtb3ZlIHRlc3QgZ29vZ2xlIChkZWxldGUgbWUpDQpUUkFOU1A6T1BBUVVF
+DQpFTkQ6VkVWRU5UDQpFTkQ6VkNBTEVOREFSDQo=
+--0000000000005f875506614eefa9--
