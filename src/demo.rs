@@ -8,8 +8,10 @@ use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Copy, Draft, FolderInfo, MailSource, Message,
     Person, Reply, Role, Scope, Status,
 };
+use zirbe_store::{Attendee, Card, CardState, Invite, Method, Moment, MyAnswer};
 
 const ME: &str = "sam@example.com";
+const ALIAS: &str = "sam.rivera@example.com";
 
 pub struct Demo {
     conversations: Mutex<Arc<Vec<Conversation>>>,
@@ -159,6 +161,198 @@ fn folder(name: &str, depth: usize, role: Option<Role>, unread: u32) -> FolderIn
     }
 }
 
+const AGENDA: &str = "Agenda: roadmap review, staffing, budget. Join from your computer or phone.\nDial-in: +1 555 0100, conference ID 123 456 789#.\nThis meeting was sent by the organizer's calendar service.";
+
+fn meeting(
+    key: &str,
+    title: &str,
+    from: Person,
+    sent: DateTime<Utc>,
+    invite: Invite,
+    card: Option<Card>,
+) -> Conversation {
+    let mut found = conversation(
+        key,
+        title,
+        vec![from.clone()],
+        vec![line(from, sent, AGENDA)],
+    );
+    found.messages[0].invite = Some(invite);
+    found.messages[0].card = card;
+    found
+}
+
+fn event(uid: &str, summary: &str, organizer: &Person) -> Invite {
+    Invite {
+        method: Method::Request,
+        uid: uid.into(),
+        summary: summary.into(),
+        organizer: Some(organizer.clone()),
+        attendees: vec![Attendee {
+            address: ME.into(),
+            name: Some("Sam Rivera".into()),
+            answer: None,
+        }],
+        ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".into(),
+        ..Invite::default()
+    }
+}
+
+fn card(title: &str, state: CardState) -> Option<Card> {
+    Some(Card {
+        title: title.into(),
+        state,
+        mine: None,
+        invited_as: None,
+    })
+}
+
+fn meetings() -> Vec<Conversation> {
+    let dana = person("Dana Whitfield", "dana@contoso.example");
+    let jo = person("Jo Park", "jo@example.org");
+    let teams = "https://teams.example.com/l/meetup-join/19";
+    let hours = |days: i64, hour: u32, length: i64| {
+        (
+            Some(Moment::At(at(-days, hour, 0))),
+            Some(Moment::At(at(-days, hour, 0) + Duration::hours(length))),
+        )
+    };
+
+    let (start, end) = hours(3, 14, 1);
+    let planning = meeting(
+        "planning",
+        "Quarterly planning",
+        dana.clone(),
+        at(1, 9, 0),
+        Invite {
+            start,
+            end,
+            location: "Microsoft Teams Meeting".into(),
+            join: Some(teams.into()),
+            ..event("planning@contoso.example", "Quarterly planning", &dana)
+        },
+        card("Quarterly planning", CardState::Live),
+    );
+
+    let mut review = meeting(
+        "review",
+        "Design review",
+        dana.clone(),
+        at(2, 9, 0),
+        Invite {
+            start: hours(4, 10, 1).0,
+            end: hours(4, 10, 1).1,
+            location: "Room 4".into(),
+            ..event("review@contoso.example", "Design review", &dana)
+        },
+        card("Design review", CardState::Replaced),
+    );
+    let mut update = review.messages[0].clone();
+    update.uid = 2;
+    update.message_id = Some("<review.1@example.com>".into());
+    update.date = at(1, 11, 0);
+    update.invite = Some(Invite {
+        start: hours(4, 15, 1).0,
+        end: hours(4, 15, 1).1,
+        location: "Room 7".into(),
+        sequence: 1,
+        ..event("review@contoso.example", "Design review", &dana)
+    });
+    update.card = card("Design review", CardState::Live);
+    review.messages.push(update);
+    settle(&mut review);
+
+    let mut dinner = meeting(
+        "dinner",
+        "Offsite dinner",
+        dana.clone(),
+        at(3, 9, 0),
+        Invite {
+            start: hours(5, 19, 2).0,
+            end: hours(5, 19, 2).1,
+            location: "Harbour Grill".into(),
+            ..event("dinner@contoso.example", "Offsite dinner", &dana)
+        },
+        card("Offsite dinner", CardState::Cancelled),
+    );
+    let mut cancel = dinner.messages[0].clone();
+    cancel.uid = 2;
+    cancel.message_id = Some("<dinner.1@example.com>".into());
+    cancel.date = at(1, 16, 0);
+    cancel.invite = Some(Invite {
+        method: Method::Cancel,
+        cancelled: true,
+        sequence: 1,
+        start: hours(5, 19, 2).0,
+        end: hours(5, 19, 2).1,
+        location: "Harbour Grill".into(),
+        ..event("dinner@contoso.example", "Offsite dinner", &dana)
+    });
+    cancel.card = card("Offsite dinner", CardState::Live);
+    dinner.messages.push(cancel);
+    settle(&mut dinner);
+
+    let mut answered = meeting(
+        "answered",
+        "Hiring sync",
+        dana.clone(),
+        at(2, 8, 0),
+        Invite {
+            start: hours(2, 13, 1).0,
+            end: hours(2, 13, 1).1,
+            join: Some("https://meet.example.com/abc-defg-hij".into()),
+            ..event("sync@contoso.example", "Hiring sync", &dana)
+        },
+        Some(Card {
+            title: "Hiring sync".into(),
+            state: CardState::Live,
+            mine: Some(MyAnswer {
+                answer: "ACCEPTED".into(),
+                address: ALIAS.into(),
+            }),
+            invited_as: Some(ALIAS.into()),
+        }),
+    );
+    settle(&mut answered);
+
+    let service = person("cPanel", "cpanel@hosting.example.net");
+    let mut website = meeting(
+        "website",
+        "Website handover",
+        service,
+        at(1, 7, 0),
+        Invite {
+            start: hours(6, 9, 1).0,
+            end: hours(6, 9, 1).1,
+            ..event("handover@hosting.example.net", "Website handover", &jo)
+        },
+        card("Website handover", CardState::Live),
+    );
+    website.members = vec![jo.clone()];
+    website.messages[0].from = Some(person("cPanel", "cpanel@hosting.example.net"));
+
+    let fair = meeting(
+        "fair",
+        "Book fair",
+        jo.clone(),
+        at(0, 7, 0),
+        Invite {
+            method: Method::Publish,
+            start: Some(Moment::Day((Local::now() + Duration::days(8)).date_naive())),
+            end: Some(Moment::Day(
+                (Local::now() + Duration::days(10)).date_naive(),
+            )),
+            location: "Town hall".into(),
+            more_events: 2,
+            attendees: Vec::new(),
+            ..event("fair@example.org", "Book fair", &jo)
+        },
+        card("Book fair", CardState::Live),
+    );
+
+    vec![planning, review, dinner, answered, website, fair]
+}
+
 impl Demo {
     pub fn new() -> Demo {
         let ana = person("Ana Lopez", "ana@example.org");
@@ -266,6 +460,7 @@ impl Demo {
             )),
         ];
         let mut conversations = conversations;
+        conversations.extend(meetings());
         if let Some(hike) = conversations.iter_mut().find(|c| c.key == "hike") {
             hike.messages[0].invite = Some(zirbe_store::Invite {
                 method: zirbe_store::Method::Request,
@@ -307,6 +502,7 @@ impl Demo {
                 smtp_host: "smtp.example.com".into(),
                 smtp_port: 587,
                 colour: Some(0),
+                aliases: vec![ALIAS.into()],
                 ..Account::default()
             }),
             blocked: Mutex::new(Vec::new()),

@@ -2383,7 +2383,7 @@ impl App {
                             });
                         }
                         Choice::Join(address) => self.follow(&address, "", false),
-                        Choice::AddToCalendar => {
+                        Choice::OpenInCalendar => {
                             if let Some(invite) = &message.invite
                                 && let Err(error) =
                                     files::open("invitation.ics", invite.ics.as_bytes())
@@ -2612,7 +2612,7 @@ impl App {
             Choice::Web { .. }
             | Choice::React(_)
             | Choice::Join(_)
-            | Choice::AddToCalendar
+            | Choice::OpenInCalendar
             | Choice::ReplyTo
             | Choice::Forward
             | Choice::Copy

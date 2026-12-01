@@ -11,7 +11,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, TextFormat,
     Ui, UiBuilder, Vec2, pos2, vec2,
 };
-use zirbe_store::{Account, Conversation, Message, Method, Moment};
+use zirbe_store::{Account, CardState, Conversation, Message, Method, Moment, Person};
 
 use crate::audio::{self, Sound};
 use crate::contacts::Faces;
@@ -48,7 +48,7 @@ pub enum Choice {
     Quoted,
     React(&'static str),
     Join(String),
-    AddToCalendar,
+    OpenInCalendar,
 }
 
 pub const REACTIONS: [&str; 6] = ["👍", "👎", "❤", "😂", "‼", "❓"];
@@ -273,7 +273,16 @@ pub fn show(
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_space(EDGE + AVATAR + 8.0 + PADDING.x);
-                let name = message.from.as_ref().map_or("Unknown", |from| from.short());
+                let name = match relayed(message) {
+                    Some((organizer, from)) => {
+                        format!("{} via {}", organizer.display(), from.address)
+                    }
+                    None => message
+                        .from
+                        .as_ref()
+                        .map_or("Unknown", |from| from.short())
+                        .to_string(),
+                };
                 ui.label(RichText::new(name).size(11.5).color(palette.secondary));
             });
         }
@@ -289,15 +298,37 @@ pub fn show(
         } else {
             ui.add_space(if same_sender { 2.0 } else { 6.0 });
         }
-        let (choice, shape) = bubble(
-            ui,
-            message,
-            mine,
-            widest,
-            &style,
-            (!mine).then_some(!same_sender || !group),
-            mark,
-        );
+        let details = ui.scope_id().with(("details", key_of(message)));
+        let avatar = (!mine).then_some(!same_sender || !group);
+        let (mut choice, shape) = if message.card.is_some() {
+            let left = ui.cursor().left();
+            let top = ui.cursor().top();
+            let row = Rect::from_min_max(
+                pos2(left + EDGE + AVATAR + 8.0, top),
+                pos2(left + ui.available_width() - EDGE, top),
+            );
+            let chosen = invitation(ui, message, mine, row, Some(details), view, me, palette);
+            let shape = Rect::from_min_max(row.min, pos2(row.max.x, ui.cursor().top()));
+            if ui
+                .data(|data| data.get_temp::<bool>(details))
+                .unwrap_or(false)
+            {
+                ui.add_space(4.0);
+                let (opened, _) = bubble(ui, message, mine, widest, &style, avatar, mark);
+                (chosen.or(opened), shape)
+            } else {
+                if avatar == Some(true) && !is_answer(message) {
+                    let spot = Rect::from_min_size(
+                        pos2(left + EDGE, shape.bottom() - AVATAR),
+                        vec2(AVATAR, AVATAR),
+                    );
+                    list::avatar(ui, spot, message.from.as_ref(), style.faces);
+                }
+                (chosen, shape)
+            }
+        } else {
+            bubble(ui, message, mine, widest, &style, avatar, mark)
+        };
         if !message.seen
             && !mine
             && ui.clip_rect().intersect(shape).height() >= shape.height().min(SEEN_HEIGHT)
@@ -320,7 +351,12 @@ pub fn show(
                 });
             });
         }
-        let extra = extras(ui, message, mine, shape, view, palette);
+        if message.card.is_none() && message.invite.is_some() {
+            choice = choice.or(invitation(
+                ui, message, mine, shape, None, view, me, palette,
+            ));
+        }
+        let extra = extras(ui, message, mine, shape, view);
         if let Some(choice) = choice.or(extra) {
             action = Some(Action {
                 message: message.clone(),
@@ -555,19 +591,252 @@ fn badge(ui: &Ui, shape: Rect, mine: bool, emojis: &[String], palette: &Palette)
     painter.galley(rect.min + vec2(7.0, 3.0), galley, palette.text);
 }
 
-fn when(moment: &Moment, clock: Clock) -> String {
-    let time = |naive: chrono::NaiveDateTime| {
-        let hours = match clock {
-            Clock::TwelveHour => naive.format("%-I:%M %p").to_string(),
-            Clock::TwentyFourHour => naive.format("%H:%M").to_string(),
-        };
-        format!("{} {hours}", naive.format("%a %-d %b"))
-    };
-    match moment {
-        Moment::At(at) => time(at.with_timezone(&Local).naive_local()),
-        Moment::Day(date) => format!("{} (all day)", date.format("%a %-d %b")),
-        Moment::Floating(naive) => time(*naive),
+fn clock_text(naive: chrono::NaiveDateTime, clock: Clock) -> String {
+    match clock {
+        Clock::TwelveHour => naive.format("%-I:%M %p").to_string(),
+        Clock::TwentyFourHour => naive.format("%H:%M").to_string(),
     }
+}
+
+fn dated(naive: chrono::NaiveDateTime, clock: Clock) -> String {
+    format!("{} {}", naive.format("%a %-d %b"), clock_text(naive, clock))
+}
+
+fn when(moment: &Moment, clock: Clock) -> String {
+    match moment {
+        Moment::At(at) => dated(at.with_timezone(&Local).naive_local(), clock),
+        Moment::Day(date) => date.format("%a %-d %b").to_string(),
+        Moment::Floating(naive) => dated(*naive, clock),
+    }
+}
+
+fn span(start: &Moment, end: Option<&Moment>, clock: Clock) -> String {
+    let Some(end) = end else {
+        return when(start, clock);
+    };
+    match (start, end) {
+        (Moment::Day(first), Moment::Day(after)) => {
+            let last = *after - chrono::Duration::days(1);
+            if last <= *first {
+                when(start, clock)
+            } else {
+                format!(
+                    "{} – {}",
+                    when(start, clock),
+                    when(&Moment::Day(last), clock)
+                )
+            }
+        }
+        (Moment::At(first), Moment::At(last)) => {
+            let (first, last) = (
+                first.with_timezone(&Local).naive_local(),
+                last.with_timezone(&Local).naive_local(),
+            );
+            if first.date() == last.date() {
+                format!("{} – {}", dated(first, clock), clock_text(last, clock))
+            } else {
+                format!("{} – {}", dated(first, clock), dated(last, clock))
+            }
+        }
+        (Moment::Floating(first), Moment::Floating(last)) if first.date() == last.date() => {
+            format!("{} – {}", dated(*first, clock), clock_text(*last, clock))
+        }
+        _ => format!("{} – {}", when(start, clock), when(end, clock)),
+    }
+}
+
+fn placed(ui: &mut Ui, mine: bool, shape: Rect, width: f32, add: &mut dyn FnMut(&mut Ui)) {
+    ui.horizontal(|ui| {
+        if mine {
+            ui.add_space((shape.right() - ui.min_rect().left() - width).max(0.0));
+        } else {
+            ui.add_space((shape.left() - ui.min_rect().left()).max(0.0));
+        }
+        ui.vertical(|ui| add(ui));
+    });
+}
+
+fn is_answer(message: &Message) -> bool {
+    message
+        .invite
+        .as_ref()
+        .is_some_and(|invite| matches!(invite.method, Method::Reply | Method::Counter))
+}
+
+fn relayed(message: &Message) -> Option<(&Person, &Person)> {
+    let invite = message.invite.as_ref()?;
+    let (organizer, from) = (invite.organizer.as_ref()?, message.from.as_ref()?);
+    let known = organizer.is(&from.address)
+        || invite
+            .attendees
+            .iter()
+            .any(|attendee| from.is(&attendee.address));
+    (!is_answer(message) && !known).then_some((organizer, from))
+}
+
+fn details_button(ui: &mut Ui, id: egui::Id, palette: &Palette) {
+    let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
+    let label = if open { "Hide details" } else { "Details" };
+    let button =
+        egui::Button::new(RichText::new(label).size(12.5).color(palette.secondary)).frame(false);
+    if ui.add(button).clicked() {
+        ui.data_mut(|data| data.insert_temp(id, !open));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn invitation(
+    ui: &mut Ui,
+    message: &Message,
+    mine: bool,
+    shape: Rect,
+    details: Option<egui::Id>,
+    view: &View<'_>,
+    me: &Account,
+    palette: &Palette,
+) -> Option<Choice> {
+    let invite = message.invite.as_ref()?;
+    let mut chosen = None;
+    ui.add_space(4.0);
+    if is_answer(message) {
+        if let Some(attendee) = invite.answer() {
+            let said = match attendee.answer.as_deref().unwrap_or_default() {
+                "ACCEPTED" => "accepted",
+                "DECLINED" => "declined",
+                "TENTATIVE" => "said maybe to",
+                _ => "answered",
+            };
+            let who = if mine {
+                "You"
+            } else {
+                attendee.name.as_deref().unwrap_or(&attendee.address)
+            };
+            let text = format!("{who} {said} {}", invite.summary);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new(text)
+                        .size(11.5)
+                        .italics()
+                        .color(palette.secondary),
+                );
+                if let Some(id) = details.filter(|_| message.card.is_some()) {
+                    details_button(ui, id, palette);
+                }
+            });
+        }
+        return None;
+    }
+    let card = message.card.as_ref();
+    let state = card.map(|card| card.state);
+    let cancelling = invite.cancelled || invite.method == Method::Cancel;
+    let live = state == Some(CardState::Live);
+    let heading = match state {
+        Some(CardState::Replaced) => Some(("Replaced by a later update", palette.secondary)),
+        Some(CardState::Cancelled) => Some(("Cancelled", palette.failure)),
+        Some(CardState::Live) if cancelling => Some(("Cancelled", palette.failure)),
+        Some(CardState::Live) if invite.method == Method::Publish => {
+            Some(("Event", palette.secondary))
+        }
+        Some(CardState::Live) if invite.sequence > 0 => Some(("Updated", palette.accent)),
+        _ => None,
+    };
+    let title = card.map_or(invite.summary.as_str(), |card| card.title.as_str());
+    placed(ui, mine, shape, 320.0, &mut |ui| {
+        egui::Frame::new()
+            .fill(palette.field)
+            .stroke(egui::Stroke::new(1.0, palette.separator))
+            .corner_radius(12.0)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(300.0);
+                if let Some((text, color)) = heading {
+                    ui.label(RichText::new(text).size(11.5).strong().color(color));
+                }
+                ui.label(RichText::new(title).size(14.0).strong().color(palette.text));
+                if live && invite.method == Method::Publish && invite.more_events > 0 {
+                    ui.label(
+                        RichText::new(format!("and {} more", invite.more_events))
+                            .size(12.0)
+                            .color(palette.secondary),
+                    );
+                }
+                if let Some(start) = &invite.start {
+                    ui.label(
+                        RichText::new(span(start, invite.end.as_ref(), view.clock))
+                            .size(12.5)
+                            .color(palette.text),
+                    );
+                }
+                if !invite.location.is_empty() {
+                    ui.label(
+                        RichText::new(&invite.location)
+                            .size(12.0)
+                            .color(palette.secondary),
+                    );
+                }
+                if let Some(organizer) = &invite.organizer {
+                    let from = match relayed(message) {
+                        Some((_, sender)) => {
+                            format!("{} via {}", organizer.display(), sender.address)
+                        }
+                        None => organizer.display().to_string(),
+                    };
+                    ui.label(
+                        RichText::new(format!("From {from}"))
+                            .size(12.0)
+                            .color(palette.secondary),
+                    );
+                }
+                if let Some(card) = card {
+                    if let Some(alias) = &card.invited_as {
+                        ui.label(
+                            RichText::new(format!("To {alias}"))
+                                .size(12.0)
+                                .color(palette.secondary),
+                        );
+                    }
+                    let said = card.mine.as_ref().and_then(|mine| {
+                        let said = match mine.answer.as_str() {
+                            "ACCEPTED" => "You accepted",
+                            "DECLINED" => "You declined",
+                            "TENTATIVE" => "You said maybe",
+                            "DELEGATED" => "You delegated it",
+                            _ => return None,
+                        };
+                        Some(if mine.address.eq_ignore_ascii_case(me.address.trim()) {
+                            said.to_string()
+                        } else {
+                            format!("{said} as {}", mine.address)
+                        })
+                    });
+                    if let Some(said) = said.filter(|_| live) {
+                        ui.label(RichText::new(said).size(12.5).strong().color(palette.text));
+                    }
+                }
+                if live {
+                    ui.horizontal(|ui| {
+                        if let Some(link) = &invite.join
+                            && !cancelling
+                            && ui.button("Join").on_hover_text(link).clicked()
+                        {
+                            chosen = Some(Choice::Join(link.clone()));
+                        }
+                        let label = if invite.method == Method::Publish {
+                            "Add to Calendar"
+                        } else {
+                            "Open in Calendar"
+                        };
+                        if ui.button(label).clicked() {
+                            chosen = Some(Choice::OpenInCalendar);
+                        }
+                    });
+                }
+                if let Some(id) = details {
+                    details_button(ui, id, palette);
+                }
+            });
+    });
+    chosen
 }
 
 fn extras(
@@ -576,109 +845,11 @@ fn extras(
     mine: bool,
     shape: Rect,
     view: &View<'_>,
-    palette: &Palette,
 ) -> Option<Choice> {
     let mut chosen = None;
     let place = |ui: &mut Ui, width: f32, add: &mut dyn FnMut(&mut Ui)| {
-        ui.horizontal(|ui| {
-            if mine {
-                ui.add_space((shape.right() - ui.min_rect().left() - width).max(0.0));
-            } else {
-                ui.add_space((shape.left() - ui.min_rect().left()).max(0.0));
-            }
-            ui.vertical(|ui| add(ui));
-        });
+        placed(ui, mine, shape, width, add);
     };
-    if let Some(invite) = &message.invite {
-        ui.add_space(4.0);
-        if invite.method == Method::Reply {
-            if let Some(attendee) = invite.answer() {
-                let who = attendee.name.as_deref().unwrap_or(&attendee.address);
-                let said = match attendee.answer.as_deref().unwrap_or_default() {
-                    "ACCEPTED" => "accepted",
-                    "DECLINED" => "declined",
-                    "TENTATIVE" => "said maybe to",
-                    _ => "answered",
-                };
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new(format!("{who} {said} {}", invite.summary))
-                            .size(11.5)
-                            .italics()
-                            .color(palette.secondary),
-                    );
-                });
-            }
-        } else {
-            place(ui, 320.0, &mut |ui| {
-                egui::Frame::new()
-                    .fill(palette.field)
-                    .stroke(egui::Stroke::new(1.0, palette.separator))
-                    .corner_radius(12.0)
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.set_width(300.0);
-                        if invite.cancelled {
-                            ui.label(
-                                RichText::new("Cancelled")
-                                    .size(11.5)
-                                    .strong()
-                                    .color(palette.failure),
-                            );
-                        } else if invite.sequence > 0 {
-                            ui.label(
-                                RichText::new("Updated")
-                                    .size(11.5)
-                                    .strong()
-                                    .color(palette.accent),
-                            );
-                        }
-                        ui.label(
-                            RichText::new(&invite.summary)
-                                .size(14.0)
-                                .strong()
-                                .color(palette.text),
-                        );
-                        if let Some(start) = &invite.start {
-                            let span = match &invite.end {
-                                Some(end) => format!(
-                                    "{} – {}",
-                                    when(start, view.clock),
-                                    when(end, view.clock)
-                                ),
-                                None => when(start, view.clock),
-                            };
-                            ui.label(RichText::new(span).size(12.5).color(palette.text));
-                        }
-                        if !invite.location.is_empty() {
-                            ui.label(
-                                RichText::new(&invite.location)
-                                    .size(12.0)
-                                    .color(palette.secondary),
-                            );
-                        }
-                        if let Some(organizer) = &invite.organizer {
-                            ui.label(
-                                RichText::new(format!("From {}", organizer.display()))
-                                    .size(12.0)
-                                    .color(palette.secondary),
-                            );
-                        }
-                        ui.horizontal(|ui| {
-                            if let Some(link) = &invite.join
-                                && !invite.cancelled
-                                && ui.button("Join").on_hover_text(link).clicked()
-                            {
-                                chosen = Some(Choice::Join(link.clone()));
-                            }
-                            if !invite.cancelled && ui.button("Add to Calendar").clicked() {
-                                chosen = Some(Choice::AddToCalendar);
-                            }
-                        });
-                    });
-            });
-        }
-    }
     let images: Vec<(usize, &String)> = message
         .attachments
         .iter()
