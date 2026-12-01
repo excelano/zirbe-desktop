@@ -27,6 +27,7 @@ struct Shown {
     conversation: String,
     card: Card,
     start: Option<Moment>,
+    organizer: Option<String>,
 }
 
 fn shown(harness: &Harness<Fake>, message_id: &str) -> Shown {
@@ -38,13 +39,14 @@ fn shown(harness: &Harness<Fake>, message_id: &str) -> Shown {
                 .messages
                 .iter()
                 .find(|message| message.message_id.as_deref() == Some(message_id))?;
+            let invite = message.invite.as_ref();
             Some(Shown {
                 conversation: conversation.key.clone(),
                 card: message.card.clone().expect("a card"),
-                start: message
-                    .invite
-                    .as_ref()
-                    .and_then(|invite| invite.start.clone()),
+                start: invite.and_then(|invite| invite.start.clone()),
+                organizer: invite
+                    .and_then(|invite| invite.organizer.as_ref())
+                    .map(|organizer| organizer.address.clone()),
             })
         })
         .unwrap_or_else(|| panic!("{message_id} held in the inbox"))
@@ -83,8 +85,13 @@ fn a_google_web_invitation_starts_at_noon_in_chicago() {
     let invitation = shown(&harness, "<x6f407ef3f1dd4310@example.com>");
     assert_eq!(invitation.card.title, "Test from gmail");
     assert_eq!(invitation.start, at("2026-12-01T18:00:00Z"));
+    assert_eq!(
+        invitation.organizer.as_deref(),
+        Some("organizer-google-web@example.com")
+    );
     assert_eq!(invitation.card.state, CardState::Live);
     assert_eq!(invitation.card.mine, None);
+    assert_eq!(invitation.card.invited_as, None);
 }
 
 #[test]
@@ -159,6 +166,14 @@ fn cpanel_invitations_name_their_organizer_only_in_the_calendar_part() {
     let single = shown(&harness, "<E1xYR75-00000004KE3-09Jo@example.com>");
     let weekly = shown(&harness, "<E1xYRId-00000004cNK-3I9c@example.com>");
     assert_ne!(single.conversation, weekly.conversation);
+    for shown in [&single, &weekly] {
+        assert_eq!(
+            shown.organizer.as_deref(),
+            Some("organizer-cpanel@example.com")
+        );
+        assert_eq!(shown.card.mine, None);
+        assert_eq!(shown.card.invited_as, None);
+    }
     assert_eq!(single.card.title, "Zirbe probe cpanel single");
     assert_eq!(single.start, at("2026-12-15T17:00:00Z"));
     assert_eq!(single.card.state, CardState::Live);
@@ -173,8 +188,13 @@ fn a_proton_invitation_in_chicago_time() {
     let invitation = shown(&harness, "<proton-invitation@example.com>");
     assert_eq!(invitation.card.title, "Test invitation from Proton");
     assert_eq!(invitation.start, at("2026-12-01T20:00:00Z"));
+    assert_eq!(
+        invitation.organizer.as_deref(),
+        Some("organizer-proton@example.com")
+    );
     assert_eq!(invitation.card.state, CardState::Live);
     assert_eq!(invitation.card.mine, None);
+    assert_eq!(invitation.card.invited_as, None);
 }
 
 #[test]
@@ -189,7 +209,12 @@ fn an_icloud_cancellation_joins_its_invitation_through_the_organizers_email() {
     for shown in [&invitation, &cancellation] {
         assert_eq!(shown.card.title, "Zirbe probe icloud mail");
         assert_eq!(shown.start, at("2026-12-17T16:00:00Z"));
+        assert_eq!(
+            shown.organizer.as_deref(),
+            Some("organizer-icloud@example.com")
+        );
         assert_eq!(shown.card.state, CardState::Cancelled);
+        assert_eq!(shown.card.mine, None);
     }
 }
 
