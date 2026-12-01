@@ -21,6 +21,10 @@ mod secrets;
 mod server;
 mod smtp;
 mod subject;
+#[allow(dead_code)]
+mod windows_zones;
+#[allow(dead_code)]
+mod zone;
 async fn settle_changes<S: Session>(
     connection: &mut S,
     host: &str,
@@ -132,6 +136,7 @@ pub use model::{
 pub use presets::{Preset, for_address};
 pub use search::Query;
 pub use subject::normalize as subject_of;
+pub use zone::Moment;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
