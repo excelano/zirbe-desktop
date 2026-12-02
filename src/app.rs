@@ -2345,7 +2345,7 @@ impl App {
         if self.reading.is_some() {
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(palette.canvas))
-                .show(ui, |ui| self.reading_view(ui));
+                .show(ui, |ui| self.reading_view(ui, &conversation));
             return;
         }
         egui::CentralPanel::default()
@@ -2513,7 +2513,7 @@ impl App {
             });
     }
 
-    fn reading_view(&mut self, ui: &mut Ui) {
+    fn reading_view(&mut self, ui: &mut Ui, conversation: &Conversation) {
         let palette = self.palette;
         let Some(reading) = &mut self.reading else {
             return;
@@ -2646,11 +2646,21 @@ impl App {
                 *page = Page::new(html.clone(), reading.images, ui.ctx().clone());
             }
         }
+        let focused = ui
+            .ctx()
+            .input(|input| input.viewport().focused.unwrap_or(true));
+        let read = (focused
+            && !reading.message.seen
+            && matches!(&reading.shown, Shown::Ready { page, .. } if page.ready()))
+        .then(|| reading.message.clone());
         if let Some(choice) = choice {
             let message = reading.message.clone();
             let account = reading.account.clone();
             let conversation = reading.conversation.clone();
             self.attachment(&conversation, &account, &message, choice);
+        }
+        if let Some(message) = read {
+            self.mark_seen(conversation, vec![message]);
         }
         if let Some(clicked) = clicked {
             self.follow(&clicked.href, &clicked.text, true);
@@ -3703,10 +3713,11 @@ mod tests {
     use eframe::egui::{self, Modifiers};
     use zirbe_store::Draft;
 
-    use super::{App, Pane, Source, alert_for, badged, opens_in_web_view};
+    use super::{App, Pane, Reading, Shown, Source, alert_for, badged, opens_in_web_view};
     use crate::composer::Composer;
     use crate::demo::Demo;
     use crate::held::Held;
+    use crate::page::Page;
     use crate::palette;
     use crate::settings::{Settings, Who};
     use crate::system::Clock;
@@ -3962,6 +3973,59 @@ mod tests {
         settle(&mut app);
         assert!(holds(&app, "First reply"));
         assert!(holds(&app, "Second reply"));
+    }
+
+    #[test]
+    fn a_message_read_in_web_view_is_marked_read_once_its_page_is_shown() {
+        let mut app = demo_app();
+        let unread = |app: &App, key: &str| {
+            app.source
+                .mail()
+                .conversations()
+                .iter()
+                .find(|conversation| conversation.key == key)
+                .is_some_and(|conversation| conversation.messages.iter().any(|m| !m.seen))
+        };
+        let conversation = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|conversation| conversation.messages.iter().any(|m| !m.seen))
+            .cloned()
+            .expect("an unread demo conversation");
+        let message = conversation
+            .messages
+            .iter()
+            .rfind(|m| !m.seen)
+            .cloned()
+            .expect("an unread message");
+        let ctx = egui::Context::default();
+        app.reading = Some(Reading {
+            conversation: conversation.key.clone(),
+            account: conversation.account.clone(),
+            message,
+            images: false,
+            shown: Shown::Ready {
+                html: "<p>Hello</p>".into(),
+                page: Page::new("<p>Hello</p>".into(), false, ctx.clone()),
+            },
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while unread(&app, &conversation.key) && std::time::Instant::now() < deadline {
+            let window = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            ctx.run_ui(window, |ui| app.reading_view(ui, &conversation))
+                .textures_delta
+                .clear();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!unread(&app, &conversation.key));
     }
 
     #[test]

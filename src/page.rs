@@ -94,6 +94,11 @@ impl Page {
         }
     }
 
+    /// Whether the page has been drawn, so the reader can see the message.
+    pub fn ready(&self) -> bool {
+        !self.tiles.is_empty()
+    }
+
     pub fn take_click(&mut self) -> Option<Link> {
         self.clicked.take()
     }
