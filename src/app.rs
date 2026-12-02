@@ -2527,7 +2527,7 @@ impl App {
         {
             reading.shown = match result {
                 Ok(html) => Shown::Ready {
-                    page: Page::new(html.clone(), reading.images),
+                    page: Page::new(html.clone(), reading.images, ui.ctx().clone()),
                     html,
                 },
                 Err(error) => Shown::Failed(error),
@@ -2647,7 +2647,7 @@ impl App {
         if toggle {
             reading.images = !reading.images;
             if let Shown::Ready { html, page } = &mut reading.shown {
-                *page = Page::new(html.clone(), reading.images);
+                *page = Page::new(html.clone(), reading.images, ui.ctx().clone());
             }
         }
         if let Some(choice) = choice {

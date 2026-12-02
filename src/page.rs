@@ -3,9 +3,9 @@
 
 use std::collections::HashSet;
 use std::io::Read;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
@@ -28,6 +28,8 @@ const BASE_URL: &str = "zirbe-message://local/";
 const TALLEST: u32 = 40_000;
 const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(20);
+const FETCHERS: usize = 4;
+const SETTLE: Duration = Duration::from_millis(250);
 const TRACKING_PIXEL_AREA: f32 = 25.0;
 const BLOCKED_STYLE: &str = "display: inline-block; border: 1px solid #c8c8c8; padding: 2px 6px; \
      color: #666; font: 12px sans-serif";
@@ -70,13 +72,13 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(html: String, images: bool) -> Page {
+    pub fn new(html: String, images: bool, window: egui::Context) -> Page {
         let (commands, inbox) = mpsc::channel();
         let (outbox, replies) = mpsc::channel();
         let wake = commands.clone();
         std::thread::Builder::new()
             .name("web view".into())
-            .spawn(move || Renderer::new(html, images, wake, outbox).run(inbox))
+            .spawn(move || Renderer::new(html, images, wake, Answers { outbox, window }).run(inbox))
             .expect("a thread for the web view");
         Page {
             commands,
@@ -98,29 +100,10 @@ impl Page {
 
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        let mut newest = None;
         loop {
             match self.replies.try_recv() {
-                Ok(Reply::Rendered(rendered)) => {
-                    self.height = rendered.height as f32 / rendered.scale;
-                    let mut top = 0.0;
-                    self.tiles = rendered
-                        .tiles
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, image)| {
-                            let height = image.size[1] as f32 / rendered.scale;
-                            let texture = ctx.load_texture(
-                                format!("email tile {index}"),
-                                image,
-                                TextureOptions::LINEAR,
-                            );
-                            let placed = (texture, top);
-                            top += height;
-                            placed
-                        })
-                        .collect();
-                    self.shown = Some((rendered.width, rendered.scale));
-                }
+                Ok(Reply::Rendered(rendered)) => newest = Some(rendered),
                 Ok(Reply::Link { link, click }) => {
                     if click {
                         self.clicked = link;
@@ -134,6 +117,27 @@ impl Page {
                     break;
                 }
             }
+        }
+        if let Some(rendered) = newest {
+            self.height = rendered.height as f32 / rendered.scale;
+            let mut top = 0.0;
+            self.tiles = rendered
+                .tiles
+                .into_iter()
+                .enumerate()
+                .map(|(index, image)| {
+                    let height = image.size[1] as f32 / rendered.scale;
+                    let texture = ctx.load_texture(
+                        format!("email tile {index}"),
+                        image,
+                        TextureOptions::LINEAR,
+                    );
+                    let placed = (texture, top);
+                    top += height;
+                    placed
+                })
+                .collect();
+            self.shown = Some((rendered.width, rendered.scale));
         }
 
         let scale = ctx.pixels_per_point();
@@ -150,9 +154,6 @@ impl Page {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| ui.label("This email could not be shown."));
             return;
-        }
-        if self.shown != self.asked {
-            ctx.request_repaint_after(Duration::from_millis(50));
         }
         if self.tiles.is_empty() {
             ui.add_space(24.0);
@@ -210,46 +211,72 @@ impl Drop for Page {
     }
 }
 
+/// The render thread's replies to its page, each of which wakes the window to
+/// take it.
+struct Answers {
+    outbox: Sender<Reply>,
+    window: egui::Context,
+}
+
+impl Answers {
+    fn send(&self, reply: Reply) -> bool {
+        let sent = self.outbox.send(reply).is_ok();
+        self.window.request_repaint();
+        sent
+    }
+}
+
 struct Renderer {
     html: String,
     images: bool,
     wake: Sender<Command>,
-    outbox: Sender<Reply>,
+    answers: Answers,
     document: Option<HtmlDocument>,
     size: Option<(u32, f32)>,
 }
 
 impl Renderer {
-    fn new(html: String, images: bool, wake: Sender<Command>, outbox: Sender<Reply>) -> Renderer {
+    fn new(html: String, images: bool, wake: Sender<Command>, answers: Answers) -> Renderer {
         Renderer {
             html,
             images,
             wake,
-            outbox,
+            answers,
             document: None,
             size: None,
         }
     }
 
+    /// Renders on each new size at once, and after images load only once the
+    /// loads have gone quiet for `SETTLE` or have kept on for that long, so a
+    /// page of many pictures is not drawn again for each one.
     fn run(mut self, inbox: Receiver<Command>) {
-        while let Ok(command) = inbox.recv() {
+        while let Ok(first) = inbox.recv() {
             let mut render = None;
-            let mut loaded = false;
-            let mut queue = vec![command];
-            queue.extend(inbox.try_iter());
-            for command in queue {
+            let mut loaded: Option<Instant> = None;
+            let mut next = Some(first);
+            while let Some(command) = next {
                 match command {
                     Command::Render { width, scale } => render = Some((width, scale)),
-                    Command::Loaded => loaded = true,
+                    Command::Loaded => loaded = loaded.or(Some(Instant::now())),
                     Command::Stop => return,
                     Command::Point { x, y, click } => {
                         let link = self.link_at(x, y);
-                        if self.outbox.send(Reply::Link { link, click }).is_err() {
+                        if !self.answers.send(Reply::Link { link, click }) {
                             return;
                         }
                     }
                 }
+                next = match (inbox.try_recv(), loaded) {
+                    (Ok(command), _) => Some(command),
+                    (Err(_), Some(since)) if render.is_none() => {
+                        let left = SETTLE.saturating_sub(since.elapsed());
+                        inbox.recv_timeout(left).ok()
+                    }
+                    (Err(_), _) => None,
+                };
             }
+            let loaded = loaded.is_some();
             if let Some(size) = render {
                 self.size = Some(size);
             }
@@ -257,7 +284,7 @@ impl Renderer {
                 && let Some((width, scale)) = self.size
             {
                 let rendered = self.render(width, scale);
-                if self.outbox.send(Reply::Rendered(rendered)).is_err() {
+                if !self.answers.send(Reply::Rendered(rendered)) {
                     return;
                 }
             }
@@ -272,6 +299,7 @@ impl Renderer {
                 net_provider: Some(Arc::new(Provider {
                     allowed,
                     wake: self.wake.clone(),
+                    fetches: OnceLock::new(),
                 })),
                 ..DocumentConfig::default()
             };
@@ -598,6 +626,36 @@ fn add_cells(document: &mut BaseDocument, runs: &[Vec<Vec<usize>>]) {
 struct Provider {
     allowed: HashSet<String>,
     wake: Sender<Command>,
+    fetches: OnceLock<Sender<Fetch>>,
+}
+
+type Fetch = (String, Box<dyn NetHandler>);
+
+impl Provider {
+    /// The queue of `FETCHERS` threads that fetch the page's images, started
+    /// on its first image and ended with the page's document.
+    fn fetches(&self) -> &Sender<Fetch> {
+        self.fetches.get_or_init(|| {
+            let (fetches, queue) = mpsc::channel::<Fetch>();
+            let queue = Arc::new(Mutex::new(queue));
+            for _ in 0..FETCHERS {
+                let queue = Arc::clone(&queue);
+                let wake = self.wake.clone();
+                std::thread::spawn(move || {
+                    loop {
+                        let next = queue.lock().map(|queue| queue.recv());
+                        let Ok(Ok((url, handler))) = next else {
+                            return;
+                        };
+                        let bytes = fetch_image(&url).unwrap_or_default();
+                        handler.bytes(url, Bytes::from(bytes));
+                        let _ = wake.send(Command::Loaded);
+                    }
+                });
+            }
+            fetches
+        })
+    }
 }
 
 impl NetProvider for Provider {
@@ -611,12 +669,7 @@ impl NetProvider for Provider {
             handler.bytes(url, Bytes::new());
             return;
         }
-        let wake = self.wake.clone();
-        std::thread::spawn(move || {
-            let bytes = fetch_image(&url).unwrap_or_default();
-            handler.bytes(url, Bytes::from(bytes));
-            let _ = wake.send(Command::Loaded);
-        });
+        let _ = self.fetches().send((url, handler));
     }
 }
 
@@ -665,25 +718,24 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, Renderer, data_url, image_sources, remote};
+    use super::{Answers, Command, Page, Renderer, data_url, image_sources, remote};
     use blitz_dom::DocumentConfig;
     use blitz_html::HtmlDocument;
+    use eframe::egui;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     fn link_finder(body: &str) -> Renderer {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
-        let (outbox, _) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, wake, outbox);
+        let mut renderer = Renderer::new(html, false, wake, answers());
         renderer.render(800, 1.0);
         renderer
     }
 
     fn rendered_height(html: String) -> u32 {
         let (wake, _) = mpsc::channel();
-        let (outbox, _) = mpsc::channel();
-        Renderer::new(html, false, wake, outbox)
+        Renderer::new(html, false, wake, answers())
             .render(800, 1.0)
             .height
     }
@@ -730,7 +782,7 @@ mod tests {
 
     #[test]
     fn the_render_thread_ends_when_its_page_goes() {
-        let mut page = Page::new("<p>Hello</p>".into(), false);
+        let mut page = Page::new("<p>Hello</p>".into(), false, egui::Context::default());
         let replies = std::mem::replace(&mut page.replies, mpsc::channel().1);
         drop(page);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -745,6 +797,106 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_from_the_render_thread_wakes_the_window() {
+        let window = egui::Context::default();
+        for _ in 0..3 {
+            window
+                .run_ui(egui::RawInput::default(), |_| {})
+                .textures_delta
+                .clear();
+        }
+        assert!(!window.has_requested_repaint());
+        let page = Page::new("<p>Hello</p>".into(), false, window.clone());
+        let _ = page.commands.send(Command::Point {
+            x: 1.0,
+            y: 1.0,
+            click: false,
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !window.has_requested_repaint() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(window.has_requested_repaint());
+    }
+
+    fn answers() -> Answers {
+        Answers {
+            outbox: mpsc::channel().0,
+            window: egui::Context::default(),
+        }
+    }
+
+    #[test]
+    fn a_burst_of_loaded_images_renders_the_page_once() {
+        let (commands, inbox) = mpsc::channel();
+        let (outbox, replies) = mpsc::channel();
+        let wake = commands.clone();
+        let answers = Answers {
+            outbox,
+            window: egui::Context::default(),
+        };
+        std::thread::spawn(move || {
+            Renderer::new("<p>Hello</p>".into(), false, wake, answers).run(inbox)
+        });
+        let _ = commands.send(Command::Render {
+            width: 400,
+            scale: 1.0,
+        });
+        assert!(replies.recv_timeout(Duration::from_secs(5)).is_ok());
+        for _ in 0..20 {
+            let _ = commands.send(Command::Loaded);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        let _ = commands.send(Command::Stop);
+        assert_eq!(replies.iter().count(), 1);
+    }
+
+    #[test]
+    fn images_are_fetched_a_few_at_a_time() {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let open = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let served = Arc::new(AtomicUsize::new(0));
+        {
+            let (open, most, served) = (open.clone(), most.clone(), served.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    let (open, most, served) = (open.clone(), most.clone(), served.clone());
+                    std::thread::spawn(move || {
+                        let mut stream = stream;
+                        let now = open.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        let _ = stream.read(&mut [0; 1024]);
+                        std::thread::sleep(Duration::from_millis(150));
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        open.fetch_sub(1, Ordering::SeqCst);
+                        served.fetch_add(1, Ordering::SeqCst);
+                    });
+                }
+            });
+        }
+        let images: String = (0..12)
+            .map(|n| format!("<img width=100 height=100 src=\"http://127.0.0.1:{port}/{n}.gif\">"))
+            .collect();
+        let (wake, _keep) = mpsc::channel();
+        let mut renderer = Renderer::new(format!("<p>{images}</p>"), true, wake, answers());
+        renderer.render(400, 1.0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while served.load(Ordering::SeqCst) < 12 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(served.load(Ordering::SeqCst), 12);
+        assert!(most.load(Ordering::SeqCst) <= super::FETCHERS);
+    }
+
+    #[test]
     fn renders_a_message_with_relative_urls() {
         let html = "<html><head><link rel=stylesheet href=\"s.css\">\
             <style>@import \"t.css\";</style></head><body>\
@@ -752,8 +904,7 @@ mod tests {
             <img src=\" \"><p>Text</p></body></html>";
         for images in [false, true] {
             let (wake, _) = mpsc::channel();
-            let (outbox, _) = mpsc::channel();
-            let mut renderer = Renderer::new(html.into(), images, wake, outbox);
+            let mut renderer = Renderer::new(html.into(), images, wake, answers());
             assert!(renderer.render(800, 1.0).height > 0);
         }
     }
