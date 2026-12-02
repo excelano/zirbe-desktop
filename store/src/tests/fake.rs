@@ -2,7 +2,7 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -90,6 +90,7 @@ impl State {
 pub(crate) struct Fake {
     state: Arc<Mutex<State>>,
     news: Arc<Notify>,
+    paused: Arc<(Mutex<bool>, Condvar)>,
 }
 
 impl Fake {
@@ -107,6 +108,21 @@ impl Fake {
                 ..State::default()
             })),
             news: Arc::new(Notify::new()),
+            paused: Arc::default(),
+        }
+    }
+
+    pub(crate) fn pause_folders(&self, on: bool) {
+        let (paused, changed) = &*self.paused;
+        *paused.lock().expect("pause lock") = on;
+        changed.notify_all();
+    }
+
+    fn wait_while_paused(&self) {
+        let (paused, changed) = &*self.paused;
+        let mut on = paused.lock().expect("pause lock");
+        while *on {
+            on = changed.wait(on).expect("pause lock");
         }
     }
 
@@ -288,6 +304,7 @@ impl Session for FakeSession {
     async fn close(self) {}
 
     async fn folders(&mut self, _host: &str) -> Result<Vec<FolderInfo>, String> {
+        self.fake.wait_while_paused();
         let mut state = self.state();
         state.attempt("folders", "folders".into())?;
         let listed = state

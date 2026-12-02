@@ -1044,12 +1044,16 @@ impl<S: Server> Worker<S> {
 
     fn save_data(&self, account: &str) {
         if let Some(data) = self.data.get(account) {
-            let mut written = self.written.lock().expect("written lock");
-            let mut last = written.get(account).copied();
-            let _ = cache::save_data(&self.data_path(account), data, &mut last);
-            if let Some(last) = last {
-                written.insert(account.to_string(), last);
-            }
+            self.write_data(account, data);
+        }
+    }
+
+    fn write_data(&self, account: &str, data: &AccountData) {
+        let mut written = self.written.lock().expect("written lock");
+        let mut last = written.get(account).copied();
+        let _ = cache::save_data(&self.data_path(account), data, &mut last);
+        if let Some(last) = last {
+            written.insert(account.to_string(), last);
         }
     }
 
@@ -1595,6 +1599,7 @@ impl<S: Server> Worker<S> {
                         saved: false,
                         sent_at: Utc::now().timestamp(),
                     });
+                    self.write_data(&account.key(), data);
                     if let Some(target) = &owed.answers {
                         mark_answered(connection, host, data, target).await;
                     }

@@ -747,3 +747,37 @@ fn a_change_owed_to_a_renumbered_folder_is_dropped() {
     assert!(harness.server.subjects(TRASH).is_empty());
     assert_eq!(harness.server.subjects(INBOX).len(), 2);
 }
+
+#[test]
+fn a_waiting_message_is_written_off_the_queue_as_soon_as_it_is_sent() {
+    let harness = signed_in(|_| {});
+    harness.server.fail("send", true);
+    harness
+        .store
+        .send(draft(&harness))
+        .recv_timeout(WAIT)
+        .expect("a send reply")
+        .expect("a message waiting to send");
+    harness.settle();
+    let cache = harness
+        .dir
+        .join("cache")
+        .join(crate::cache::file_name(&harness.key()));
+    let waiting = || {
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&cache).expect("the cache")).expect("JSON");
+        saved["owed"]["sends"].as_array().map_or(0, Vec::len)
+    };
+    assert_eq!(waiting(), 1);
+    harness.server.fail("send", false);
+    harness.server.pause_folders(true);
+    harness.store.refresh();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while waiting() == 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let left = waiting();
+    harness.server.pause_folders(false);
+    harness.settle();
+    assert_eq!(left, 0, "the sent message is still queued on disk mid-sync");
+}
