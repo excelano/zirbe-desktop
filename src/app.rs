@@ -104,6 +104,12 @@ struct Reacting {
 const COLUMN: f32 = 720.0;
 const UNDO: Duration = Duration::from_secs(5);
 const SETTINGS_MARGIN: f32 = 120.0;
+/// The narrowest conversation pane that shows Web View beside the
+/// conversation; a narrower one shows it in place of the conversation.
+const WEB_VIEW_BESIDE: f32 = 1000.0;
+const CONVERSATION_BESIDE: f32 = 360.0;
+const WEB_VIEW_WIDTH: f32 = 680.0;
+const WEB_VIEW_NARROWEST: f32 = 480.0;
 
 enum Unsubscribing {
     Reading {
@@ -2314,15 +2320,6 @@ impl App {
                 .copied()
         });
         let scroll = self.find.as_ref().is_some_and(|find| find.scroll);
-        egui::Panel::bottom("composer")
-            .frame(
-                Frame::new()
-                    .fill(palette.canvas)
-                    .inner_margin(Margin::symmetric(16, 10)),
-            )
-            .show(ui, |ui| {
-                column(ui, |ui| self.composer(ui, &conversation, account.as_ref()))
-            });
         if self
             .reading
             .as_ref()
@@ -2342,10 +2339,29 @@ impl App {
                 self.open_reading(&conversation, message.clone(), images);
             }
         }
-        if self.reading.is_some() {
+        let beside = self.reading.is_some() && ui.available_width() >= WEB_VIEW_BESIDE;
+        if beside {
+            let widest = ui.available_width() - CONVERSATION_BESIDE;
+            egui::Panel::right("web view")
+                .resizable(true)
+                .default_size(WEB_VIEW_WIDTH.min(widest))
+                .size_range(WEB_VIEW_NARROWEST..=widest)
+                .frame(Frame::new().fill(palette.canvas))
+                .show(ui, |ui| self.reading_view(ui, &conversation, true));
+        }
+        egui::Panel::bottom("composer")
+            .frame(
+                Frame::new()
+                    .fill(palette.canvas)
+                    .inner_margin(Margin::symmetric(16, 10)),
+            )
+            .show(ui, |ui| {
+                column(ui, |ui| self.composer(ui, &conversation, account.as_ref()))
+            });
+        if self.reading.is_some() && !beside {
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(palette.canvas))
-                .show(ui, |ui| self.reading_view(ui, &conversation));
+                .show(ui, |ui| self.reading_view(ui, &conversation, false));
             return;
         }
         egui::CentralPanel::default()
@@ -2513,7 +2529,9 @@ impl App {
             });
     }
 
-    fn reading_view(&mut self, ui: &mut Ui, conversation: &Conversation) {
+    /// The message open in Web View, `beside` the conversation or in place of
+    /// it.
+    fn reading_view(&mut self, ui: &mut Ui, conversation: &Conversation, beside: bool) {
         let palette = self.palette;
         let Some(reading) = &mut self.reading else {
             return;
@@ -2544,11 +2562,12 @@ impl App {
                         .frame(false)
                 };
                 ui.horizontal(|ui| {
-                    if ui
-                        .add(control("☰ Chat View"))
-                        .on_hover_text("Back to the conversation (Esc)")
-                        .clicked()
-                    {
+                    let (label, hint) = if beside {
+                        ("✕ Close", "Close the email and widen the conversation (Esc)")
+                    } else {
+                        ("☰ Chat View", "Back to the conversation (Esc)")
+                    };
+                    if ui.add(control(label)).on_hover_text(hint).clicked() {
                         close = true;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4020,7 +4039,7 @@ mod tests {
                 )),
                 ..egui::RawInput::default()
             };
-            ctx.run_ui(window, |ui| app.reading_view(ui, &conversation))
+            ctx.run_ui(window, |ui| app.reading_view(ui, &conversation, false))
                 .textures_delta
                 .clear();
             std::thread::sleep(Duration::from_millis(20));
