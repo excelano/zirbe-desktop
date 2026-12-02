@@ -1,3 +1,19 @@
+zirbe (0.19.0) unstable; urgency=medium
+
+  * Bring the calendar application or viewer to the front when opening an attachment
+  * Preview a meeting answer in the conversation list
+  * Hide a meeting's calendar data beside its card
+  * Count an answer kept in Drafts and elsewhere, and state the card rules exactly
+  * Say you answered a meeting only when the answer came from you, and write the card rules down
+  * Keep a folded card's menu and attachments, and take card states and updates from the store
+  * A clearer meeting card with Open in Calendar, your answer, and the invitation details folded away
+  * Show whether you have answered a meeting, and which invitation is the current one
+  * Keep every message about a meeting in one conversation, updates from Google and answers from other apps included
+  * Show the invitation card on large messages, such as invitations with an attachment
+  * Show meeting times from Outlook, Exchange and any calendar in your own time zone
+
+ -- David M. Anderson <david.anderson@excelano.com>  Tue, 01 Dec 2026 19:35:04 -0600
+
 zirbe (0.18.0) unstable; urgency=medium
 
   * Count only the mail that would notify on the launcher badge
