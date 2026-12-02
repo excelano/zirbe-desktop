@@ -128,6 +128,15 @@ impl AccountData {
         }
     }
 
+    pub fn holds(&self, message_id: &str) -> bool {
+        std::iter::once(&self.inbox)
+            .chain(self.sent.as_ref())
+            .chain(self.others.values())
+            .flat_map(|mailbox| mailbox.messages.values())
+            .chain(&self.unfiled)
+            .any(|message| message.message_id.as_deref() == Some(message_id))
+    }
+
     pub fn sent_name(&self) -> Option<&str> {
         self.sent.as_ref().map(|sent| sent.name.as_str())
     }

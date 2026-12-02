@@ -804,3 +804,35 @@ fn a_renamed_sent_folder_is_found_again() {
             .contains(&"sync INBOX.Sent Items".to_string())
     );
 }
+
+#[test]
+fn a_reaction_to_a_message_not_held_is_not_an_arrival() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let reaction = mail("r", "ben@example.org", "Re: Lunch", 2, Some("gone")).replace(
+        "charset=utf-8\r\n\r\nThis is r.\r\n",
+        "charset=utf-8\r\nContent-Disposition: reaction\r\n\r\n\u{1F44D}\r\n",
+    );
+    harness.server.deliver(INBOX, &reaction);
+    harness
+        .server
+        .deliver(INBOX, &mail("c", "cy@example.org", "Hike", 3, None));
+    let deadline = Instant::now() + WAIT;
+    let mut arrivals = Vec::new();
+    while !arrivals
+        .iter()
+        .any(|arrival: &Arrival| arrival.subject == "Hike")
+        && Instant::now() < deadline
+    {
+        arrivals.extend(harness.store.arrivals());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let subjects: Vec<&str> = arrivals
+        .iter()
+        .map(|arrival| arrival.subject.as_str())
+        .collect();
+    assert_eq!(subjects, ["Hike"]);
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Hike", "Lunch"]);
+}

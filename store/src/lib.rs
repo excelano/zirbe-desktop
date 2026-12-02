@@ -1196,6 +1196,13 @@ impl<S: Server> Worker<S> {
                 .filter_map(|uid| data.inbox.messages.get(uid))
                 .filter(|message| !message.seen && message.reaction.as_deref() != Some(""))
                 .filter(|message| {
+                    message.reaction.is_none()
+                        || message
+                            .in_reply_to
+                            .as_deref()
+                            .is_some_and(|id| data.holds(id))
+                })
+                .filter(|message| {
                     message
                         .from
                         .as_ref()

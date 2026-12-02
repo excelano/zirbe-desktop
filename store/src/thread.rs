@@ -12,8 +12,19 @@ const ORPHAN_WINDOW_DAYS: i64 = 30;
 pub(crate) fn conversations(
     me: &Account,
     started: &BTreeSet<String>,
-    messages: Vec<Message>,
+    mut messages: Vec<Message>,
 ) -> Vec<Conversation> {
+    let all: HashSet<String> = messages
+        .iter()
+        .filter_map(|message| message.message_id.clone())
+        .collect();
+    messages.retain(|message| {
+        message.reaction.is_none()
+            || message
+                .in_reply_to
+                .as_ref()
+                .is_some_and(|id| all.contains(id))
+    });
     let posts: HashMap<String, String> = messages
         .iter()
         .filter_map(|message| message.mailing_list.as_ref())
@@ -849,6 +860,18 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(keys_and_uids(&found), [vec![1, 2]]);
+    }
+
+    #[test]
+    fn a_reaction_to_a_message_not_held_makes_no_conversation() {
+        let mut reaction = message("r", &["gone"], "peter@example.com", 2);
+        reaction.reaction = Some("👍".into());
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![message("x", &[], "ana@example.com", 1), reaction],
+        );
+        assert_eq!(keys_and_uids(&found), [vec![1]]);
     }
 
     #[test]
