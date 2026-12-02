@@ -101,6 +101,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
             .and_then(|list| people(list).into_iter().next()),
         to: headers.to().map(people).unwrap_or_default(),
         cc: headers.cc().map(people).unwrap_or_default(),
+        reply_to: headers.reply_to().map(people).unwrap_or_default(),
         subject: headers.subject().unwrap_or_default().trim().to_string(),
         date,
         quoted: content::folds_quote(&text),
@@ -404,6 +405,15 @@ Content-Type: text/html; charset=utf-8\r\n\
         assert_eq!(message.to[0].name, None);
         assert_eq!(message.text, "Noon works.");
         assert_eq!(message.date.to_rfc3339(), "2026-11-09T16:00:00+00:00");
+    }
+
+    #[test]
+    fn reads_reply_to() {
+        let raw = b"From: forms@site.example\r\nReply-To: Visitor <visitor@example.com>\r\n\
+            Subject: New submission\r\n\r\nHello";
+        let reply_to = whole(raw).reply_to;
+        assert_eq!(reply_to.len(), 1);
+        assert_eq!(reply_to[0].address, "visitor@example.com");
     }
 
     #[test]

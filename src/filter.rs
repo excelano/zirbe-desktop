@@ -171,6 +171,7 @@ mod tests {
             }),
             to: Vec::new(),
             cc: Vec::new(),
+            reply_to: Vec::new(),
             subject: "Hi".into(),
             date: Utc::now(),
             text: String::new(),

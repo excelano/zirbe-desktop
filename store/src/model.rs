@@ -175,6 +175,8 @@ pub struct Message {
     pub from: Option<Person>,
     pub to: Vec<Person>,
     pub cc: Vec<Person>,
+    #[serde(default)]
+    pub reply_to: Vec<Person>,
     pub subject: String,
     pub date: DateTime<Utc>,
     pub text: String,

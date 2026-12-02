@@ -3755,6 +3755,7 @@ mod tests {
             }),
             to: Vec::new(),
             cc: Vec::new(),
+            reply_to: Vec::new(),
             subject: "Hello".into(),
             date: Utc::now(),
             text: String::new(),

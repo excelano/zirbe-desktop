@@ -302,6 +302,7 @@ mod tests {
             from: Some(person(from)),
             to: Vec::new(),
             cc: Vec::new(),
+            reply_to: Vec::new(),
             subject: "Lunch".into(),
             date: Utc::now(),
             text: String::new(),

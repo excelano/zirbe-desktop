@@ -44,14 +44,27 @@ pub fn reply(
         .from
         .as_ref()
         .is_some_and(|from| account.owns(&from.address));
-    let first = if from_me { None } else { latest.from.as_ref() };
+    let answering: Vec<&Person> = if from_me {
+        Vec::new()
+    } else {
+        let reply_to: Vec<&Person> = latest
+            .reply_to
+            .iter()
+            .filter(|person| !account.owns(&person.address))
+            .collect();
+        if reply_to.is_empty() {
+            latest.from.iter().collect()
+        } else {
+            reply_to
+        }
+    };
     if let Some(post) = to_list {
         draft.to.push(Person {
             name: None,
             address: post,
         });
     } else {
-        for person in first.into_iter().chain(&latest.to) {
+        for person in answering.into_iter().chain(&latest.to) {
             if placed.insert(person.address.to_lowercase()) {
                 draft.to.push(person.clone());
             }
@@ -355,6 +368,30 @@ mod tests {
         assert_eq!(draft.in_reply_to.as_deref(), Some("<b>"));
         assert_eq!(draft.references, ["<a>", "<b>"]);
         assert_eq!(draft.subject, "Re: Lunch");
+    }
+
+    #[test]
+    fn a_reply_goes_to_reply_to_in_place_of_the_sender() {
+        let mut notice = message("a", &[], "forms@site.example", 1);
+        notice.reply_to = vec![Person {
+            name: Some("Visitor".into()),
+            address: "visitor@example.com".into(),
+        }];
+        let draft = reply(&conversation(vec![notice]), &account(), String::new(), None);
+        let to: Vec<_> = draft.to.iter().map(|p| p.address.as_str()).collect();
+        assert_eq!(to, ["visitor@example.com"]);
+    }
+
+    #[test]
+    fn a_reply_to_naming_only_me_is_ignored() {
+        let mut latest = message("a", &[], "ana@example.com", 1);
+        latest.reply_to = vec![Person {
+            name: None,
+            address: "ME@example.org".into(),
+        }];
+        let draft = reply(&conversation(vec![latest]), &account(), String::new(), None);
+        let to: Vec<_> = draft.to.iter().map(|p| p.address.as_str()).collect();
+        assert_eq!(to, ["ana@example.com"]);
     }
 
     #[test]

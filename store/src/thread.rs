@@ -569,6 +569,7 @@ pub(crate) mod tests {
                 address: "me@example.org".into(),
             }],
             cc: Vec::new(),
+            reply_to: Vec::new(),
             subject: if refs.is_empty() {
                 "Lunch".into()
             } else {
