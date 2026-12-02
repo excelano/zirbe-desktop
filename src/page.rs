@@ -285,8 +285,7 @@ impl Renderer {
         document.handle_messages();
         document.set_viewport(Viewport::new(width, 800, scale, ColorScheme::Light));
         document.resolve(0.0);
-        let css_height = document.root_element().final_layout().size.height;
-        let height = ((css_height * scale).ceil() as u32).clamp(1, TALLEST);
+        let height = ((content_height(document) * scale).ceil() as u32).clamp(1, TALLEST);
         document.set_viewport(Viewport::new(width, height, scale, ColorScheme::Light));
         document.resolve(0.0);
         let tiles = (0..height)
@@ -337,6 +336,25 @@ impl Renderer {
                     .unwrap_or_default(),
             })
     }
+}
+
+/// How far down the page's content reaches. The root box alone falls short
+/// when a template sets `height: 100%` on it, or lays its content out of flow.
+fn content_height(document: &BaseDocument) -> f32 {
+    let layout = document.root_element().final_layout();
+    let elements = document
+        .tree()
+        .iter()
+        .filter(|(_, node)| node.data.downcast_element().is_some())
+        .filter_map(|(id, _)| document.get_client_bounding_rect(id))
+        .map(|rect| (rect.y + rect.height) as f32);
+    elements.fold(
+        layout
+            .size
+            .height
+            .max(layout.scrollable_overflow_rect.bottom),
+        f32::max,
+    )
 }
 
 fn followable(href: &str) -> Option<String> {
@@ -535,6 +553,33 @@ mod tests {
         let mut renderer = Renderer::new(html, false, wake, outbox);
         renderer.render(800, 1.0);
         renderer
+    }
+
+    fn rendered_height(html: String) -> u32 {
+        let (wake, _) = mpsc::channel();
+        let (outbox, _) = mpsc::channel();
+        Renderer::new(html, false, wake, outbox)
+            .render(800, 1.0)
+            .height
+    }
+
+    #[test]
+    fn measures_a_page_whose_root_is_as_tall_as_the_window() {
+        let lines = "<p>line</p>".repeat(100);
+        let html = format!(
+            "<html><head><style>html, body {{ height: 100% !important; }}</style></head>\
+             <body>{lines}</body></html>"
+        );
+        assert!(rendered_height(html) > 3000);
+    }
+
+    #[test]
+    fn measures_a_page_laid_out_outside_its_root() {
+        let lines = "<p>line</p>".repeat(100);
+        let html = format!(
+            "<html><body><div style=\"position:absolute;top:0\">{lines}</div></body></html>"
+        );
+        assert!(rendered_height(html) > 3000);
     }
 
     #[test]
