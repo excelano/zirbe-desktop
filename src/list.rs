@@ -122,8 +122,13 @@ fn snippet(conversation: &Conversation, account: &str) -> String {
     let transcript = last.transcript.as_deref().unwrap_or_default().trim();
     let text = if text.is_empty() && !transcript.is_empty() {
         transcript.to_string()
-    } else if text.is_empty() && !last.attachments.is_empty() {
-        format!("Attachment: {}", last.attachments.join(", "))
+    } else if text.is_empty() && !last.shown_attachments().is_empty() {
+        let names: Vec<&str> = last
+            .shown_attachments()
+            .into_iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        format!("Attachment: {}", names.join(", "))
     } else {
         text
     };

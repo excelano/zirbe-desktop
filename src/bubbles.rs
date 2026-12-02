@@ -321,7 +321,7 @@ pub fn show(
             let open = ui
                 .data(|data| data.get_temp::<bool>(details))
                 .unwrap_or(false);
-            if open || !message.attachments.is_empty() {
+            if open || !message.shown_attachments().is_empty() {
                 ui.add_space(4.0);
             }
             if !open && avatar == Some(true) && !is_answer(message) {
@@ -331,13 +331,15 @@ pub fn show(
                 );
                 list::avatar(ui, spot, message.from.as_ref(), style.faces);
             }
-            if open || !message.attachments.is_empty() {
+            if open || !message.shown_attachments().is_empty() {
                 let shown = open.then_some(avatar).flatten();
                 let (other, _) = bubble(ui, message, mine, &style, shown, mark, !open);
                 (chosen.or(other), shape)
             } else {
                 (chosen, shape)
             }
+        } else if is_bare(message) {
+            (None, Rect::from_min_size(ui.cursor().min, Vec2::ZERO))
         } else {
             bubble(ui, message, mine, &style, avatar, mark, false)
         };
@@ -436,7 +438,7 @@ fn content(
         add(transcript, 14.0, color, true);
     } else if hearing {
         add("Transcribing…", 12.5, color.gamma_multiply(0.75), true);
-    } else if message.attachments.is_empty() {
+    } else if message.shown_attachments().is_empty() {
         add("No text", 14.0, color.gamma_multiply(0.7), true);
     }
     if message.partial {
@@ -671,6 +673,15 @@ fn placed(ui: &mut Ui, mine: bool, shape: Rect, width: f32, add: &mut dyn FnMut(
         }
         ui.vertical(|ui| add(ui));
     });
+}
+
+fn is_bare(message: &Message) -> bool {
+    message.invite.is_some()
+        && message.text.trim().is_empty()
+        && message.transcript.is_none()
+        && !message.html
+        && !message.partial
+        && message.shown_attachments().is_empty()
 }
 
 fn is_answer(message: &Message) -> bool {
@@ -1060,10 +1071,10 @@ fn bubble(
         0.0
     };
     let fold_width = fold.map_or(0.0, |label| label_width(ui, label, tone));
-    let chips_width = message
-        .attachments
+    let files = message.shown_attachments();
+    let chips_width = files
         .iter()
-        .map(|name| {
+        .map(|(_, name)| {
             if is_audio(name) {
                 PLAYER
             } else {
@@ -1071,8 +1082,8 @@ fn bubble(
             }
         })
         .fold(0.0, f32::max);
-    let chips_height = message.attachments.len() as f32 * (CHIP + CHIP_GAP)
-        - if has_text || message.attachments.is_empty() {
+    let chips_height = files.len() as f32 * (CHIP + CHIP_GAP)
+        - if has_text || files.is_empty() {
             0.0
         } else {
             CHIP_GAP
@@ -1198,7 +1209,7 @@ fn bubble(
         folded,
         &mut chosen,
     );
-    for (index, name) in message.attachments.iter().enumerate() {
+    for (index, name) in files {
         let spot = Rect::from_min_size(pos2(inside.left(), top), vec2(inside.width(), CHIP));
         let choice = if is_audio(name) {
             let key = thumb_key(message, index);

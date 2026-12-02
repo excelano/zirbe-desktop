@@ -76,7 +76,7 @@ impl Filter {
         seen && body
             && sender
             && (!self.flagged || conversation.flagged)
-            && (!self.attachments || any(|message| !message.attachments.is_empty()))
+            && (!self.attachments || any(|message| !message.shown_attachments().is_empty()))
             && (!self.voice || media::carries(conversation, media::is_audio))
             && (!self.video || media::carries(conversation, media::is_video))
     }
@@ -177,6 +177,7 @@ mod tests {
             quoted: false,
             transcript: None,
             attachments: Vec::new(),
+            calendar_files: Vec::new(),
             seen: true,
             partial: false,
             html,

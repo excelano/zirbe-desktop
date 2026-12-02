@@ -175,8 +175,51 @@ fn files<'m>(message: &'m mail_parser::Message<'_>) -> Vec<MessagePart<'m>> {
     parts
 }
 
-pub(crate) fn attachment_names(message: &mail_parser::Message<'_>) -> Vec<String> {
-    files(message).iter().map(name_of).collect()
+#[derive(Clone)]
+pub(crate) struct Listed {
+    pub name: String,
+    pub calendar: bool,
+}
+
+pub(crate) fn is_calendar_file(mime: &str, name: &str) -> bool {
+    matches!(mime, "text/calendar" | "application/ics") || is_ics_name(name)
+}
+
+fn is_ics_name(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".ics")
+}
+
+pub(crate) fn listed_files(message: &mail_parser::Message<'_>) -> Vec<Listed> {
+    files(message)
+        .iter()
+        .map(|part| {
+            let name = name_of(part);
+            let mime = part.content_type().map_or_else(String::new, |ctype| {
+                format!("{}/{}", ctype.ctype(), ctype.subtype().unwrap_or_default())
+                    .to_ascii_lowercase()
+            });
+            Listed {
+                calendar: is_calendar_file(&mime, &name),
+                name,
+            }
+        })
+        .collect()
+}
+
+/// The listed files that only repeat an invitation's calendar data. A message
+/// carrying more than one named .ics file keeps them all, as a second file is
+/// not a copy of the first.
+pub(crate) fn calendar_files(listed: &[Listed]) -> Vec<usize> {
+    let named = listed
+        .iter()
+        .filter(|file| file.calendar && is_ics_name(&file.name))
+        .count();
+    if named > 1 {
+        return Vec::new();
+    }
+    (0..listed.len())
+        .filter(|&index| listed[index].calendar)
+        .collect()
 }
 
 pub(crate) fn attachment(raw: &[u8], index: usize, name: &str) -> Option<Vec<u8>> {
@@ -328,9 +371,16 @@ fn starts_quote(lines: &[&str], index: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{attachment, attachment_names, folds_quote, reply_part};
+    use super::{attachment, folds_quote, listed_files, reply_part};
 
     const WITH_FILES: &[u8] = b"From: a@example.com\r\nSubject: Files\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nTwo files.\r\n--x\r\nContent-Type: text/plain; name=notes.txt\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nfirst\r\n--x\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=data.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--x--\r\n";
+
+    fn names(message: &mail_parser::Message<'_>) -> Vec<String> {
+        listed_files(message)
+            .into_iter()
+            .map(|file| file.name)
+            .collect()
+    }
 
     #[test]
     fn reads_a_plain_part_that_holds_html_as_html() {
@@ -353,7 +403,7 @@ mod tests {
         let message = mail_parser::MessageParser::default()
             .parse(raw)
             .expect("a message");
-        assert_eq!(attachment_names(&message), ["IMG_0001.jpeg", "drawing.png"]);
+        assert_eq!(names(&message), ["IMG_0001.jpeg", "drawing.png"]);
         assert_eq!(attachment(raw, 1, "drawing.png"), Some(vec![3, 4, 5]));
     }
 
@@ -362,7 +412,7 @@ mod tests {
         let message = mail_parser::MessageParser::default()
             .parse(WITH_FILES)
             .expect("a message");
-        assert_eq!(attachment_names(&message), ["notes.txt", "data.bin"]);
+        assert_eq!(names(&message), ["notes.txt", "data.bin"]);
         assert_eq!(attachment(WITH_FILES, 1, "data.bin"), Some(vec![0, 1, 2]));
         assert_eq!(attachment(WITH_FILES, 0, "data.bin"), Some(vec![0, 1, 2]));
         assert_eq!(attachment(WITH_FILES, 0, "missing.pdf"), None);

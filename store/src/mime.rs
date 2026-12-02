@@ -7,7 +7,7 @@ use async_imap::imap_proto::{
 use chrono::{DateTime, TimeZone, Utc};
 use mail_parser::{AddressList, HeaderName, MessageParser};
 
-use crate::content;
+use crate::content::{self, Listed};
 use crate::kinds::{self, Part};
 use crate::model::{Message, Person};
 
@@ -25,7 +25,7 @@ pub(crate) enum Body<'a> {
     FirstPart {
         mime: Option<&'a [u8]>,
         data: &'a [u8],
-        attachments: Vec<String>,
+        attachments: Vec<Listed>,
         html: bool,
         parts: Vec<Part>,
         encrypted: bool,
@@ -38,13 +38,13 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
     let parser = MessageParser::default();
     let headers = parser.parse(fetched.header)?;
     let mut invite = None;
-    let (text, attachments, partial, html, facts) = match &fetched.body {
+    let (text, listed, partial, html, facts) = match &fetched.body {
         Body::Whole => {
             let text = content::text_of(&headers);
             let facts = content::facts(&headers, &text);
             (
                 text,
-                content::attachment_names(&headers),
+                content::listed_files(&headers),
                 false,
                 facts.html,
                 facts,
@@ -106,7 +106,8 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         quoted: content::folds_quote(&text),
         transcript: None,
         text: content::reply_part(&text),
-        attachments,
+        calendar_files: content::calendar_files(&listed),
+        attachments: listed.into_iter().map(|file| file.name).collect(),
         seen: fetched.seen,
         partial,
         html,
@@ -185,10 +186,10 @@ pub(crate) fn has_html(structure: &BodyStructure<'_>) -> bool {
     }
 }
 
-pub(crate) fn attachment_names(structure: &BodyStructure<'_>) -> Vec<String> {
+pub(crate) fn listed_files(structure: &BodyStructure<'_>) -> Vec<Listed> {
     let common = match structure {
         BodyStructure::Multipart { bodies, .. } => {
-            return bodies.iter().flat_map(attachment_names).collect();
+            return bodies.iter().flat_map(listed_files).collect();
         }
         BodyStructure::Basic { common, .. }
         | BodyStructure::Text { common, .. }
@@ -201,7 +202,11 @@ pub(crate) fn attachment_names(structure: &BodyStructure<'_>) -> Vec<String> {
         .and_then(|disposition| parameter(&disposition.params, "filename"))
         .or_else(|| parameter(&common.ty.params, "name"));
     if attached || name.is_some() {
-        vec![name.unwrap_or_else(|| "attachment".into())]
+        let name = name.unwrap_or_else(|| "attachment".into());
+        vec![Listed {
+            calendar: content::is_calendar_file(&mime_of(common), &name),
+            name,
+        }]
     } else {
         Vec::new()
     }
@@ -418,7 +423,10 @@ Content-Type: text/html; charset=utf-8\r\n\
             body: Body::FirstPart {
                 mime: Some(b"Content-Type: text/plain; charset=utf-8\r\n\r\n"),
                 data: b"Here they are.",
-                attachments: vec!["beach.jpg".into()],
+                attachments: vec![Listed {
+                    name: "beach.jpg".into(),
+                    calendar: false,
+                }],
                 html: false,
                 parts: Vec::new(),
                 encrypted: false,
@@ -634,7 +642,7 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
             body: Body::FirstPart {
                 mime: Some(b"Content-Type: text/plain; charset=utf-8\r\n\r\n"),
                 data: b"Hello there.",
-                attachments: attachment_names(structure),
+                attachments: listed_files(structure),
                 html: has_html(structure),
                 parts: parts_of(structure),
                 encrypted: is_encrypted(structure),
@@ -1017,6 +1025,50 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
     }
 
     #[test]
+    fn an_invitation_shows_no_chip_for_its_calendar_data() {
+        let raw = String::from_utf8(gmail_invitation("REQUEST"))
+            .expect("text")
+            .replace(
+                "METHOD:REQUEST\r\nEND",
+                "METHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Lunch\r\nDTSTART:20261116T170000Z\r\nEND:VEVENT\r\nEND",
+            );
+        let message = whole(raw.as_bytes());
+        assert!(message.invite.is_some());
+        assert!(!message.attachments.is_empty());
+        assert!(message.shown_attachments().is_empty());
+    }
+
+    #[test]
+    fn a_second_ics_file_keeps_every_calendar_chip() {
+        let raw = mixed(
+            "--m\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Lunch\r\nDTSTART:20261116T170000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n\
+--m\r\nContent-Type: application/ics; name=\"invite.ics\"\r\nContent-Disposition: attachment\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\
+--m\r\nContent-Type: application/ics; name=\"other.ics\"\r\nContent-Disposition: attachment\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\
+--m\r\nContent-Type: application/pdf; name=\"agenda.pdf\"\r\nContent-Disposition: attachment\r\n\r\nPDF\r\n",
+        );
+        let message = whole(&raw);
+        assert!(message.invite.is_some());
+        assert_eq!(message.shown_attachments().len(), message.attachments.len());
+    }
+
+    #[test]
+    fn other_attachments_stay_beside_an_invitation() {
+        let raw = mixed(
+            "--m\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Lunch\r\nDTSTART:20261116T170000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n\
+--m\r\nContent-Type: application/ics; name=\"invite.ics\"\r\nContent-Disposition: attachment\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\
+--m\r\nContent-Type: application/pdf; name=\"agenda.pdf\"\r\nContent-Disposition: attachment\r\n\r\nPDF\r\n",
+        );
+        let message = whole(&raw);
+        assert!(message.invite.is_some());
+        let shown: Vec<&str> = message
+            .shown_attachments()
+            .into_iter()
+            .map(|(_, name)| name.as_str())
+            .collect();
+        assert_eq!(shown, ["agenda.pdf"]);
+    }
+
+    #[test]
     fn lone_ics_attachment_is_an_invitation() {
         let raw = mixed(
             "--m\r\nContent-Type: application/ics; name=\"invite.ics\"\r\nContent-Disposition: attachment\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
@@ -1187,7 +1239,7 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
             body: Body::FirstPart {
                 mime: Some(b"Content-Type: text/plain; charset=utf-8\r\n\r\n"),
                 data: b"Hello there.",
-                attachments: attachment_names(&structure),
+                attachments: listed_files(&structure),
                 html: has_html(&structure),
                 parts: parts_of(&structure),
                 encrypted: false,

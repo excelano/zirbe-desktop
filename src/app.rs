@@ -2528,10 +2528,11 @@ impl App {
                         }
                     });
                 });
-                if !reading.message.attachments.is_empty() {
+                let files = reading.message.shown_attachments();
+                if !files.is_empty() {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        for (index, name) in reading.message.attachments.iter().enumerate() {
+                        for (index, name) in files {
                             let chip = ui.add(bubbles::attachment_button(name, palette.text));
                             if let Some(chosen) = bubbles::attachment_choice(&chip, index) {
                                 choice = Some(chosen);
@@ -3681,6 +3682,7 @@ mod tests {
             quoted: false,
             transcript: None,
             attachments: Vec::new(),
+            calendar_files: Vec::new(),
             seen: false,
             partial: false,
             html: false,

@@ -88,6 +88,7 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
                 text: line.text.to_string(),
                 quoted: !mine && index > 0,
                 transcript: None,
+                calendar_files: Vec::new(),
                 attachments: line
                     .attachments
                     .iter()
@@ -237,7 +238,12 @@ fn meetings() -> Vec<Conversation> {
         },
     );
 
-    planning.messages[0].attachments = vec!["agenda.pdf".into()];
+    planning.messages[0].attachments = vec![
+        "attachment".into(),
+        "invite.ics".into(),
+        "agenda.pdf".into(),
+    ];
+    planning.messages[0].calendar_files = vec![0, 1];
 
     let mut review = meeting(
         "review",
@@ -320,6 +326,10 @@ fn meetings() -> Vec<Conversation> {
     reply.to = vec![dana.clone()];
     reply.seen = true;
     reply.html = false;
+    reply.text = String::new();
+    reply.quoted = false;
+    reply.attachments = vec!["invite.ics".into()];
+    reply.calendar_files = vec![0];
     reply.invite = Some(Invite {
         method: Method::Reply,
         attendees: vec![Attendee {
@@ -612,6 +622,7 @@ impl MailSource for Demo {
             text: draft.body.clone(),
             quoted: false,
             transcript: None,
+            calendar_files: Vec::new(),
             attachments: draft
                 .attachments
                 .iter()

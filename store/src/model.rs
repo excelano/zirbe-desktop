@@ -183,6 +183,8 @@ pub struct Message {
     #[serde(default)]
     pub transcript: Option<String>,
     pub attachments: Vec<String>,
+    #[serde(default)]
+    pub calendar_files: Vec<usize>,
     pub seen: bool,
     pub partial: bool,
     #[serde(default)]
@@ -293,6 +295,19 @@ impl Invite {
 impl Message {
     pub fn in_inbox(&self) -> bool {
         self.mailbox.eq_ignore_ascii_case(INBOX)
+    }
+
+    pub fn shown_attachments(&self) -> Vec<(usize, &String)> {
+        let repeated = if self.invite.is_some() {
+            self.calendar_files.as_slice()
+        } else {
+            &[]
+        };
+        self.attachments
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !repeated.contains(index))
+            .collect()
     }
 }
 

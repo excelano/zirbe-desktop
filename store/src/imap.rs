@@ -183,7 +183,7 @@ impl Connection {
                             data: fetch.section(&part_path).unwrap_or_default(),
                             attachments: fetch
                                 .bodystructure()
-                                .map(mime::attachment_names)
+                                .map(mime::listed_files)
                                 .unwrap_or_default(),
                             html: fetch.bodystructure().is_some_and(mime::has_html),
                             parts: fetch

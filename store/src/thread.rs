@@ -579,6 +579,7 @@ pub(crate) mod tests {
             quoted: false,
             transcript: None,
             attachments: Vec::new(),
+            calendar_files: Vec::new(),
             seen: false,
             partial: false,
             html: false,
