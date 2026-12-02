@@ -61,7 +61,11 @@ pub fn open(name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = private("attachments")?.join(file_name(name));
     fs::write(&path, bytes)
         .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
-    open::that_detached(&path).map_err(|error| error.to_string())
+    #[cfg(target_os = "linux")]
+    let opened = crate::activation::open(&path);
+    #[cfg(not(target_os = "linux"))]
+    let opened = open::that_detached(&path);
+    opened.map_err(|error| error.to_string())
 }
 
 pub fn save(name: String, bytes: Vec<u8>) -> Reply {

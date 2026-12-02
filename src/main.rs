@@ -4,6 +4,8 @@
 #![deny(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod activation;
 mod app;
 mod audio;
 mod bubbles;

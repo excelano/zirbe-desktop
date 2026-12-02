@@ -3489,7 +3489,9 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        crate::activation::track(frame);
         let ctx = ui.ctx().clone();
         #[cfg(feature = "screenshot")]
         if let Some(screenshot) = &mut self.screenshot {
@@ -3551,6 +3553,11 @@ impl eframe::App for App {
         self.unsubscribe_step(&ctx);
         self.empty_window(&ctx);
         self.sweep_window(&ctx);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn on_exit(&mut self) {
+        crate::activation::release();
     }
 }
 

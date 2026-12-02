@@ -45,6 +45,10 @@ rodio = { version = "0.23", default-features = false, features = ["playback", "r
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
+raw-window-handle = "0.6"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [features]
 screenshot = ["dep:png"]
