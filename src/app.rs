@@ -105,11 +105,6 @@ const COLUMN: f32 = 720.0;
 const UNDO: Duration = Duration::from_secs(5);
 const SETTINGS_MARGIN: f32 = 120.0;
 
-struct Sending {
-    conversation: String,
-    held: Held,
-}
-
 enum Unsubscribing {
     Reading {
         conversation: String,
@@ -281,10 +276,12 @@ pub struct App {
     clock: Clock,
     selected: Option<String>,
     drafts: HashMap<String, String>,
-    sending: Option<Sending>,
-    fetching: Option<Fetching>,
+    sending: HashMap<String, Held>,
+    outgoing: Vec<Held>,
+    unsent: Vec<(Draft, String)>,
+    fetching: Vec<Fetching>,
     reading: Option<Reading>,
-    failure: Option<(String, String)>,
+    failures: HashMap<String, String>,
     pane: Pane,
     scope: Scope,
     settings: Settings,
@@ -304,7 +301,7 @@ pub struct App {
     server_search: Option<ServerSearch>,
     find: Option<Find>,
     replying: HashMap<String, Replying>,
-    retry: Option<(String, Draft)>,
+    retry: HashMap<String, Draft>,
     expanded: HashMap<String, String>,
     opening_draft: Option<String>,
     known: Option<(usize, Vec<Person>)>,
@@ -342,10 +339,12 @@ impl App {
             clock,
             selected: None,
             drafts: HashMap::new(),
-            sending: None,
-            fetching: None,
+            sending: HashMap::new(),
+            outgoing: Vec::new(),
+            unsent: Vec::new(),
+            fetching: Vec::new(),
             reading: None,
-            failure: None,
+            failures: HashMap::new(),
             pane: Pane::Conversation,
             scope: Scope::AllInboxes,
             settings: Settings::load(),
@@ -365,7 +364,7 @@ impl App {
             server_search: None,
             find: None,
             replying: HashMap::new(),
-            retry: None,
+            retry: HashMap::new(),
             expanded: HashMap::new(),
             opening_draft: None,
             known: None,
@@ -416,7 +415,23 @@ impl App {
         }
     }
 
+    fn leave_composer(&mut self) -> bool {
+        let Pane::New(composer) = &mut self.pane else {
+            return true;
+        };
+        if let Some(held) = composer.take_sending() {
+            self.outgoing.push(held);
+        } else if !composer.cancel() {
+            return false;
+        }
+        self.pane = Pane::Conversation;
+        true
+    }
+
     fn start_new(&mut self) {
+        if !self.leave_composer() {
+            return;
+        }
         let from = self
             .source
             .mail()
@@ -453,11 +468,10 @@ impl App {
         {
             self.find = None;
         }
-        if let Pane::New(composer) = &mut self.pane
+        if matches!(self.pane, Pane::New(_))
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
-            && composer.cancel()
         {
-            self.pane = Pane::Conversation;
+            self.leave_composer();
         }
         if self.reading.is_some()
             && self.confirm_link.is_none()
@@ -468,21 +482,35 @@ impl App {
     }
 
     fn poll_sending(&mut self, ctx: &egui::Context) {
-        let Some(sending) = &mut self.sending else {
-            return;
-        };
-        match sending.held.poll(self.source.mail(), ctx) {
-            None => {}
-            Some(Ok(())) => {
-                self.drafts.remove(&sending.conversation);
-                self.replying.remove(&sending.conversation);
-                self.retry = None;
-                self.sending = None;
+        let mut finished = Vec::new();
+        for (conversation, held) in &mut self.sending {
+            if let Some(result) = held.poll(self.source.mail(), ctx) {
+                finished.push((conversation.clone(), result));
             }
-            Some(Err(error)) => {
-                self.failure = Some((sending.conversation.clone(), format!("Not sent. {error}")));
-                self.retry = Some((sending.conversation.clone(), sending.held.draft.clone()));
-                self.sending = None;
+        }
+        let mut waiting = Vec::new();
+        for mut held in std::mem::take(&mut self.outgoing) {
+            match held.poll(self.source.mail(), ctx) {
+                None => waiting.push(held),
+                Some(Ok(())) => {}
+                Some(Err(error)) => self.unsent.push((held.draft, error)),
+            }
+        }
+        self.outgoing = waiting;
+        for (conversation, result) in finished {
+            let Some(held) = self.sending.remove(&conversation) else {
+                continue;
+            };
+            match result {
+                Ok(()) => {
+                    self.drafts.remove(&conversation);
+                    self.replying.remove(&conversation);
+                }
+                Err(error) => {
+                    self.failures
+                        .insert(conversation.clone(), format!("Not sent. {error}"));
+                    self.retry.insert(conversation, held.draft);
+                }
             }
         }
     }
@@ -531,19 +559,19 @@ impl App {
                     {
                         self.audio.stop();
                         if let Err(error) = files::open(&load.name, &bytes) {
-                            self.failure = Some((
+                            self.failures.insert(
                                 load.conversation,
                                 format!("{} did not open: {error}", load.name),
-                            ));
+                            );
                         }
                     }
                 }
                 Some(Err(error)) => {
                     self.audio.stop();
-                    self.failure = Some((
+                    self.failures.insert(
                         load.conversation,
                         format!("{} did not play: {error}", load.name),
-                    ));
+                    );
                 }
             }
         }
@@ -674,7 +702,8 @@ impl App {
                 None => waiting.push((key, reply)),
                 Some(Ok(())) => {}
                 Some(Err(error)) => {
-                    self.failure = Some((key, format!("The reaction was not sent: {error}")));
+                    self.failures
+                        .insert(key, format!("The reaction was not sent: {error}"));
                 }
             }
         }
@@ -682,9 +711,12 @@ impl App {
     }
 
     fn poll_fetching(&mut self, ctx: &egui::Context) {
-        let Some(Fetching { conversation, work }) = self.fetching.take() else {
-            return;
-        };
+        for fetching in std::mem::take(&mut self.fetching) {
+            self.poll_fetch(fetching, ctx);
+        }
+    }
+
+    fn poll_fetch(&mut self, Fetching { conversation, work }: Fetching, ctx: &egui::Context) {
         let failed = |error: String| work.failed(&error);
         let mut original = None;
         let next = match &work {
@@ -711,34 +743,39 @@ impl App {
         };
         let error = match next {
             None => {
-                self.fetching = Some(Fetching { conversation, work });
+                self.fetching.push(Fetching { conversation, work });
                 return;
             }
             Some(Ok(Some(work))) => {
-                self.fetching = Some(Fetching { conversation, work });
+                self.fetching.push(Fetching { conversation, work });
                 return;
             }
             Some(Ok(None)) => None,
             Some(Err(error)) => Some(failed(error)),
         };
         if let Some(error) = error {
-            self.failure = Some((conversation, error));
+            self.failures.insert(conversation, error);
             return;
         }
         if let (Work::Original { purpose, .. }, Some(original)) = (work, original) {
             match *purpose {
                 Purpose::Forward { account, message } => {
-                    self.reading = None;
-                    self.pane = Pane::New(Box::new(Composer::forward(account, &message, original)));
+                    if self.leave_composer() {
+                        self.reading = None;
+                        self.pane =
+                            Pane::New(Box::new(Composer::forward(account, &message, original)));
+                    }
                 }
                 Purpose::Quoted { key } => {
                     self.expanded.insert(key, original.text);
                 }
                 Purpose::Draft { account, message } => {
                     let place = (message.mailbox.clone(), message.uid);
-                    self.pane = Pane::New(Box::new(Composer::draft(
-                        account, &message, original, place,
-                    )));
+                    if self.leave_composer() {
+                        self.pane = Pane::New(Box::new(Composer::draft(
+                            account, &message, original, place,
+                        )));
+                    }
                 }
             }
         }
@@ -990,6 +1027,9 @@ impl App {
             return;
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if !self.leave_composer() {
+            return;
+        }
         let found = target.and_then(|id| {
             conversations.iter().find(|conversation| {
                 conversation
@@ -1005,7 +1045,6 @@ impl App {
             }
             self.selected = Some(conversation.key.clone());
             self.picked.clear();
-            self.pane = Pane::Conversation;
         }
     }
 
@@ -1219,7 +1258,9 @@ impl App {
     }
 
     fn pick(&mut self, key: &str, modifiers: Modifiers) {
-        self.pane = Pane::Conversation;
+        if !self.leave_composer() {
+            return;
+        }
         if modifiers.command {
             if self.picked.is_empty()
                 && let Some(selected) = &self.selected
@@ -1249,6 +1290,9 @@ impl App {
     }
 
     fn select_all(&mut self) {
+        if !self.leave_composer() {
+            return;
+        }
         match self.shown.as_slice() {
             [] => {}
             [only] => self.pick(&only.clone(), Modifiers::NONE),
@@ -1261,7 +1305,6 @@ impl App {
                 {
                     self.selected = all.first().cloned();
                 }
-                self.pane = Pane::Conversation;
             }
         }
     }
@@ -1670,17 +1713,18 @@ impl App {
                         match on_web {
                             Some(address) => self.follow(address, "", true),
                             None => {
-                                self.failure = Some((
+                                self.failures.insert(
                                     conversation,
                                     "This list gives no way to unsubscribe.".into(),
-                                ));
+                                );
                             }
                         }
                         None
                     }
                 }
                 Some(Err(error)) => {
-                    self.failure = Some((conversation, format!("Could not unsubscribe: {error}")));
+                    self.failures
+                        .insert(conversation, format!("Could not unsubscribe: {error}"));
                     None
                 }
             },
@@ -1720,10 +1764,10 @@ impl App {
                 }),
                 Some(Ok(())) => None,
                 Some(Err(error)) => {
-                    self.failure = Some((
+                    self.failures.insert(
                         conversation,
                         format!("The unsubscribe request was not sent: {error}"),
-                    ));
+                    );
                     None
                 }
             },
@@ -1972,6 +2016,30 @@ impl App {
 
     fn status(&mut self, ui: &mut Ui) {
         let palette = self.palette;
+        let mut reopen = None;
+        for (index, (draft, error)) in self.unsent.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let text = if draft.subject.is_empty() {
+                    "A message was not sent".to_string()
+                } else {
+                    format!("“{}” was not sent", draft.subject)
+                };
+                ui.add(
+                    egui::Label::new(RichText::new(text).size(12.0).color(palette.failure))
+                        .truncate(),
+                )
+                .on_hover_text(error);
+                if ui.small_button("Open").clicked() {
+                    reopen = Some(index);
+                }
+            });
+        }
+        if let Some(index) = reopen
+            && self.leave_composer()
+        {
+            let (draft, error) = self.unsent.remove(index);
+            self.pane = Pane::New(Box::new(Composer::unsent(draft, error)));
+        }
         ui.horizontal(|ui| {
             match self.source.mail().status() {
                 Status::Syncing => {
@@ -2053,7 +2121,7 @@ impl App {
         {
             if self.opening_draft.as_ref() != Some(&conversation.key) {
                 self.opening_draft = Some(conversation.key.clone());
-                self.fetching = Some(Fetching {
+                self.fetching.push(Fetching {
                     conversation: conversation.key.clone(),
                     work: Work::Original {
                         reply: self.source.mail().original(&conversation.account, draft),
@@ -2388,10 +2456,10 @@ impl App {
                                 && let Err(error) =
                                     files::open("invitation.ics", invite.ics.as_bytes())
                             {
-                                self.failure = Some((
+                                self.failures.insert(
                                     conversation.key.clone(),
                                     format!("The invitation did not open: {error}"),
-                                ));
+                                );
                             }
                         }
                         Choice::Web { images } => self.open_reading(&conversation, message, images),
@@ -2411,7 +2479,7 @@ impl App {
                         Choice::Quoted => {
                             let key = bubbles::key_of(&message);
                             if self.expanded.remove(&key).is_none() {
-                                self.fetching = Some(Fetching {
+                                self.fetching.push(Fetching {
                                     conversation: conversation.key.clone(),
                                     work: Work::Original {
                                         reply: self
@@ -2424,7 +2492,7 @@ impl App {
                             }
                         }
                         Choice::Forward => {
-                            self.fetching = Some(Fetching {
+                            self.fetching.push(Fetching {
                                 conversation: conversation.key.clone(),
                                 work: Work::Original {
                                     reply: self
@@ -2645,8 +2713,8 @@ impl App {
                 reply: mail.attachment(account, message, index),
             },
         };
-        self.failure = None;
-        self.fetching = Some(Fetching {
+        self.failures.remove(conversation);
+        self.fetching.push(Fetching {
             conversation: conversation.to_string(),
             work,
         });
@@ -2667,7 +2735,8 @@ impl App {
             VoiceStep::Recording(recording) => match recording.finished() {
                 Some(Ok(clip)) => Some(VoiceStep::Review(clip)),
                 Some(Err(error)) => {
-                    self.failure = Some((key.to_string(), format!("Not recorded: {error}")));
+                    self.failures
+                        .insert(key.to_string(), format!("Not recorded: {error}"));
                     None
                 }
                 None => {
@@ -2746,7 +2815,8 @@ impl App {
                     None
                 }
                 Ok(Err(error)) => {
-                    self.failure = Some((key.to_string(), format!("Not sent: {error}")));
+                    self.failures
+                        .insert(key.to_string(), format!("Not sent: {error}"));
                     None
                 }
                 Err(TryRecvError::Empty) => {
@@ -2773,30 +2843,27 @@ impl App {
     fn composer(&mut self, ui: &mut Ui, conversation: &Conversation, account: Option<&Account>) {
         let palette = self.palette;
         let key = conversation.key.clone();
-        if let Some((failed, error)) = &self.failure
-            && *failed == key
-        {
+        if let Some(error) = self.failures.get(&key) {
             let mut retry = false;
             ui.horizontal(|ui| {
                 ui.label(RichText::new(error).size(12.0).color(palette.failure));
-                if self.retry.as_ref().is_some_and(|(at, _)| *at == key)
-                    && self.sending.is_none()
+                if self.retry.contains_key(&key)
+                    && !self.sending.contains_key(&key)
                     && ui.small_button("Retry").clicked()
                 {
                     retry = true;
                 }
             });
-            if retry && let Some((_, draft)) = self.retry.take() {
-                self.failure = None;
-                self.sending = Some(Sending {
-                    conversation: key.clone(),
-                    held: Held::new(draft, Duration::ZERO, self.source.mail()),
-                });
+            if retry && let Some(draft) = self.retry.remove(&key) {
+                self.failures.remove(&key);
+                self.hold_reply(key.clone(), draft, Duration::ZERO);
             }
             ui.add_space(4.0);
         }
-        if let Some(fetching) = &self.fetching
-            && fetching.conversation == key
+        if let Some(fetching) = self
+            .fetching
+            .iter()
+            .find(|fetching| fetching.conversation == key)
         {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -2828,15 +2895,8 @@ impl App {
             }
             ui.add_space(4.0);
         }
-        let sending = self
-            .sending
-            .as_ref()
-            .is_some_and(|sending| sending.conversation == key);
-        let waiting = self
-            .sending
-            .as_ref()
-            .filter(|sending| sending.conversation == key)
-            .and_then(|sending| sending.held.waiting());
+        let sending = self.sending.contains_key(&key);
+        let waiting = self.sending.get(&key).and_then(Held::waiting);
         let mut unsend = false;
         let state = self.replying.entry(key.clone()).or_default();
         if let Some(picking) = &state.picking {
@@ -3023,7 +3083,7 @@ impl App {
             );
         }
         if unsend {
-            self.sending = None;
+            self.sending.remove(&key);
         }
         let state = self.replying.entry(key.clone()).or_default();
         if pick && state.picking.is_none() {
@@ -3050,19 +3110,21 @@ impl App {
             draft.cc = kept(draft.cc);
             draft.attachments = state.attachments.clone();
             if draft.to.is_empty() && draft.cc.is_empty() {
-                self.failure = Some((
+                self.failures.insert(
                     key,
                     "Not sent. Everyone has been left out of this reply.".into(),
-                ));
+                );
                 return;
             }
-            self.failure = None;
-            self.retry = None;
-            self.sending = Some(Sending {
-                conversation: key,
-                held: Held::new(draft, self.settings.undo_delay(), self.source.mail()),
-            });
+            self.failures.remove(&key);
+            self.retry.remove(&key);
+            self.hold_reply(key, draft, self.settings.undo_delay());
         }
+    }
+
+    fn hold_reply(&mut self, conversation: String, draft: Draft, delay: Duration) {
+        let held = Held::new(draft, delay, self.source.mail());
+        self.sending.insert(conversation, held);
     }
 
     fn new_pane(&mut self, ui: &mut Ui, conversations: &Arc<Vec<Conversation>>) {
@@ -3630,8 +3692,18 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Account, Alert, Arrival, Conversation, Copy, Kind, Message, Person};
 
-    use super::{alert_for, badged};
+    use std::time::Duration;
+
+    use eframe::egui::{self, Modifiers};
+    use zirbe_store::Draft;
+
+    use super::{App, Pane, Source, alert_for, badged};
+    use crate::composer::Composer;
+    use crate::demo::Demo;
+    use crate::held::Held;
+    use crate::palette;
     use crate::settings::{Settings, Who};
+    use crate::system::Clock;
 
     fn conversation(message_id: &str, alert: Alert) -> Conversation {
         Conversation {
@@ -3796,5 +3868,93 @@ mod tests {
             Alert::Default
         );
         assert_eq!(alert_for(&conversations, &arrival(None)), Alert::Default);
+    }
+
+    fn demo_app() -> App {
+        App::new(
+            Source::Demo(Demo::new()),
+            palette::LIGHT,
+            Clock::TwentyFourHour,
+        )
+    }
+
+    fn draft(subject: &str) -> Draft {
+        Draft {
+            to: vec![Person {
+                name: None,
+                address: "ana@example.com".into(),
+            }],
+            subject: subject.into(),
+            body: "Hi".into(),
+            ..Draft::default()
+        }
+    }
+
+    fn holds(app: &App, subject: &str) -> bool {
+        app.source
+            .mail()
+            .conversations()
+            .iter()
+            .any(|conversation| conversation.messages.iter().any(|m| m.subject == subject))
+    }
+
+    fn settle(app: &mut App) {
+        let ctx = egui::Context::default();
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(2));
+            app.poll_sending(&ctx);
+        }
+    }
+
+    #[test]
+    fn a_new_message_held_for_undo_is_sent_after_leaving_its_pane() {
+        let mut app = demo_app();
+        let held = Held::new(
+            draft("Sent after leaving"),
+            Duration::from_millis(5),
+            app.source.mail(),
+        );
+        app.pane = Pane::New(Box::new(Composer::holding(held)));
+        let key = app.source.mail().conversations()[0].key.clone();
+        app.pick(&key, Modifiers::NONE);
+        settle(&mut app);
+        assert!(holds(&app, "Sent after leaving"));
+    }
+
+    #[test]
+    fn replies_held_in_two_conversations_are_both_sent() {
+        let mut app = demo_app();
+        let keys: Vec<String> = app.source.mail().conversations()[..2]
+            .iter()
+            .map(|conversation| conversation.key.clone())
+            .collect();
+        app.hold_reply(
+            keys[0].clone(),
+            draft("First reply"),
+            Duration::from_millis(5),
+        );
+        app.hold_reply(
+            keys[1].clone(),
+            draft("Second reply"),
+            Duration::from_millis(5),
+        );
+        settle(&mut app);
+        assert!(holds(&app, "First reply"));
+        assert!(holds(&app, "Second reply"));
+    }
+
+    #[test]
+    fn leaving_a_written_message_asks_before_discarding_it() {
+        let mut app = demo_app();
+        app.pane = Pane::New(Box::new(Composer::unsent(draft("Typed"), String::new())));
+        let key = app.source.mail().conversations()[0].key.clone();
+        app.pick(&key, Modifiers::NONE);
+        assert!(matches!(app.pane, Pane::New(_)));
+        assert_eq!(app.selected, None);
+
+        app.pane = Pane::New(Box::new(Composer::new(String::new())));
+        app.pick(&key, Modifiers::NONE);
+        assert!(matches!(app.pane, Pane::Conversation));
+        assert_eq!(app.selected, Some(key));
     }
 }

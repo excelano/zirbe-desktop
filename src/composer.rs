@@ -113,6 +113,35 @@ impl Composer {
         }
     }
 
+    pub fn unsent(draft: Draft, error: String) -> Composer {
+        Composer {
+            from: draft.account,
+            to: written(&draft.to),
+            cc: written(&draft.cc),
+            bcc: written(&draft.bcc),
+            copies: !draft.cc.is_empty() || !draft.bcc.is_empty(),
+            subject: draft.subject,
+            body: draft.body,
+            attachments: draft.attachments,
+            replaces: draft.replaces,
+            failure: Some(format!("Not sent. {error}")),
+            heading: "New conversation",
+            ..Composer::default()
+        }
+    }
+
+    pub fn take_sending(&mut self) -> Option<Held> {
+        self.sending.take()
+    }
+
+    #[cfg(test)]
+    pub fn holding(held: Held) -> Composer {
+        Composer {
+            sending: Some(held),
+            ..Composer::default()
+        }
+    }
+
     pub fn attach(&mut self, files: Vec<Outgoing>) {
         self.attachments.extend(files);
     }
