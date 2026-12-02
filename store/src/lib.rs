@@ -1143,6 +1143,13 @@ impl<S: Server> Worker<S> {
                 data.inbox.name = INBOX.into();
             }
             let folders = connection.folders(&host).await?;
+            if data
+                .sent
+                .as_ref()
+                .is_some_and(|sent| !folders.iter().any(|folder| folder.name == sent.name))
+            {
+                data.sent = None;
+            }
             if data.sent.is_none()
                 && let Some(sent) = folders
                     .iter()

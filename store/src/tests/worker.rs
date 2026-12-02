@@ -781,3 +781,26 @@ fn a_waiting_message_is_written_off_the_queue_as_soon_as_it_is_sent() {
     harness.settle();
     assert_eq!(left, 0, "the sent message is still queued on disk mid-sync");
 }
+
+#[test]
+fn a_renamed_sent_folder_is_found_again() {
+    let harness = signed_in(|fake| {
+        fake.deliver(SENT, &mail("a", ME, "Plans", 1, None));
+    });
+    {
+        let mut state = harness.server.state();
+        let sent = state.folders.remove(SENT).expect("Sent");
+        state.folders.insert("INBOX.Sent Items".into(), sent);
+    }
+    harness.server.take_log();
+    harness.store.refresh();
+    harness.settle();
+    let status = harness.store.status();
+    assert!(matches!(status, Status::Synced(_)), "{status:?}");
+    assert!(
+        harness
+            .server
+            .take_log()
+            .contains(&"sync INBOX.Sent Items".to_string())
+    );
+}
