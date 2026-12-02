@@ -36,6 +36,7 @@ enum Command {
     Render { width: u32, scale: f32 },
     Point { x: f32, y: f32, click: bool },
     Loaded,
+    Stop,
 }
 
 struct Rendered {
@@ -203,6 +204,12 @@ impl Page {
     }
 }
 
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Stop);
+    }
+}
+
 struct Renderer {
     html: String,
     images: bool,
@@ -234,6 +241,7 @@ impl Renderer {
                 match command {
                     Command::Render { width, scale } => render = Some((width, scale)),
                     Command::Loaded => loaded = true,
+                    Command::Stop => return,
                     Command::Point { x, y, click } => {
                         let link = self.link_at(x, y);
                         if self.outbox.send(Reply::Link { link, click }).is_err() {
@@ -657,10 +665,11 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Renderer, data_url, image_sources, remote};
+    use super::{Page, Renderer, data_url, image_sources, remote};
     use blitz_dom::DocumentConfig;
     use blitz_html::HtmlDocument;
     use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     fn link_finder(body: &str) -> Renderer {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
@@ -717,6 +726,22 @@ mod tests {
              </div></body></html>"
         );
         assert!(rendered_height(html) > 3000);
+    }
+
+    #[test]
+    fn the_render_thread_ends_when_its_page_goes() {
+        let mut page = Page::new("<p>Hello</p>".into(), false);
+        let replies = std::mem::replace(&mut page.replies, mpsc::channel().1);
+        drop(page);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let ended = loop {
+            match replies.try_recv() {
+                Err(mpsc::TryRecvError::Disconnected) => break true,
+                _ if Instant::now() > deadline => break false,
+                _ => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        assert!(ended);
     }
 
     #[test]
