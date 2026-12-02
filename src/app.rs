@@ -12,8 +12,8 @@ use eframe::egui::{
     ScrollArea, TextEdit, Ui, UiBuilder, pos2,
 };
 use zirbe_store::{
-    Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Kind, MailSource,
-    Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store,
+    Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind,
+    MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store,
 };
 
 use crate::audio::{self, Audio};
@@ -2334,11 +2334,7 @@ impl App {
             self.auto_opened = Some(conversation.key.clone());
             if self.settings.open_html
                 && self.reading.is_none()
-                && let Some(message) = conversation
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|message| message.html)
+                && let Some(message) = opens_in_web_view(&conversation)
             {
                 let images = self
                     .settings
@@ -3667,6 +3663,20 @@ fn badged(accounts: &[Account], conversations: &[Conversation], settings: &Setti
     count
 }
 
+/// The message Web View opens on when the conversation opens, under "Open
+/// HTML email in Web View": the newest message, if it has HTML. Reactions and
+/// meeting answers are not messages the reader would open.
+fn opens_in_web_view(conversation: &Conversation) -> Option<&Message> {
+    conversation
+        .own_messages()
+        .iter()
+        .rev()
+        .find(|message| {
+            message.reaction.is_none() && !message.invite.as_ref().is_some_and(Invite::is_answer)
+        })
+        .filter(|message| message.html)
+}
+
 fn alert_for(conversations: &[Conversation], arrival: &Arrival) -> Alert {
     arrival
         .message_id
@@ -3693,7 +3703,7 @@ mod tests {
     use eframe::egui::{self, Modifiers};
     use zirbe_store::Draft;
 
-    use super::{App, Pane, Source, alert_for, badged};
+    use super::{App, Pane, Source, alert_for, badged, opens_in_web_view};
     use crate::composer::Composer;
     use crate::demo::Demo;
     use crate::held::Held;
@@ -3724,6 +3734,20 @@ mod tests {
                 flagged: false,
             }],
         }
+    }
+
+    #[test]
+    fn web_view_opens_on_the_newest_message_only() {
+        let mut newsletter = unread("news@example.com", &[]);
+        newsletter.html = true;
+        let reply = unread("ana@example.com", &[]);
+        let mut reaction = unread("ana@example.com", &[]);
+        reaction.reaction = Some("👍".into());
+        let mut thread = conversation("<a@x>", Alert::Default);
+        thread.messages = vec![newsletter.clone(), reaction.clone()];
+        assert_eq!(opens_in_web_view(&thread), Some(&newsletter));
+        thread.messages = vec![newsletter, reply, reaction];
+        assert_eq!(opens_in_web_view(&thread), None);
     }
 
     fn arrival(message_id: Option<&str>) -> Arrival {
