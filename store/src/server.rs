@@ -71,6 +71,11 @@ pub(crate) trait Session: Sized + Send {
         mailbox: &str,
         uid: u32,
     ) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
+    fn validity(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+    ) -> impl Future<Output = Result<u32, String>> + Send;
     fn set_flag(
         &mut self,
         host: &str,

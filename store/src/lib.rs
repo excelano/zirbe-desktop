@@ -31,47 +31,13 @@ async fn settle_changes<S: Session>(
 ) -> Result<bool, String> {
     let mut created = false;
     while let Some(change) = data.owed.changes.first().cloned() {
-        let current = data
-            .mailbox_mut(&change.mailbox)
-            .map(|mailbox| mailbox.uid_validity);
-        if current.is_some_and(|validity| validity != 0 && validity != change.uid_validity) {
-            data.owed.changes.remove(0);
-            continue;
-        }
-        let (mailbox, uids) = (&change.mailbox, &change.uids);
-        let outcome = match &change.action {
-            Action::Flag(on) => {
-                connection
-                    .set_flag(host, mailbox, uids, "\\Flagged", *on)
-                    .await
+        let outcome = match connection.validity(host, &change.mailbox).await {
+            Ok(validity) if change.uid_validity != 0 && validity != change.uid_validity => {
+                data.owed.changes.remove(0);
+                continue;
             }
-            Action::Read(on) => {
-                connection
-                    .set_flag(host, mailbox, uids, "\\Seen", *on)
-                    .await
-            }
-            Action::Delete => connection.delete(host, mailbox, uids).await,
-            Action::Move { to, create } => {
-                let exists = data.folders.iter().any(|folder| &folder.name == to);
-                let made = if *create && !exists {
-                    connection.create(host, to).await
-                } else {
-                    Ok(())
-                };
-                match made {
-                    Ok(()) => {
-                        if *create && !exists {
-                            created = true;
-                            data.owed.changes[0].action = Action::Move {
-                                to: to.clone(),
-                                create: false,
-                            };
-                        }
-                        connection.move_to(host, mailbox, uids, to).await
-                    }
-                    Err(error) => Err(error),
-                }
-            }
+            Ok(_) => apply(connection, host, data, &change, &mut created).await,
+            Err(error) => Err(error),
         };
         match outcome {
             Ok(()) => {
@@ -88,6 +54,50 @@ async fn settle_changes<S: Session>(
         }
     }
     Ok(created)
+}
+
+async fn apply<S: Session>(
+    connection: &mut S,
+    host: &str,
+    data: &mut AccountData,
+    change: &OwedChange,
+    created: &mut bool,
+) -> Result<(), String> {
+    let (mailbox, uids) = (&change.mailbox, &change.uids);
+    match &change.action {
+        Action::Flag(on) => {
+            connection
+                .set_flag(host, mailbox, uids, "\\Flagged", *on)
+                .await
+        }
+        Action::Read(on) => {
+            connection
+                .set_flag(host, mailbox, uids, "\\Seen", *on)
+                .await
+        }
+        Action::Delete => connection.delete(host, mailbox, uids).await,
+        Action::Move { to, create } => {
+            let exists = data.folders.iter().any(|folder| &folder.name == to);
+            let made = if *create && !exists {
+                connection.create(host, to).await
+            } else {
+                Ok(())
+            };
+            match made {
+                Ok(()) => {
+                    if *create && !exists {
+                        *created = true;
+                        data.owed.changes[0].action = Action::Move {
+                            to: to.clone(),
+                            create: false,
+                        };
+                    }
+                    connection.move_to(host, mailbox, uids, to).await
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
 }
 
 fn megabytes(bytes: u64) -> String {

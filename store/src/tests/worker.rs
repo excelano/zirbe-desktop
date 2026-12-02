@@ -723,3 +723,27 @@ fn a_withdrawn_reaction_is_not_an_arrival() {
         .collect();
     assert_eq!(subjects, ["Hike"]);
 }
+
+#[test]
+fn a_change_owed_to_a_renumbered_folder_is_dropped() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+        fake.deliver(INBOX, &mail("b", "ben@example.org", "Hike", 2, None));
+    });
+    let lunch = harness
+        .held(&Scope::AllInboxes)
+        .into_iter()
+        .find(|conversation| conversation.title == "Lunch")
+        .expect("Lunch");
+    harness.server.fail("move", true);
+    harness
+        .store
+        .change(&[lunch], &Scope::AllInboxes, Change::Trash);
+    harness.settle();
+    harness.server.renumber(INBOX);
+    harness.server.fail("move", false);
+    harness.store.refresh();
+    harness.settle();
+    assert!(harness.server.subjects(TRASH).is_empty());
+    assert_eq!(harness.server.subjects(INBOX).len(), 2);
+}

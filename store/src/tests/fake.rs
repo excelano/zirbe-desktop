@@ -126,6 +126,36 @@ impl Fake {
         uid
     }
 
+    pub(crate) fn renumber(&self, folder: &str) {
+        let mut state = self.state();
+        let folder = state.folder(folder).expect("a folder to renumber");
+        folder.validity += 1;
+        let held: Vec<Stored> = std::mem::take(&mut folder.messages).into_values().collect();
+        folder.next = 1;
+        for stored in held.into_iter().rev() {
+            folder.messages.insert(folder.next, stored);
+            folder.next += 1;
+        }
+    }
+
+    pub(crate) fn subjects(&self, folder: &str) -> Vec<String> {
+        self.state()
+            .folders
+            .get(folder)
+            .map(|folder| {
+                folder
+                    .messages
+                    .values()
+                    .filter_map(|stored| {
+                        String::from_utf8_lossy(&stored.raw)
+                            .lines()
+                            .find_map(|line| line.strip_prefix("Subject: ").map(str::to_string))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn take_log(&self) -> Vec<String> {
         std::mem::take(&mut self.state().log)
     }
@@ -360,6 +390,10 @@ impl Session for FakeSession {
             .get(&uid)
             .map(|stored| stored.raw.clone())
             .ok_or_else(|| "the message is no longer on the server".into())
+    }
+
+    async fn validity(&mut self, _host: &str, mailbox: &str) -> Result<u32, String> {
+        Ok(self.state().folder(mailbox)?.validity)
     }
 
     async fn set_flag(

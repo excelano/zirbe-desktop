@@ -541,6 +541,11 @@ impl Session for Connection {
             .ok_or_else(|| format!("{host} no longer has this message"))
     }
 
+    async fn validity(&mut self, host: &str, mailbox: &str) -> Result<u32, String> {
+        let selected = self.session.select(mailbox).await.map_err(failed(host))?;
+        Ok(selected.uid_validity.unwrap_or(0))
+    }
+
     async fn set_flag(
         &mut self,
         host: &str,
