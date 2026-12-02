@@ -23,6 +23,7 @@ use eframe::egui::{
 };
 
 const TILE: u32 = 2048;
+const BASE_URL: &str = "zirbe-message://local/";
 const TALLEST: u32 = 40_000;
 const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -63,6 +64,7 @@ pub struct Page {
     hovered: Option<String>,
     clicked: Option<Link>,
     pointer: Option<egui::Pos2>,
+    ended: bool,
 }
 
 impl Page {
@@ -84,6 +86,7 @@ impl Page {
             hovered: None,
             clicked: None,
             pointer: None,
+            ended: false,
         }
     }
 
@@ -123,7 +126,11 @@ impl Page {
                         self.hovered = link.map(|link| link.href);
                     }
                 }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.ended = true;
+                    break;
+                }
             }
         }
 
@@ -136,6 +143,11 @@ impl Page {
                 width: wanted.0,
                 scale,
             });
+        }
+        if self.tiles.is_empty() && self.ended {
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| ui.label("This email could not be shown."));
+            return;
         }
         if self.shown != self.asked {
             ctx.request_repaint_after(Duration::from_millis(50));
@@ -247,6 +259,7 @@ impl Renderer {
         if self.document.is_none() {
             let config = |allowed: HashSet<String>| DocumentConfig {
                 viewport: Some(Viewport::new(width, 800, scale, ColorScheme::Light)),
+                base_url: Some(BASE_URL.into()),
                 net_provider: Some(Arc::new(Provider {
                     allowed,
                     wake: self.wake.clone(),
@@ -522,6 +535,20 @@ mod tests {
         let mut renderer = Renderer::new(html, false, wake, outbox);
         renderer.render(800, 1.0);
         renderer
+    }
+
+    #[test]
+    fn renders_a_message_with_relative_urls() {
+        let html = "<html><head><link rel=stylesheet href=\"s.css\">\
+            <style>@import \"t.css\";</style></head><body>\
+            <img src=\"image001.png\"><img src=\"//tracker.example/p.gif\">\
+            <img src=\" \"><p>Text</p></body></html>";
+        for images in [false, true] {
+            let (wake, _) = mpsc::channel();
+            let (outbox, _) = mpsc::channel();
+            let mut renderer = Renderer::new(html.into(), images, wake, outbox);
+            assert!(renderer.render(800, 1.0).height > 0);
+        }
     }
 
     #[test]
