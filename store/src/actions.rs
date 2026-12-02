@@ -1,12 +1,13 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use crate::model::{Change, Conversation, FolderInfo, INBOX, Role, Scope};
+use crate::model::{Account, Change, Conversation, FolderInfo, INBOX, Role, Scope};
 
 pub(crate) fn targets(
     conversation: &Conversation,
     scope: &Scope,
     change: &Change,
+    account: &Account,
 ) -> Vec<(String, u32)> {
     let on_server = conversation
         .copies
@@ -25,15 +26,27 @@ pub(crate) fn targets(
         }
         Change::Flag(false) => on_server.filter(|copy| copy.flagged).collect(),
         Change::Read(true) => on_server.filter(|copy| !copy.seen).collect(),
-        Change::Read(false) => on_server
-            .rev()
-            .find(|copy| {
-                copy.sender
-                    .as_ref()
-                    .is_some_and(|sender| !sender.eq_ignore_ascii_case(&conversation.account))
-            })
-            .into_iter()
-            .collect(),
+        Change::Read(false) => {
+            let own = usize::from(conversation.starts_with_context);
+            let newest = conversation.messages[own.min(conversation.messages.len())..]
+                .iter()
+                .filter(|message| message.reaction.is_none())
+                .filter(|message| {
+                    message
+                        .from
+                        .as_ref()
+                        .is_some_and(|from| !account.owns(&from.address))
+                })
+                .max_by_key(|message| message.date);
+            on_server
+                .filter(|copy| {
+                    newest.is_some_and(|message| match &message.message_id {
+                        Some(id) => copy.message_id.as_ref() == Some(id),
+                        None => copy.mailbox == message.mailbox && copy.uid == message.uid,
+                    })
+                })
+                .collect()
+        }
         Change::Pin(_) | Change::Alert(_) => Vec::new(),
     };
     chosen
@@ -65,7 +78,7 @@ pub(crate) fn new_folder_name(folders: &[FolderInfo], leaf: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Person;
+    use crate::model::{Account, Person};
     use crate::thread::tests::message;
 
     fn conversation(messages: Vec<crate::model::Message>) -> Conversation {
@@ -93,7 +106,7 @@ mod tests {
         sent.mailbox = "INBOX.Sent".into();
         let thread = conversation(vec![inbox, sent]);
         assert_eq!(
-            targets(&thread, &Scope::AllInboxes, &Change::Archive),
+            targets(&thread, &Scope::AllInboxes, &Change::Archive, &me()),
             [("INBOX".to_string(), 1)]
         );
         let sent_view = Scope::Mailbox {
@@ -101,9 +114,17 @@ mod tests {
             name: "INBOX.Sent".into(),
         };
         assert_eq!(
-            targets(&thread, &sent_view, &Change::Trash),
+            targets(&thread, &sent_view, &Change::Trash, &me()),
             [("INBOX.Sent".to_string(), 2)]
         );
+    }
+
+    fn me() -> Account {
+        Account {
+            address: "me@example.org".into(),
+            aliases: vec!["hello@example.org".into()],
+            ..Account::default()
+        }
     }
 
     #[test]
@@ -117,8 +138,33 @@ mod tests {
         });
         let thread = conversation(vec![first, second, mine]);
         assert_eq!(
-            targets(&thread, &Scope::AllInboxes, &Change::Read(false)),
+            targets(&thread, &Scope::AllInboxes, &Change::Read(false), &me()),
             [("INBOX".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn marks_unread_by_date_not_by_folder() {
+        let mut archived = message("a", &[], "ana@example.com", 1);
+        archived.mailbox = "Archive".into();
+        archived.uid = 7;
+        let newer = message("b", &["a"], "ben@example.com", 2);
+        let thread = conversation(vec![newer, archived]);
+        assert_eq!(
+            targets(&thread, &Scope::AllInboxes, &Change::Read(false), &me()),
+            [("INBOX".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn marks_unread_past_the_users_alias() {
+        let theirs = message("a", &[], "ana@example.com", 1);
+        let mut alias = message("b", &["a"], "hello@example.org", 2);
+        alias.mailbox = "INBOX.Sent".into();
+        let thread = conversation(vec![theirs, alias]);
+        assert_eq!(
+            targets(&thread, &Scope::AllInboxes, &Change::Read(false), &me()),
+            [("INBOX".to_string(), 1)]
         );
     }
 

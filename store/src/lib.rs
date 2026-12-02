@@ -576,9 +576,14 @@ impl MailSource for Store {
                 .flat_map(|c| &c.copies)
                 .filter_map(|copy| copy.message_id.clone())
                 .collect();
+            let own = self
+                .accounts()
+                .into_iter()
+                .find(|known| known.key() == account)
+                .unwrap_or_default();
             let targets: Vec<Target> = conversations
                 .iter()
-                .flat_map(|c| actions::targets(c, scope, &change))
+                .flat_map(|c| actions::targets(c, scope, &change, &own))
                 .collect();
             if targets.is_empty() && !matches!(change, Change::Pin(_) | Change::Alert(_)) {
                 continue;
