@@ -239,6 +239,21 @@ mod tests {
     }
 
     #[test]
+    fn has_attachments_ignores_a_meetings_calendar_file() {
+        let mut meeting = message("a@example.com", false, false);
+        meeting.invite = Some(zirbe_store::Invite::default());
+        meeting.attachments = vec!["invite.ics".into()];
+        meeting.calendar_files = vec![0];
+        let files = Filter {
+            attachments: true,
+            ..Filter::default()
+        };
+        assert!(!files.admits(&conversation(vec![meeting.clone()], 0)));
+        meeting.attachments.push("agenda.pdf".into());
+        assert!(files.admits(&conversation(vec![meeting], 0)));
+    }
+
+    #[test]
     fn voice_and_video_look_at_the_attachments() {
         let mut memo = message("a@example.com", false, false);
         memo.attachments = vec!["Voice message.m4a".into()];

@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use eframe::egui::{self, Align2, FontId, Key, Rect, Response, Sense, Ui, pos2, vec2};
 use zirbe_store::{Alert, Conversation, Person};
 
+use crate::bubbles;
 use crate::contacts::Faces;
 use crate::dates;
 use crate::media;
@@ -120,21 +121,26 @@ fn snippet(conversation: &Conversation, account: &str) -> String {
     };
     let text: String = last.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let transcript = last.transcript.as_deref().unwrap_or_default().trim();
-    let text = if text.is_empty() && !transcript.is_empty() {
+    let mine = last.from.as_ref().is_some_and(|from| from.is(account));
+    let files = last.shown_attachments();
+    let meeting =
+        bubbles::meeting_line(last, mine).filter(|_| text.is_empty() && transcript.is_empty());
+    let said_by_you = mine
+        && meeting
+            .as_ref()
+            .is_some_and(|line| line.starts_with("You "));
+    let text = if let Some(line) = meeting {
+        line
+    } else if text.is_empty() && !transcript.is_empty() {
         transcript.to_string()
-    } else if text.is_empty() && !last.shown_attachments().is_empty() {
-        let names: Vec<&str> = last
-            .shown_attachments()
-            .into_iter()
-            .map(|(_, name)| name.as_str())
-            .collect();
+    } else if text.is_empty() && !files.is_empty() {
+        let names: Vec<&str> = files.into_iter().map(|(_, name)| name.as_str()).collect();
         format!("Attachment: {}", names.join(", "))
     } else {
         text
     };
-    let mine = last.from.as_ref().is_some_and(|from| from.is(account));
     let glyph = media::glyph(conversation);
-    if mine {
+    if mine && !said_by_you {
         format!("{glyph}You: {text}")
     } else {
         format!("{glyph}{text}")
@@ -275,7 +281,117 @@ pub fn row(
 
 #[cfg(test)]
 mod tests {
-    use super::{Key, moves, page, step};
+    use super::{Key, moves, page, snippet, step};
+    use chrono::Utc;
+    use zirbe_store::{Alert, Attendee, Conversation, Invite, Message, Method, Person};
+
+    fn person(address: &str) -> Person {
+        Person {
+            name: None,
+            address: address.into(),
+        }
+    }
+
+    fn meeting_message(from: &str, invite: Invite) -> Message {
+        Message {
+            mailbox: "INBOX".into(),
+            uid: 1,
+            message_id: None,
+            in_reply_to: None,
+            references: Vec::new(),
+            from: Some(person(from)),
+            to: Vec::new(),
+            cc: Vec::new(),
+            subject: "Lunch".into(),
+            date: Utc::now(),
+            text: String::new(),
+            quoted: false,
+            transcript: None,
+            attachments: vec!["invite.ics".into()],
+            calendar_files: vec![0],
+            seen: true,
+            partial: false,
+            html: false,
+            list: false,
+            mailing_list: None,
+            flagged: false,
+            reaction: None,
+            invite: Some(invite),
+            waiting: false,
+            card: None,
+            in_drafts: false,
+            kinds: Vec::new(),
+        }
+    }
+
+    fn preview(message: Message) -> String {
+        snippet(
+            &Conversation {
+                key: "k".into(),
+                account: "me@example.com".into(),
+                title: "Lunch".into(),
+                list: None,
+                members: Vec::new(),
+                messages: vec![message],
+                starts_with_context: false,
+                unread: 0,
+                in_inbox: true,
+                flagged: false,
+                pinned: false,
+                alert: Alert::Default,
+                copies: Vec::new(),
+            },
+            "me@example.com",
+        )
+    }
+
+    fn answer(method: Method, answer: &str, address: &str) -> Invite {
+        Invite {
+            method,
+            summary: "Lunch".into(),
+            attendees: vec![Attendee {
+                address: address.into(),
+                name: Some("Ana".into()),
+                answer: Some(answer.into()),
+            }],
+            ..Invite::default()
+        }
+    }
+
+    #[test]
+    fn a_text_less_meeting_message_previews_as_its_line() {
+        let own = answer(Method::Reply, "ACCEPTED", "me@example.com");
+        assert_eq!(
+            preview(meeting_message("me@example.com", own)),
+            "You accepted Lunch"
+        );
+        let theirs = answer(Method::Reply, "DECLINED", "ana@example.com");
+        assert_eq!(
+            preview(meeting_message("ana@example.com", theirs)),
+            "Ana declined Lunch"
+        );
+        let counter = answer(Method::Counter, "TENTATIVE", "ana@example.com");
+        assert_eq!(
+            preview(meeting_message("ana@example.com", counter)),
+            "Ana proposed a new time for Lunch"
+        );
+        let request = Invite {
+            summary: "Lunch".into(),
+            ..Invite::default()
+        };
+        assert_eq!(
+            preview(meeting_message("ana@example.com", request.clone())),
+            "Lunch"
+        );
+        let cancel = Invite {
+            method: Method::Cancel,
+            ..request
+        };
+        assert_eq!(
+            preview(meeting_message("ana@example.com", cancel)),
+            "Cancelled: Lunch"
+        );
+    }
 
     fn by(key: Key, rows_on_screen: usize) -> isize {
         moves(rows_on_screen)

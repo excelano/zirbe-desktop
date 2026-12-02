@@ -321,7 +321,8 @@ pub fn show(
             let open = ui
                 .data(|data| data.get_temp::<bool>(details))
                 .unwrap_or(false);
-            if open || !message.shown_attachments().is_empty() {
+            let has_files = !message.shown_attachments().is_empty();
+            if open || has_files {
                 ui.add_space(4.0);
             }
             if !open && avatar == Some(true) && !is_answer(message) {
@@ -331,7 +332,7 @@ pub fn show(
                 );
                 list::avatar(ui, spot, message.from.as_ref(), style.faces);
             }
-            if open || !message.shown_attachments().is_empty() {
+            if open || has_files {
                 let shown = open.then_some(avatar).flatten();
                 let (other, _) = bubble(ui, message, mine, &style, shown, mark, !open);
                 (chosen.or(other), shape)
@@ -675,6 +676,46 @@ fn placed(ui: &mut Ui, mine: bool, shape: Rect, width: f32, add: &mut dyn FnMut(
     });
 }
 
+fn answer_line(message: &Message, mine: bool) -> Option<String> {
+    let invite = message.invite.as_ref().filter(|_| is_answer(message))?;
+    let sender = message.from.as_ref().map(|from| from.address.as_str());
+    let attendee = invite.answer(sender)?;
+    let said = match attendee.answer.as_deref().unwrap_or_default() {
+        _ if invite.method == Method::Counter => "proposed a new time for",
+        "ACCEPTED" => "accepted",
+        "DECLINED" => "declined",
+        "TENTATIVE" => "said maybe to",
+        _ => "answered",
+    };
+    let who = if mine {
+        "You"
+    } else {
+        attendee.name.as_deref().unwrap_or(&attendee.address)
+    };
+    let title = message
+        .card
+        .as_ref()
+        .map_or(invite.summary.as_str(), |card| card.title.as_str());
+    Some(format!("{who} {said} {title}"))
+}
+
+pub fn meeting_line(message: &Message, mine: bool) -> Option<String> {
+    let invite = message.invite.as_ref()?;
+    if is_answer(message) {
+        return answer_line(message, mine);
+    }
+    let title = message
+        .card
+        .as_ref()
+        .map_or(invite.summary.as_str(), |card| card.title.as_str());
+    let cancelling = invite.cancelled || invite.method == Method::Cancel;
+    Some(if cancelling {
+        format!("Cancelled: {title}")
+    } else {
+        title.to_string()
+    })
+}
+
 fn is_bare(message: &Message) -> bool {
     message.invite.is_some()
         && message.text.trim().is_empty()
@@ -742,25 +783,7 @@ fn invitation(
     );
     ui.add_space(4.0);
     if is_answer(message) {
-        let sender = message.from.as_ref().map(|from| from.address.as_str());
-        if let Some(attendee) = invite.answer(sender) {
-            let said = match attendee.answer.as_deref().unwrap_or_default() {
-                _ if invite.method == Method::Counter => "proposed a new time for",
-                "ACCEPTED" => "accepted",
-                "DECLINED" => "declined",
-                "TENTATIVE" => "said maybe to",
-                _ => "answered",
-            };
-            let who = if mine {
-                "You"
-            } else {
-                attendee.name.as_deref().unwrap_or(&attendee.address)
-            };
-            let title = message
-                .card
-                .as_ref()
-                .map_or(invite.summary.as_str(), |card| card.title.as_str());
-            let text = format!("{who} {said} {title}");
+        if let Some(text) = answer_line(message, mine) {
             ui.vertical_centered(|ui| {
                 let line = ui.add(
                     egui::Label::new(
