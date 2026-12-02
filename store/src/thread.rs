@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::calendar;
-use crate::model::{Account, Alert, Conversation, Copy, List, Message, Method, Person};
+use crate::model::{Account, Alert, Conversation, Copy, Invite, List, Message, Method, Person};
 use crate::subject;
 
 const ORPHAN_WINDOW_DAYS: i64 = 30;
@@ -379,7 +379,7 @@ fn resolve(
 }
 
 fn splits_off(reply: &Message, parent: &Message, me: &Account) -> bool {
-    if reply.reaction.is_some() || reply.invite.is_some() {
+    if reply.reaction.is_some() || reply.invite.as_ref().is_some_and(Invite::is_answer) {
         return false;
     }
     let reply = audience(reply, me);
@@ -976,6 +976,29 @@ pub(crate) mod tests {
         assert!(private.starts_with_context);
         assert_eq!(private.messages[0].message_id.as_deref(), Some("<a>"));
         assert_eq!(private.copies.len(), 1);
+    }
+
+    #[test]
+    fn an_invitation_to_one_person_splits_off_like_any_private_reply() {
+        let mut invite = addressed(message("b", &["a"], ME, 2), &["ana@example.com"], &[]);
+        invite.invite = Some(Invite {
+            method: Method::Request,
+            uid: "lunch@x".into(),
+            ..Default::default()
+        });
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![
+                addressed(
+                    message("a", &[], "ben@example.com", 1),
+                    &[ME, "ana@example.com"],
+                    &[],
+                ),
+                invite,
+            ],
+        );
+        assert_eq!(keys_and_uids(&found), [vec![1], vec![1, 2]]);
     }
 
     #[test]

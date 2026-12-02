@@ -277,8 +277,12 @@ fn readable_invite<'de, D: serde::Deserializer<'de>>(
 }
 
 impl Invite {
+    pub fn is_answer(&self) -> bool {
+        matches!(self.method, Method::Reply | Method::Counter)
+    }
+
     pub fn answer(&self, from: Option<&str>) -> Option<&Attendee> {
-        if !matches!(self.method, Method::Reply | Method::Counter) {
+        if !self.is_answer() {
             return None;
         }
         let answering = || {
