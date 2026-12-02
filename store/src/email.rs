@@ -21,21 +21,43 @@ pub(crate) fn document(raw: &[u8]) -> Option<String> {
     }
     let mut document = html.join("\n");
     for part in message.parts() {
-        let (Some(id), Some(kind)) = (part.content_id(), part.content_type()) else {
+        let Some(id) = part.content_id() else {
             continue;
         };
-        if !kind.ctype().eq_ignore_ascii_case("image") {
-            continue;
-        }
+        let bytes = part.decoded();
+        let declared = part
+            .content_type()
+            .filter(|kind| kind.ctype().eq_ignore_ascii_case("image"))
+            .map(|kind| format!("image/{}", kind.subtype().unwrap_or("png")));
+        let kind = sniffed(&bytes)
+            .map(str::to_string)
+            .or(declared)
+            .unwrap_or_else(|| "application/octet-stream".into());
         let id = id.trim().trim_start_matches('<').trim_end_matches('>');
-        let uri = format!(
-            "data:image/{};base64,{}",
-            kind.subtype().unwrap_or("png"),
-            STANDARD.encode(part.decoded())
-        );
+        let uri = format!("data:{kind};base64,{}", STANDARD.encode(bytes));
         document = replace_cid(&document, id, &uri);
     }
     Some(document)
+}
+
+/// The image type a part's bytes begin with, since some mailers send an
+/// inline picture as `application/octet-stream`.
+fn sniffed(bytes: &[u8]) -> Option<&'static str> {
+    let starts = |magic: &[u8]| bytes.starts_with(magic);
+    if starts(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if starts(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if starts(b"GIF87a") || starts(b"GIF89a") {
+        Some("image/gif")
+    } else if starts(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else if starts(b"BM") {
+        Some("image/bmp")
+    } else {
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).to_ascii_lowercase();
+        head.contains("<svg").then_some("image/svg+xml")
+    }
 }
 
 fn replace_cid(html: &str, id: &str, uri: &str) -> String {
@@ -74,6 +96,16 @@ mod tests {
         let html = document(raw).expect("a document");
         assert!(
             html.contains("src=\"data:image/png;base64,aGk=\""),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn paints_an_inline_image_whatever_type_it_was_sent_as() {
+        let raw = b"From: a@example.com\r\nSubject: Logo\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<p><img src=\"cid:logo@host\"></p>\r\n--x\r\nContent-Type: application/octet-stream\r\nContent-ID: <logo@host>\r\nContent-Transfer-Encoding: base64\r\n\r\n/9j/4AAQ\r\n--x--\r\n";
+        let html = document(raw).expect("a document");
+        assert!(
+            html.contains("src=\"data:image/jpeg;base64,/9j/4AAQ\""),
             "{html}"
         );
     }

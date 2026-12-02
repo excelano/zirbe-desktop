@@ -673,17 +673,25 @@ impl NetProvider for Provider {
     }
 }
 
+/// The bytes of a `data:` URL, as RFC 2397 reads them: percent-escapes
+/// decoded, then base64 if its parameters end in `;base64`, in any case.
 fn data_url(url: &str) -> Vec<u8> {
     let Some((meta, data)) = url
-        .strip_prefix("data:")
-        .and_then(|rest| rest.split_once(','))
+        .get(..5)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        .and_then(|_| url[5..].split_once(','))
     else {
         return Vec::new();
     };
-    if meta.ends_with(";base64") {
-        STANDARD.decode(data.trim()).unwrap_or_default()
+    let data: Vec<u8> = percent_encoding::percent_decode_str(data).collect();
+    if meta.to_ascii_lowercase().ends_with(";base64") {
+        let text: Vec<u8> = data
+            .into_iter()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect();
+        STANDARD.decode(text).unwrap_or_default()
     } else {
-        data.as_bytes().to_vec()
+        data
     }
 }
 
@@ -913,6 +921,12 @@ mod tests {
     fn reads_data_urls_and_tells_remote_sources_apart() {
         assert_eq!(data_url("data:image/png;base64,aGk="), b"hi");
         assert_eq!(data_url("data:text/plain,hi"), b"hi");
+        assert_eq!(data_url("data:image/png;BASE64,aGk="), b"hi");
+        assert_eq!(
+            data_url("data:image/svg+xml,%3Csvg%20width='1'%3E%3C/svg%3E"),
+            b"<svg width='1'></svg>"
+        );
+        assert_eq!(data_url("data:image/png;base64,aG%6B="), b"hi");
         assert!(remote("https://example.com/a.png"));
         assert!(remote("//tracker.example/p.gif"));
         assert!(!remote("data:image/png;base64,aGk="));
