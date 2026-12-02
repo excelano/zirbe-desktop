@@ -365,6 +365,12 @@ impl Copy {
 }
 
 impl Conversation {
+    /// Its messages without the context message a private reply shows above
+    /// them, which belongs to the conversation it came from.
+    pub fn own_messages(&self) -> &[Message] {
+        &self.messages[usize::from(self.starts_with_context).min(self.messages.len())..]
+    }
+
     pub fn last(&self) -> Option<&Message> {
         self.messages.last()
     }

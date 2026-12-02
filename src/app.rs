@@ -3646,11 +3646,7 @@ fn badged(accounts: &[Account], conversations: &[Conversation], settings: &Setti
         let account = accounts
             .iter()
             .find(|account| account.key() == conversation.account);
-        let own = conversation
-            .messages
-            .iter()
-            .skip(usize::from(conversation.starts_with_context));
-        for message in own {
+        for message in conversation.own_messages() {
             let address = message
                 .from
                 .as_ref()

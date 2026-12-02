@@ -58,7 +58,7 @@ pub fn poster(name: &str, bytes: Vec<u8>) -> Reply<Vec<u8>> {
 
 pub fn carries(conversation: &Conversation, test: fn(&str) -> bool) -> bool {
     conversation
-        .messages
+        .own_messages()
         .iter()
         .flat_map(|message| &message.attachments)
         .any(|name| test(name))

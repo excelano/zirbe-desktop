@@ -27,8 +27,8 @@ pub(crate) fn targets(
         Change::Flag(false) => on_server.filter(|copy| copy.flagged).collect(),
         Change::Read(true) => on_server.filter(|copy| !copy.seen).collect(),
         Change::Read(false) => {
-            let own = usize::from(conversation.starts_with_context);
-            let newest = conversation.messages[own.min(conversation.messages.len())..]
+            let newest = conversation
+                .own_messages()
                 .iter()
                 .filter(|message| message.reaction.is_none())
                 .filter(|message| {

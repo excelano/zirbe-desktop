@@ -54,7 +54,7 @@ impl Query {
             text.push(' ');
             text.push_str(&person.address);
         }
-        for message in &conversation.messages {
+        for message in conversation.own_messages() {
             text.push(' ');
             text.push_str(&searchable(message));
         }
@@ -86,6 +86,27 @@ fn searchable(message: &Message) -> String {
 #[cfg(test)]
 mod tests {
     use super::Query;
+    use crate::thread::tests::{account, message};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_private_reply_is_searched_without_the_message_above_it() {
+        let mut post = message("a", &[], "ana@example.com", 1);
+        post.to.push(crate::model::Person {
+            name: None,
+            address: "ben@example.com".into(),
+        });
+        post.text = "Fondue on Friday".into();
+        let mut answer = message("b", &["a"], "ben@example.com", 2);
+        answer.text = "Picnic instead".into();
+        let found = crate::thread::conversations(&account(), &BTreeSet::new(), vec![post, answer]);
+        let private = found
+            .iter()
+            .find(|c| c.starts_with_context)
+            .expect("a private reply");
+        assert!(Query::new("picnic").matches(private));
+        assert!(!Query::new("fondue").matches(private));
+    }
 
     #[test]
     fn matches_whole_words_and_word_starts_ignoring_case_and_accents() {

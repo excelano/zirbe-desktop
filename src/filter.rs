@@ -56,7 +56,7 @@ impl Filter {
     }
 
     pub fn admits(&self, conversation: &Conversation) -> bool {
-        let messages = &conversation.messages;
+        let messages = conversation.own_messages();
         let any = |test: fn(&Message) -> bool| messages.iter().any(test);
         let seen = match self.seen {
             Seen::Any => true,
@@ -210,6 +210,28 @@ mod tests {
             alert: Alert::Default,
             copies: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_private_reply_is_judged_without_the_list_post_above_it() {
+        let mut private = conversation(
+            vec![
+                message("list@example.com", true, true),
+                message("ana@example.com", false, false),
+            ],
+            0,
+        );
+        private.starts_with_context = true;
+        let people = Filter {
+            sender: Sender::People,
+            ..Filter::default()
+        };
+        let plain = Filter {
+            body: Body::Plain,
+            ..Filter::default()
+        };
+        assert!(people.admits(&private));
+        assert!(plain.admits(&private));
     }
 
     #[test]
