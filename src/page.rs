@@ -12,7 +12,8 @@ use anyrender_vello_cpu::VelloCpuImageRenderer;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use blitz_dom::{
-    Attribute, BaseDocument, BoundingRect, DocumentConfig, NodeId, QualName, local_name, ns,
+    Attribute, BaseDocument, BoundingRect, DocumentConfig, NodeData, NodeId, QualName, local_name,
+    ns,
 };
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
@@ -266,12 +267,16 @@ impl Renderer {
                 })),
                 ..DocumentConfig::default()
             };
-            let offline = HtmlDocument::from_html(&self.html, config(HashSet::new()));
-            let mut document = if self.images {
-                HtmlDocument::from_html(&self.html, config(image_sources(&offline)))
+            let mut probe = HtmlDocument::from_html(&self.html, config(HashSet::new()));
+            probe.resolve(0.0);
+            let cells = cellless_runs(&probe);
+            let allowed = if self.images {
+                image_sources(&probe)
             } else {
-                offline
+                HashSet::new()
             };
+            let mut document = HtmlDocument::from_html(&self.html, config(allowed));
+            add_cells(&mut document, &cells);
             if !self.images {
                 label_blocked_images(&mut document);
             }
@@ -471,6 +476,117 @@ fn label_blocked_images(document: &mut BaseDocument) {
     }
 }
 
+/// The runs of children that a table or a table row holds outside any cell, as
+/// paths of child positions from the document, in a laid-out document. Blitz
+/// lays such children out as nothing, so a template that nests `display: table`
+/// straight inside another, or turns its cells into blocks to stack them, would
+/// collapse to a strip.
+fn cellless_runs(document: &BaseDocument) -> Vec<Vec<Vec<usize>>> {
+    let display = |id: NodeId| {
+        document
+            .get_node(id)
+            .filter(|node| node.primary_styles().is_some())
+            .map(|_| document.resolved_style_value(id, "display"))
+            .unwrap_or_default()
+    };
+    let mut runs = Vec::new();
+    for (id, node) in document.tree().iter() {
+        if node.data.downcast_element().is_none() {
+            continue;
+        }
+        let holds_rows = match display(id).as_str() {
+            "table" | "inline-table" | "table-row-group" | "table-header-group"
+            | "table-footer-group" => true,
+            "table-row" => false,
+            _ => continue,
+        };
+        let parent = path(document, id);
+        let mut run: Vec<usize> = Vec::new();
+        for (index, &child) in node.children.iter().enumerate() {
+            let Some(child_node) = document.get_node(child) else {
+                continue;
+            };
+            let stray = match &child_node.data {
+                NodeData::Text(text) if text.content.trim().is_empty() => {
+                    if !run.is_empty() {
+                        run.push(index);
+                    }
+                    continue;
+                }
+                NodeData::Text(_) => true,
+                NodeData::Element(_) => {
+                    let kind = display(child);
+                    match kind.as_str() {
+                        "" | "none" | "contents" | "table-cell" => false,
+                        _ if holds_rows => !kind.starts_with("table-"),
+                        _ => true,
+                    }
+                }
+                _ => continue,
+            };
+            if stray {
+                run.push(index);
+            } else if !run.is_empty() {
+                runs.push(locate(&parent, &std::mem::take(&mut run)));
+            }
+        }
+        if !run.is_empty() {
+            runs.push(locate(&parent, &run));
+        }
+    }
+    runs
+}
+
+fn locate(parent: &[usize], run: &[usize]) -> Vec<Vec<usize>> {
+    run.iter()
+        .map(|&index| parent.iter().copied().chain([index]).collect())
+        .collect()
+}
+
+fn path(document: &BaseDocument, id: NodeId) -> Vec<usize> {
+    let mut path = Vec::new();
+    let mut at = id;
+    while let Some(parent) = document.get_node(at).and_then(|node| node.parent) {
+        let siblings = &document.get_node(parent).expect("a parent").children;
+        path.push(siblings.iter().position(|&child| child == at).unwrap_or(0));
+        at = parent;
+    }
+    path.reverse();
+    path
+}
+
+fn node_at(document: &BaseDocument, path: &[usize]) -> Option<NodeId> {
+    path.iter().try_fold(document.root_node().id, |at, &index| {
+        document.get_node(at)?.children.get(index).copied()
+    })
+}
+
+/// Gives each run found by `cellless_runs` a cell of its own, in a document of
+/// the same HTML not yet laid out, as CSS 2.1 §17.2.1 has a browser do.
+fn add_cells(document: &mut BaseDocument, runs: &[Vec<Vec<usize>>]) {
+    let runs: Vec<Vec<NodeId>> = runs
+        .iter()
+        .map(|run| {
+            run.iter()
+                .filter_map(|path| node_at(document, path))
+                .collect()
+        })
+        .filter(|run: &Vec<NodeId>| !run.is_empty())
+        .collect();
+    let mut mutator = document.mutate();
+    for run in runs {
+        let cell = mutator.create_element(
+            QualName::new(None, ns!(html), local_name!("div")),
+            vec![Attribute {
+                name: QualName::new(None, ns!(), local_name!("style")),
+                value: "display: table-cell".into(),
+            }],
+        );
+        mutator.insert_nodes_before(run[0], &[cell]);
+        mutator.append_children(cell, &run);
+    }
+}
+
 struct Provider {
     allowed: HashSet<String>,
     wake: Sender<Command>,
@@ -578,6 +694,27 @@ mod tests {
         let lines = "<p>line</p>".repeat(100);
         let html = format!(
             "<html><body><div style=\"position:absolute;top:0\">{lines}</div></body></html>"
+        );
+        assert!(rendered_height(html) > 3000);
+    }
+
+    #[test]
+    fn measures_a_table_nested_straight_in_a_table() {
+        let lines = "<p>line</p>".repeat(100);
+        let html = format!(
+            "<html><body><div style=\"display:table;width:100%\">\
+             <div style=\"display:table;width:100%\"><div style=\"display:table-cell\">{lines}\
+             </div></div></div></body></html>"
+        );
+        assert!(rendered_height(html) > 3000);
+    }
+
+    #[test]
+    fn stacks_the_blocks_a_table_holds_without_cells() {
+        let lines = "<p>line</p>".repeat(50);
+        let html = format!(
+            "<html><body><div style=\"display:table\"><div>{lines}</div> <div>{lines}</div>\
+             </div></body></html>"
         );
         assert!(rendered_height(html) > 3000);
     }
