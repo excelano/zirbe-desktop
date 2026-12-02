@@ -57,15 +57,34 @@ pub(crate) fn conversations(
         .into_iter()
         .map(|(event, (_, list))| (event.to_string(), list))
         .collect();
+    let mut placed: Vec<Option<String>> = messages
+        .iter()
+        .zip(&events)
+        .map(|(message, event)| {
+            direct_list_of(message).or_else(|| {
+                event
+                    .as_ref()
+                    .and_then(|event| event_lists.get(event).cloned())
+            })
+        })
+        .collect();
+    let listed: HashMap<String, String> = messages
+        .iter()
+        .zip(&placed)
+        .filter_map(|(message, list)| Some((message.message_id.clone()?, list.clone()?)))
+        .collect();
+    for (message, list) in messages.iter().zip(placed.iter_mut()) {
+        if list.is_none() && message.reaction.is_some() {
+            *list = message
+                .in_reply_to
+                .as_ref()
+                .and_then(|id| listed.get(id).cloned());
+        }
+    }
     let mut lists: HashMap<String, Vec<Message>> = HashMap::new();
     let mut rest = Vec::new();
     let mut rest_events = Vec::new();
-    for (message, event) in messages.into_iter().zip(events) {
-        let list = direct_list_of(&message).or_else(|| {
-            event
-                .as_ref()
-                .and_then(|event| event_lists.get(event).cloned())
-        });
+    for ((message, event), list) in messages.into_iter().zip(events).zip(placed) {
         match list {
             Some(id) => lists.entry(id).or_default().push(message),
             None => {
@@ -999,6 +1018,24 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(keys_and_uids(&found), [vec![1], vec![1, 2]]);
+    }
+
+    #[test]
+    fn a_reaction_to_a_list_post_stays_in_the_list() {
+        let post = addressed(
+            listed(message("a", &[], "ana@example.com", 1)),
+            &["hiking@example.org"],
+            &[],
+        );
+        let mut reaction = message("r", &["a"], "ben@example.com", 2);
+        reaction.reaction = Some("👍".into());
+        reaction.to = vec![Person {
+            name: None,
+            address: "ana@example.com".into(),
+        }];
+        let found = conversations(&account(), &BTreeSet::new(), vec![post, reaction]);
+        assert_eq!(keys_and_uids(&found), [vec![1, 2]]);
+        assert!(found[0].list.is_some());
     }
 
     #[test]
