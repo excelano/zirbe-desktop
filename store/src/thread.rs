@@ -104,7 +104,7 @@ pub(crate) fn conversations(
         .filter_map(|message| message.message_id.clone())
         .collect();
     let mut found: Vec<Conversation> =
-        join_orphans(threads(me, started, rest, &rest_events), &held, me)
+        join_orphans(threads(me, started, &posted, rest, &rest_events), &held, me)
             .into_iter()
             .map(|mut conversation| {
                 if !conversation.starts_with_context
@@ -234,6 +234,7 @@ fn list_conversation(
 fn threads(
     me: &Account,
     started: &BTreeSet<String>,
+    posted: &HashMap<String, Message>,
     messages: Vec<Message>,
     events: &[Option<String>],
 ) -> Vec<Conversation> {
@@ -241,7 +242,7 @@ fn threads(
     let mut owner: HashMap<&str, usize> = HashMap::new();
     for (index, message) in messages.iter().enumerate() {
         let event = events[index].as_deref();
-        for id in ids(message).chain(event) {
+        for id in ids(message, posted).chain(event) {
             match owner.get(id) {
                 Some(&other) => union(&mut parent, index, other),
                 None => {
@@ -261,7 +262,7 @@ fn threads(
             let copies: Vec<&Message> = members.iter().map(|&i| &messages[i]).collect();
             let mut thread = without_duplicates(&copies);
             thread.sort_by_key(|message| message.date);
-            branches(me, started, thread, &copies)
+            branches(me, started, posted, thread, &copies)
         })
         .collect()
 }
@@ -275,6 +276,7 @@ enum Branch {
 fn branches(
     me: &Account,
     started: &BTreeSet<String>,
+    posted: &HashMap<String, Message>,
     thread: Vec<Message>,
     copies: &[&Message],
 ) -> Vec<Conversation> {
@@ -302,12 +304,10 @@ fn branches(
     let anchor_message = (0..thread.len())
         .find(|&index| resolved[index] == Some(Branch::Main))
         .map_or(&thread[0], |index| &thread[index]);
-    let anchor = anchor_message
-        .references
-        .first()
-        .or(anchor_message.in_reply_to.as_ref())
-        .or(anchor_message.message_id.as_ref())
-        .cloned()
+    let anchor = off_list_ancestry(anchor_message, posted)
+        .next()
+        .or(anchor_message.message_id.as_deref())
+        .map(str::to_string)
         .unwrap_or_else(|| format!("{}:{}", anchor_message.mailbox, anchor_message.uid));
     let main_key = format!("{}\u{1F}{anchor}", me.key());
     let mut order: Vec<Branch> = Vec::new();
@@ -489,14 +489,39 @@ fn events(messages: &[Message]) -> Vec<Option<String>> {
         .collect()
 }
 
-fn ids(message: &Message) -> impl Iterator<Item = &str> {
+fn ids<'a>(
+    message: &'a Message,
+    posted: &'a HashMap<String, Message>,
+) -> impl Iterator<Item = &'a str> {
     message
         .message_id
-        .iter()
-        .chain(message.references.iter())
-        .chain(message.in_reply_to.iter())
-        .map(String::as_str)
+        .as_deref()
+        .into_iter()
+        .chain(off_list_ancestry(message, posted))
         .filter(|id| id.len() > 2)
+}
+
+/// A message's ancestors newer than the last mailing-list message it names: an
+/// answer sent off the list is private to the post it answers, so the list's own
+/// thread never joins it to other off-list answers.
+fn off_list_ancestry<'a>(
+    message: &'a Message,
+    posted: &'a HashMap<String, Message>,
+) -> impl Iterator<Item = &'a str> {
+    let after = message
+        .references
+        .iter()
+        .rposition(|id| posted.contains_key(id))
+        .map_or(0, |index| index + 1);
+    message.references[after..]
+        .iter()
+        .chain(
+            message
+                .in_reply_to
+                .iter()
+                .filter(|id| !posted.contains_key(*id)),
+        )
+        .map(String::as_str)
 }
 
 fn find(parent: &mut [usize], index: usize) -> usize {
@@ -998,6 +1023,71 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn private_answers_to_one_list_post_are_separate_conversations() {
+        let mut root = addressed(
+            listed(message("root", &[], "cy@example.com", 1)),
+            &["hiking@example.org"],
+            &[],
+        );
+        root.uid = 10;
+        let mut post = addressed(message("a", &["root"], ME, 2), &["hiking@example.org"], &[]);
+        post.mailbox = "INBOX.Sent".into();
+        let post = listed(post);
+        let ana = message("b", &["root", "a"], "ana@example.com", 3);
+        let ben = message("c", &["root", "a"], "ben@example.com", 4);
+        let mut to_ana = addressed(
+            message("d", &["root", "a", "b"], ME, 5),
+            &["ana@example.com"],
+            &[],
+        );
+        to_ana.mailbox = "INBOX.Sent".into();
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![root, post, ana, ben, to_ana],
+        );
+        let mut private: Vec<(Vec<u32>, Option<String>)> = found
+            .iter()
+            .filter(|c| c.list.is_none())
+            .map(|c| {
+                (
+                    c.messages.iter().map(|m| m.uid).collect(),
+                    c.starts_with_context
+                        .then(|| c.messages[0].message_id.clone().unwrap()),
+                )
+            })
+            .collect();
+        private.sort();
+        assert_eq!(
+            private,
+            [
+                (vec![2, 3, 5], Some("<a>".to_string())),
+                (vec![2, 4], Some("<a>".to_string())),
+            ]
+        );
+        let keys: BTreeSet<&str> = found.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys.len(), found.len());
+    }
+
+    #[test]
+    fn a_reaction_to_a_list_post_stays_in_the_list() {
+        let post = addressed(
+            listed(message("a", &[], "ana@example.com", 1)),
+            &["hiking@example.org"],
+            &[],
+        );
+        let mut reaction = message("r", &["a"], "ben@example.com", 2);
+        reaction.reaction = Some("👍".into());
+        reaction.to = vec![Person {
+            name: None,
+            address: "ana@example.com".into(),
+        }];
+        let found = conversations(&account(), &BTreeSet::new(), vec![post, reaction]);
+        assert_eq!(keys_and_uids(&found), [vec![1, 2]]);
+        assert!(found[0].list.is_some());
+    }
+
+    #[test]
     fn an_invitation_to_one_person_splits_off_like_any_private_reply() {
         let mut invite = addressed(message("b", &["a"], ME, 2), &["ana@example.com"], &[]);
         invite.invite = Some(Invite {
@@ -1018,24 +1108,6 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(keys_and_uids(&found), [vec![1], vec![1, 2]]);
-    }
-
-    #[test]
-    fn a_reaction_to_a_list_post_stays_in_the_list() {
-        let post = addressed(
-            listed(message("a", &[], "ana@example.com", 1)),
-            &["hiking@example.org"],
-            &[],
-        );
-        let mut reaction = message("r", &["a"], "ben@example.com", 2);
-        reaction.reaction = Some("👍".into());
-        reaction.to = vec![Person {
-            name: None,
-            address: "ana@example.com".into(),
-        }];
-        let found = conversations(&account(), &BTreeSet::new(), vec![post, reaction]);
-        assert_eq!(keys_and_uids(&found), [vec![1, 2]]);
-        assert!(found[0].list.is_some());
     }
 
     #[test]
