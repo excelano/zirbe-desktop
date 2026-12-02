@@ -26,6 +26,23 @@ The account's own addresses are the one it signs in with and any others the
 user lists for it in settings, such as aliases. They count as the user
 everywhere these rules mention people.
 
+## Replying
+
+A reply goes to the people on the message it answers, the newest one unless the
+user picked another: its sender and everyone on its `To`, as `To`, and everyone
+on its `Cc`, as `Cc`, the account's own addresses aside. When that message
+names a `Reply-To` (RFC 5322 §3.6.2), the reply goes to the `Reply-To`
+addresses in place of its sender; a `Reply-To` that names only the account's
+own addresses is ignored. The conversation's members still come from `From`,
+`To` and `Cc`. A mailing list's conversation replies to the list instead, below.
+
+## Read and unread
+
+Opening a conversation marks its messages read as they come into view. Mark
+Unread marks one message unread: the newest, by date, from someone other than
+the account's own addresses. The conversation then counts as unread, and the
+user's own messages stay as they were.
+
 ## A reply that lost its threading headers
 
 Some mail programs reply without `In-Reply-To` or `References`, and a reply's
@@ -187,6 +204,10 @@ marked `Content-Disposition: reaction`, either its whole body or the first part
 of a multipart body. It shows the reaction as a badge on the message named by
 `In-Reply-To` rather than as a bubble. A newer reaction from the same person to
 the same message replaces the earlier one, and an empty one withdraws it.
+
+A reaction to a message the app does not hold, such as one in a folder it has
+not fetched, makes no conversation of its own, counts as no unread message and
+posts no notification. It shows as its badge once that message is held.
 
 ## Notifications
 
