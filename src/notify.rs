@@ -56,10 +56,8 @@ impl Notifier {
                 .collect()
         };
         #[cfg(target_os = "linux")]
-        if let Some(desktop) = &mut self.desktop {
-            for (summary, body, message_id) in notes {
-                desktop.notify(&summary, &body, message_id);
-            }
+        if let Some(desktop) = &self.desktop {
+            desktop.notify(notes);
         }
         #[cfg(not(target_os = "linux"))]
         let _ = notes;
@@ -141,33 +139,43 @@ mod linux {
             Some(Desktop { connection, posted })
         }
 
-        pub fn notify(&mut self, summary: &str, body: &str, message_id: Option<String>) {
-            let hints: HashMap<&str, Value<'_>> = HashMap::from([
-                ("desktop-entry", Value::from("zirbe")),
-                ("category", Value::from("email.arrived")),
-            ]);
-            let sent = self.connection.call_method(
-                Some(SERVICE),
-                PATH,
-                Some(SERVICE),
-                "Notify",
-                &(
-                    "Zirbe",
-                    0u32,
-                    "zirbe",
-                    summary,
-                    body,
-                    vec!["default", "Open"],
-                    hints,
-                    -1i32,
-                ),
-            );
-            if let Ok(reply) = sent
-                && let Ok(id) = reply.body().deserialize::<u32>()
-                && let Ok(mut posted) = self.posted.lock()
-            {
-                posted.insert(id, message_id);
-            }
+        /// Posts each note, on a thread of its own since every post waits for
+        /// the notification server's answer.
+        pub fn notify(&self, notes: Vec<(String, String, Option<String>)>) {
+            let connection = self.connection.clone();
+            let posted = Arc::clone(&self.posted);
+            let _ = std::thread::Builder::new()
+                .name("notifications".into())
+                .spawn(move || {
+                    for (summary, body, message_id) in notes {
+                        let hints: HashMap<&str, Value<'_>> = HashMap::from([
+                            ("desktop-entry", Value::from("zirbe")),
+                            ("category", Value::from("email.arrived")),
+                        ]);
+                        let sent = connection.call_method(
+                            Some(SERVICE),
+                            PATH,
+                            Some(SERVICE),
+                            "Notify",
+                            &(
+                                "Zirbe",
+                                0u32,
+                                "zirbe",
+                                summary.as_str(),
+                                body.as_str(),
+                                vec!["default", "Open"],
+                                hints,
+                                -1i32,
+                            ),
+                        );
+                        if let Ok(reply) = sent
+                            && let Ok(id) = reply.body().deserialize::<u32>()
+                            && let Ok(mut posted) = posted.lock()
+                        {
+                            posted.insert(id, message_id);
+                        }
+                    }
+                });
         }
 
         pub fn badge(&self, count: u32) {
