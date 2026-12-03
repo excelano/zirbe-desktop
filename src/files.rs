@@ -91,7 +91,18 @@ fn file_name(name: &str) -> String {
     }
 }
 
-pub fn open(name: &str, bytes: &[u8]) -> Result<(), String> {
+/// Writes a file to Zirbe's private folder and opens it in its default app,
+/// on a thread of its own, since asking for the launch can take most of a
+/// second.
+pub fn open(name: String, bytes: Vec<u8>) -> Reply {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(write_and_open(&name, &bytes));
+    });
+    receiver
+}
+
+fn write_and_open(name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = private("attachments")?.join(file_name(name));
     fs::write(&path, bytes)
         .map_err(|error| format!("{} could not be written: {error}", path.display()))?;

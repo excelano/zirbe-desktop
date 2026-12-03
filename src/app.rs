@@ -188,6 +188,10 @@ enum Work {
         name: String,
         reply: Reply,
     },
+    Opening {
+        name: String,
+        reply: Reply,
+    },
 }
 
 impl Work {
@@ -200,13 +204,16 @@ impl Work {
             },
             Work::Open { name, .. } | Work::Save { name, .. } => format!("Downloading {name}…"),
             Work::Saving { name, .. } => format!("Saving {name}…"),
+            Work::Opening { name, .. } => format!("Opening {name}…"),
         }
     }
 
     fn failed(&self, error: &str) -> String {
         match self {
             Work::Original { .. } => format!("The message could not be downloaded: {error}"),
-            Work::Open { name, .. } => format!("{name} did not open: {error}"),
+            Work::Open { name, .. } | Work::Opening { name, .. } => {
+                format!("{name} did not open: {error}")
+            }
             Work::Save { name, .. } | Work::Saving { name, .. } => {
                 format!("{name} was not saved: {error}")
             }
@@ -564,12 +571,13 @@ impl App {
                         .is_err()
                     {
                         self.audio.stop();
-                        if let Err(error) = files::open(&load.name, &bytes) {
-                            self.failures.insert(
-                                load.conversation,
-                                format!("{} did not open: {error}", load.name),
-                            );
-                        }
+                        self.fetching.push(Fetching {
+                            conversation: load.conversation,
+                            work: Work::Opening {
+                                reply: files::open(load.name.clone(), Arc::unwrap_or_clone(bytes)),
+                                name: load.name,
+                            },
+                        });
                     }
                 }
                 Some(Err(error)) => {
@@ -733,9 +741,12 @@ impl App {
                 })
             }),
             Work::Open { name, reply } => arrived(reply, ctx).map(|result| {
-                result
-                    .and_then(|bytes| files::open(name, &bytes))
-                    .map(|()| None)
+                result.map(|bytes| {
+                    Some(Work::Opening {
+                        name: name.clone(),
+                        reply: files::open(name.clone(), bytes),
+                    })
+                })
             }),
             Work::Save { name, reply } => arrived(reply, ctx).map(|result| {
                 result.map(|bytes| {
@@ -745,7 +756,9 @@ impl App {
                     })
                 })
             }),
-            Work::Saving { reply, .. } => arrived(reply, ctx).map(|result| result.map(|()| None)),
+            Work::Saving { reply, .. } | Work::Opening { reply, .. } => {
+                arrived(reply, ctx).map(|result| result.map(|()| None))
+            }
         };
         let error = match next {
             None => {
@@ -2486,14 +2499,17 @@ impl App {
                         }
                         Choice::Join(address) => self.follow(&address, "", false),
                         Choice::OpenInCalendar => {
-                            if let Some(invite) = &message.invite
-                                && let Err(error) =
-                                    files::open("invitation.ics", invite.ics.as_bytes())
-                            {
-                                self.failures.insert(
-                                    conversation.key.clone(),
-                                    format!("The invitation did not open: {error}"),
-                                );
+                            if let Some(invite) = &message.invite {
+                                self.fetching.push(Fetching {
+                                    conversation: conversation.key.clone(),
+                                    work: Work::Opening {
+                                        name: "invitation.ics".into(),
+                                        reply: files::open(
+                                            "invitation.ics".into(),
+                                            invite.ics.clone().into_bytes(),
+                                        ),
+                                    },
+                                });
                             }
                         }
                         Choice::Web { images } => self.open_reading(&conversation, message, images),
