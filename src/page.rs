@@ -23,6 +23,8 @@ use eframe::egui::{
     vec2,
 };
 
+pub const PROBE: f32 = 320.0;
+pub const FLUID: f32 = 720.0;
 const TILE: u32 = 2048;
 const BASE_URL: &str = "zirbe-message://local/";
 const TALLEST: u32 = 40_000;
@@ -45,6 +47,7 @@ struct Rendered {
     width: u32,
     scale: f32,
     height: u32,
+    natural: f32,
     tiles: Vec<ColorImage>,
 }
 
@@ -58,13 +61,32 @@ pub struct Link {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fit {
+    pub layout: f32,
+    pub zoom: f32,
+}
+
+pub fn fit(natural: f32, room: f32) -> Fit {
+    let layout = if natural > PROBE {
+        natural
+    } else {
+        room.min(FLUID)
+    };
+    Fit {
+        layout,
+        zoom: (room / layout).min(1.0),
+    }
+}
+
 pub struct Page {
     commands: Sender<Command>,
     replies: Receiver<Reply>,
     tiles: Vec<(TextureHandle, f32)>,
     shown: Option<(u32, f32)>,
     asked: Option<(u32, f32)>,
-    height: f32,
+    height: u32,
+    natural: Option<f32>,
     hovered: Option<String>,
     clicked: Option<Link>,
     pointer: Option<egui::Pos2>,
@@ -86,7 +108,8 @@ impl Page {
             tiles: Vec::new(),
             shown: None,
             asked: None,
-            height: 0.0,
+            height: 0,
+            natural: None,
             hovered: None,
             clicked: None,
             pointer: None,
@@ -103,7 +126,19 @@ impl Page {
         self.clicked.take()
     }
 
+    pub fn natural_width(&self) -> Option<f32> {
+        self.natural
+    }
+
     pub fn show(&mut self, ui: &mut Ui) {
+        let fitted = Fit {
+            layout: ui.available_width().max(200.0),
+            zoom: 1.0,
+        };
+        self.show_fitted(ui, fitted, None);
+    }
+
+    pub fn show_fitted(&mut self, ui: &mut Ui, fit: Fit, cap: Option<f32>) -> bool {
         let ctx = ui.ctx().clone();
         let mut newest = None;
         loop {
@@ -123,15 +158,17 @@ impl Page {
                 }
             }
         }
+        let points = ctx.pixels_per_point();
         if let Some(rendered) = newest {
-            self.height = rendered.height as f32 / rendered.scale;
+            self.height = rendered.height;
+            self.natural = Some(rendered.natural);
             let mut top = 0.0;
             self.tiles = rendered
                 .tiles
                 .into_iter()
                 .enumerate()
                 .map(|(index, image)| {
-                    let height = image.size[1] as f32 / rendered.scale;
+                    let height = image.size[1] as f32 / points;
                     let texture = ctx.load_texture(
                         format!("email tile {index}"),
                         image,
@@ -145,9 +182,8 @@ impl Page {
             self.shown = Some((rendered.width, rendered.scale));
         }
 
-        let scale = ctx.pixels_per_point();
-        let width = ui.available_width().max(200.0);
-        let wanted = ((width * scale).round() as u32, scale);
+        let scale = points * fit.zoom;
+        let wanted = ((fit.layout * scale).round() as u32, scale);
         if self.asked != Some(wanted) {
             self.asked = Some(wanted);
             let _ = self.commands.send(Command::Render {
@@ -158,32 +194,32 @@ impl Page {
         if self.tiles.is_empty() && self.ended {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| ui.label("This email could not be shown."));
-            return;
+            return false;
         }
         if self.tiles.is_empty() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| ui.spinner());
-            return;
+            return false;
         }
 
-        let shown_width = self
-            .shown
-            .map_or(width, |(pixels, scale)| pixels as f32 / scale);
+        let (pixels, shown_scale) = self.shown.unwrap_or((wanted.0, scale));
+        let tall = self.height as f32 / points;
+        let height = cap.map_or(tall, |cap| tall.min(cap));
         let (rect, response) =
-            ui.allocate_exact_size(vec2(shown_width, self.height), Sense::click());
+            ui.allocate_exact_size(vec2(pixels as f32 / points, height), Sense::click());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::WHITE);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         for (texture, top) in &self.tiles {
-            let size = texture.size_vec2() / self.shown.map_or(1.0, |(_, scale)| scale);
-            let spot = Rect::from_min_size(rect.min + vec2(0.0, *top), size);
-            if ui.is_rect_visible(spot) {
+            let spot =
+                Rect::from_min_size(rect.min + vec2(0.0, *top), texture.size_vec2() / points);
+            if ui.is_rect_visible(spot) && spot.intersects(rect) {
                 painter.image(texture.id(), spot, uv, Color32::WHITE);
             }
         }
 
         if let Some(at) = response.hover_pos() {
-            let inside = at - rect.min;
+            let inside = (at - rect.min) * (points / shown_scale);
             if self.pointer != Some(at) {
                 self.pointer = Some(at);
                 let _ = self.commands.send(Command::Point {
@@ -207,6 +243,7 @@ impl Page {
             self.pointer = None;
             self.hovered = None;
         }
+        tall > height
     }
 }
 
@@ -238,6 +275,7 @@ struct Renderer {
     answers: Answers,
     document: Option<HtmlDocument>,
     size: Option<(u32, f32)>,
+    natural: Option<f32>,
 }
 
 impl Renderer {
@@ -249,6 +287,7 @@ impl Renderer {
             answers,
             document: None,
             size: None,
+            natural: None,
         }
     }
 
@@ -327,8 +366,15 @@ impl Renderer {
     }
 
     fn render(&mut self, width: u32, scale: f32) -> Rendered {
+        let known = self.natural;
         let document = self.document(width, scale);
         document.handle_messages();
+        let natural = known.unwrap_or_else(|| {
+            let probe = (PROBE * scale).round() as u32;
+            document.set_viewport(Viewport::new(probe, 800, scale, ColorScheme::Light));
+            document.resolve(0.0);
+            content_width(document)
+        });
         document.set_viewport(Viewport::new(width, 800, scale, ColorScheme::Light));
         document.resolve(0.0);
         let height = ((content_height(document) * scale).ceil() as u32).clamp(1, TALLEST);
@@ -348,10 +394,12 @@ impl Renderer {
                 ColorImage::from_rgba_premultiplied([width as usize, tall as usize], &pixels)
             })
             .collect();
+        self.natural = Some(natural);
         Rendered {
             width,
             scale,
             height,
+            natural,
             tiles,
         }
     }
@@ -399,6 +447,23 @@ fn content_height(document: &BaseDocument) -> f32 {
             .size
             .height
             .max(layout.scrollable_overflow_rect.bottom()),
+        f32::max,
+    )
+}
+
+fn content_width(document: &BaseDocument) -> f32 {
+    let layout = document.root_element().final_layout();
+    let elements = document
+        .tree()
+        .iter()
+        .filter(|(_, node)| node.data.downcast_element().is_some())
+        .filter_map(|(id, _)| document.get_client_bounding_rect(id))
+        .map(|rect| (rect.x + rect.width) as f32);
+    elements.fold(
+        layout
+            .size
+            .width
+            .max(layout.scrollable_overflow_rect.right()),
         f32::max,
     )
 }
@@ -731,7 +796,9 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Answers, Command, Page, Renderer, data_url, image_sources, remote};
+    use super::{
+        Answers, Command, FLUID, PROBE, Page, Renderer, data_url, fit, image_sources, remote,
+    };
     use blitz_dom::{DocumentConfig, local_name};
     use blitz_html::HtmlDocument;
     use eframe::egui;
@@ -847,6 +914,134 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(window.has_requested_repaint());
+    }
+
+    fn natural(body: &str) -> f32 {
+        let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
+        let (wake, _) = mpsc::channel();
+        Renderer::new(html, false, wake, answers())
+            .render(800, 1.0)
+            .natural
+    }
+
+    #[test]
+    fn a_fixed_template_measures_its_own_width() {
+        let width =
+            natural("<table width=600 style=\"width:600px\"><tr><td>Statement</td></tr></table>");
+        assert!((598.0..=602.0).contains(&width), "{width}");
+    }
+
+    #[test]
+    fn flowing_text_measures_no_wider_than_the_probe() {
+        let width = natural(&"<p>words that wrap </p>".repeat(40));
+        assert!(width <= PROBE + 1.0, "{width}");
+    }
+
+    #[test]
+    fn a_template_wider_than_the_room_is_shrunk_whole() {
+        let fitted = fit(1200.0, 600.0);
+        assert_eq!(fitted.layout, 1200.0);
+        assert!((fitted.zoom - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_template_that_fits_is_drawn_at_its_own_size() {
+        let fitted = fit(600.0, 900.0);
+        assert_eq!((fitted.layout, fitted.zoom), (600.0, 1.0));
+    }
+
+    #[test]
+    fn flowing_text_takes_the_room_up_to_the_cap() {
+        assert_eq!(fit(PROBE, 500.0).layout, 500.0);
+        assert_eq!(fit(PROBE, 1400.0).layout, FLUID);
+    }
+
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>, draw: &mut dyn FnMut(&mut egui::Ui)) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 900.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(input, |ui| draw(ui)).textures_delta.clear();
+    }
+
+    fn until(what: &mut dyn FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !what() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_link_is_found_where_it_is_painted_at_half_size() {
+        let html = "<html><body style=\"margin:0\"><div style=\"width:1200px;height:40px;\
+                    position:relative\"><a href=\"https://x.test/far\" style=\"position:absolute;\
+                    left:1000px;top:0;width:100px;height:40px;display:block\">Far</a></div>\
+                    </body></html>";
+        let ctx = egui::Context::default();
+        let mut page = Page::new(html.into(), false, ctx.clone());
+        let fitted = fit(1200.0, 600.0);
+        let origin = std::cell::Cell::new(egui::Pos2::ZERO);
+        let draw = |page: &mut Page, ui: &mut egui::Ui| {
+            origin.set(ui.next_widget_position());
+            page.show_fitted(ui, fitted, None);
+        };
+        until(&mut || {
+            frame(&ctx, Vec::new(), &mut |ui| draw(&mut page, ui));
+            page.ready()
+                && page
+                    .shown
+                    .is_some_and(|(_, scale)| (scale - 0.5).abs() < 1e-3)
+        });
+        let at = origin.get() + egui::vec2(525.0, 10.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, vec![egui::Event::PointerMoved(at)], &mut |ui| {
+            draw(&mut page, ui)
+        });
+        frame(&ctx, vec![press(true)], &mut |ui| draw(&mut page, ui));
+        frame(&ctx, vec![press(false)], &mut |ui| draw(&mut page, ui));
+        let mut clicked = None;
+        until(&mut || {
+            frame(&ctx, Vec::new(), &mut |ui| draw(&mut page, ui));
+            clicked = page.take_click();
+            clicked.is_some()
+        });
+        assert_eq!(
+            clicked.map(|link| link.href).as_deref(),
+            Some("https://x.test/far")
+        );
+    }
+
+    #[test]
+    fn a_tall_page_is_cut_at_the_cap() {
+        let html = format!("<html><body>{}</body></html>", "<p>line</p>".repeat(200));
+        let ctx = egui::Context::default();
+        let mut page = Page::new(html, false, ctx.clone());
+        let fitted = fit(PROBE, 600.0);
+        let mut cut = false;
+        let mut height = 0.0;
+        until(&mut || {
+            frame(&ctx, Vec::new(), &mut |ui| {
+                let top = ui.next_widget_position().y;
+                cut = page.show_fitted(ui, fitted, Some(300.0));
+                height = ui.min_rect().bottom() - top;
+            });
+            page.ready()
+        });
+        assert!(cut);
+        assert!((height - 300.0).abs() < 1.0, "{height}");
+        frame(&ctx, Vec::new(), &mut |ui| {
+            cut = page.show_fitted(ui, fitted, None)
+        });
+        assert!(!cut);
     }
 
     fn answers() -> Answers {
