@@ -5,6 +5,9 @@ use async_imap::imap_proto::{
     BodyContentCommon, BodyContentSinglePart, BodyParams, BodyStructure, ContentEncoding,
 };
 use chrono::{DateTime, TimeZone, Utc};
+use std::borrow::Cow;
+
+use mail_parser::decoders::charsets::charset_decoder;
 use mail_parser::{AddressList, HeaderName, MessageParser};
 
 use crate::content::{self, Listed};
@@ -287,25 +290,67 @@ pub(crate) fn is_notice(structure: &BodyStructure<'_>) -> bool {
 
 fn parameter(params: &BodyParams<'_>, key: &str) -> Option<String> {
     let params = params.as_deref()?;
-    if let Some((_, value)) = params
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(key))
-    {
-        let header = format!("Subject: {value}\r\n\r\n");
-        return MessageParser::default()
-            .parse(header.as_bytes())
-            .and_then(|parsed| parsed.subject().map(str::to_string))
-            .or_else(|| Some(value.to_string()));
+    if let Some(extended) = extended_parameter(params, key) {
+        return Some(extended);
     }
-    let extended = format!("{key}*");
     let (_, value) = params
         .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(&extended))?;
-    let encoded = value.splitn(3, '\'').nth(2).unwrap_or(value);
-    Some(percent_decoded(encoded))
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))?;
+    let header = format!("Subject: {value}\r\n\r\n");
+    MessageParser::default()
+        .parse(header.as_bytes())
+        .and_then(|parsed| parsed.subject().map(str::to_string))
+        .or_else(|| Some(value.to_string()))
 }
 
-fn percent_decoded(text: &str) -> String {
+/// An RFC 2231 parameter, `key*` or the continuations `key*0`, `key*1*` and
+/// so on, joined in order and decoded with the charset its first encoded
+/// piece names.
+fn extended_parameter(params: &[(Cow<'_, str>, Cow<'_, str>)], key: &str) -> Option<String> {
+    let prefix = format!("{}*", key.to_ascii_lowercase());
+    let mut pieces: Vec<(u32, bool, &str)> = params
+        .iter()
+        .filter_map(|(name, value)| {
+            let rest = name.to_ascii_lowercase().strip_prefix(&prefix)?.to_string();
+            if rest.is_empty() {
+                return Some((0, true, value.as_ref()));
+            }
+            let (number, encoded) = match rest.strip_suffix('*') {
+                Some(number) => (number.to_string(), true),
+                None => (rest, false),
+            };
+            Some((number.parse().ok()?, encoded, value.as_ref()))
+        })
+        .collect();
+    if pieces.is_empty() {
+        return None;
+    }
+    pieces.sort_by_key(|(index, ..)| *index);
+    let mut charset = None;
+    let mut bytes = Vec::new();
+    for (_, encoded, value) in pieces {
+        if !encoded {
+            bytes.extend_from_slice(value.as_bytes());
+            continue;
+        }
+        let parts: Vec<&str> = value.splitn(3, '\'').collect();
+        let value = match parts[..] {
+            [named, _, text] if charset.is_none() => {
+                charset = Some(named);
+                text
+            }
+            _ => value,
+        };
+        bytes.extend(percent_decoded(value));
+    }
+    let decoder = charset.and_then(|named| charset_decoder(named.as_bytes()));
+    Some(match decoder {
+        Some(decode) => decode(&bytes),
+        None => String::from_utf8_lossy(&bytes).into_owned(),
+    })
+}
+
+fn percent_decoded(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -325,7 +370,7 @@ fn percent_decoded(text: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn bracketed(id: &str) -> String {
@@ -475,6 +520,34 @@ Content-Type: text/html; charset=utf-8\r\n\
         assert_eq!(
             parameter(&extended, "filename").as_deref(),
             Some("Grüße.pdf")
+        );
+    }
+
+    #[test]
+    fn decodes_rfc_2231_names_with_their_charset_and_continuations() {
+        use std::borrow::Cow;
+        let params = |pairs: &[(&'static str, &'static str)]| -> BodyParams<'static> {
+            Some(
+                pairs
+                    .iter()
+                    .map(|(name, value)| (Cow::Borrowed(*name), Cow::Borrowed(*value)))
+                    .collect(),
+            )
+        };
+        let latin = params(&[("filename*", "iso-8859-1''Gr%FC%DFe.pdf")]);
+        assert_eq!(parameter(&latin, "filename").as_deref(), Some("Grüße.pdf"));
+        let continued = params(&[
+            ("filename*1*", "%C3%9Fe.pdf"),
+            ("filename*0*", "utf-8'de'Gr%C3%BC"),
+        ]);
+        assert_eq!(
+            parameter(&continued, "filename").as_deref(),
+            Some("Grüße.pdf")
+        );
+        let plain = params(&[("name*0", "quarterly report "), ("name*1", "2026.pdf")]);
+        assert_eq!(
+            parameter(&plain, "name").as_deref(),
+            Some("quarterly report 2026.pdf")
         );
     }
 
