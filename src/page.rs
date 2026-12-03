@@ -12,8 +12,8 @@ use anyrender_vello_cpu::VelloCpuImageRenderer;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use blitz_dom::{
-    Attribute, BaseDocument, BoundingRect, DocumentConfig, NodeData, NodeId, QualName, local_name,
-    ns,
+    Attribute, BaseDocument, BoundingRect, CopyStyleGetters, DocumentConfig, NodeData, NodeId,
+    QualName, local_name, ns,
 };
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
@@ -22,6 +22,8 @@ use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2,
     vec2,
 };
+use style::computed_values::overflow_x::T as Overflow;
+use style::values::computed::Size;
 
 pub const PROBE: f32 = 320.0;
 pub const FLUID: f32 = 720.0;
@@ -523,33 +525,38 @@ fn content_height(document: &BaseDocument) -> f32 {
 }
 
 fn content_width(document: &BaseDocument) -> f32 {
-    let right = |id: NodeId| {
-        document
-            .get_client_bounding_rect(id)
-            .map(|rect| (rect.x + rect.width) as f32)
-    };
-    let clips = |id: NodeId| {
-        document
-            .get_node(id)
-            .is_some_and(|node| node.primary_styles().is_some())
-            && document.resolved_style_value(id, "overflow-x") != "visible"
-    };
-    let elements = document
-        .tree()
-        .iter()
-        .filter(|(_, node)| node.data.downcast_element().is_some())
-        .filter_map(|(id, node)| {
-            let mut edge = right(id)?;
-            let mut at = node.parent;
-            while let Some(parent) = at {
-                if clips(parent) {
-                    edge = right(parent).map_or(edge, |clip| edge.min(clip));
-                }
-                at = document.get_node(parent).and_then(|node| node.parent);
+    let root = document.root_element();
+    let mut widest = root.final_layout().size.width;
+    let mut stack = vec![(root.id, f32::INFINITY)];
+    while let Some((id, clip)) = stack.pop() {
+        let Some(node) = document.get_node(id) else {
+            continue;
+        };
+        let mut inner = clip;
+        if node.data.downcast_element().is_some()
+            && let Some(rect) = document.get_client_bounding_rect(id)
+            && let Some(styles) = node.primary_styles()
+        {
+            let left = rect.x as f32;
+            let right = left + rect.width as f32;
+            let visible = styles.clone_overflow_x() == Overflow::Visible;
+            let reach = if visible {
+                left + node.final_layout().scrollable_overflow_rect.right()
+            } else {
+                right
+            };
+            widest = widest.max(reach.max(right).min(clip));
+            let fixed = matches!(
+                &styles.get_position().width,
+                Size::LengthPercentage(width) if width.0.to_length().is_some()
+            );
+            if !visible && fixed {
+                inner = clip.min(right);
             }
-            Some(edge)
-        });
-    elements.fold(document.root_element().final_layout().size.width, f32::max)
+        }
+        stack.extend(node.children.iter().map(|&child| (child, inner)));
+    }
+    widest
 }
 
 fn followable(href: &str) -> Option<String> {
@@ -1051,6 +1058,25 @@ mod tests {
              <div style=\"width:2000px\">a carousel strip</div></div>",
         );
         assert!(width <= PROBE + 1.0, "{width}");
+    }
+
+    #[test]
+    fn a_template_in_a_box_that_only_clears_floats_keeps_its_width() {
+        for wrapper in [
+            "<div style=\"overflow:hidden\">",
+            "<div style=\"overflow-x:hidden\">",
+        ] {
+            let width = natural(&format!(
+                "{wrapper}<table width=600 style=\"width:600px\"><tr><td>Statement</td></tr></table></div>"
+            ));
+            assert!(width >= 599.0, "{wrapper}: {width}");
+        }
+    }
+
+    #[test]
+    fn a_long_preformatted_line_is_measured() {
+        let width = natural(&format!("<pre>{}</pre>", "x".repeat(300)));
+        assert!(width > 1000.0, "{width}");
     }
 
     #[test]

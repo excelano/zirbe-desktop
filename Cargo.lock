@@ -7157,6 +7157,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "stylo",
  "ureq",
  "url",
  "wayland-backend",

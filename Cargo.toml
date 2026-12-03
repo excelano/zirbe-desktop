@@ -30,6 +30,7 @@ blitz-html = "=0.3.0-beta.6"
 blitz-dom = { version = "=0.3.0-beta.6", features = ["floats"] }
 blitz-paint = "=0.3.0-beta.6"
 blitz-traits = "=0.3.0-beta.6"
+style = { package = "stylo", version = "=0.24.0" }
 anyrender = "0.15"
 anyrender_vello_cpu = "0.19"
 ureq = "3"
