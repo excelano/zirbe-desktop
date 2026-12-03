@@ -4269,6 +4269,29 @@ mod tests {
     }
 
     #[test]
+    fn a_web_bubble_holds_its_place_while_its_email_downloads() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        let message = opens_in_web_view(&conversation).cloned().expect("HTML");
+        let (_send, reply) = std::sync::mpsc::channel();
+        app.web = Some(RefCell::new(WebBubble::new(
+            &conversation,
+            message.clone(),
+            false,
+            reply,
+        )));
+        let place = (message.mailbox.clone(), message.uid);
+        let ctx = egui::Context::default();
+        for _ in 0..5 {
+            pane_frame(&mut app, &ctx);
+        }
+        assert!(!app.marked.1.contains(&place));
+        assert!(matches!(
+            app.web.as_ref().expect("a web bubble").borrow().shown,
+            Shown::Loading(_)
+        ));
+    }
+
+    #[test]
     fn a_message_whose_email_failed_still_reads_as_text() {
         let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
         let message = opens_in_web_view(&conversation).cloned().expect("HTML");

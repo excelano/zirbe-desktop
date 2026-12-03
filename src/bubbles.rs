@@ -310,7 +310,7 @@ pub fn show(
             let web = web.borrow();
             !web.maximized
                 && !web.as_text
-                && matches!(web.shown, Shown::Ready { .. })
+                && !matches!(web.shown, Shown::Failed(_))
                 && key_of(&web.message) == key_of(message)
         });
         let (mut choice, shape) = if let Some(web) = web {
