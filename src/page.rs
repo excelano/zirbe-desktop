@@ -903,10 +903,10 @@ mod tests {
                         most.fetch_max(now, Ordering::SeqCst);
                         let _ = stream.read(&mut [0; 1024]);
                         std::thread::sleep(Duration::from_millis(150));
+                        open.fetch_sub(1, Ordering::SeqCst);
                         let _ = stream.write_all(
                             b"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
                         );
-                        open.fetch_sub(1, Ordering::SeqCst);
                         served.fetch_add(1, Ordering::SeqCst);
                     });
                 }
