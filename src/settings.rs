@@ -26,10 +26,31 @@ impl Who {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HtmlOpens {
+    #[default]
+    Text,
+    Bubble,
+    WebView,
+}
+
+impl HtmlOpens {
+    pub const ALL: [HtmlOpens; 3] = [HtmlOpens::Text, HtmlOpens::Bubble, HtmlOpens::WebView];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HtmlOpens::Text => "As a text bubble",
+            HtmlOpens::Bubble => "In a web bubble",
+            HtmlOpens::WebView => "In Web View",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub open_html: bool,
+    #[serde(alias = "open_html", deserialize_with = "html_opens")]
+    pub html_opens: HtmlOpens,
     pub load_images: bool,
     pub notify: bool,
     #[serde(deserialize_with = "known_kinds")]
@@ -43,7 +64,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            open_html: false,
+            html_opens: HtmlOpens::Text,
             load_images: false,
             notify: true,
             notify_kinds: BTreeMap::new(),
@@ -126,6 +147,16 @@ impl Settings {
     }
 }
 
+fn html_opens<'de, D>(deserializer: D) -> Result<HtmlOpens, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Bool(true) => HtmlOpens::WebView,
+        value => serde_json::from_value(value).unwrap_or_default(),
+    })
+}
+
 fn known_kinds<'de, D>(deserializer: D) -> Result<BTreeMap<Kind, Who>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -169,7 +200,33 @@ fn add(entries: &mut Vec<String>, entry: &str) {
 mod tests {
     use zirbe_store::{Alert, Kind};
 
-    use super::{Settings, Who};
+    use super::{HtmlOpens, Settings, Who};
+
+    #[test]
+    fn settings_saved_with_web_view_on_open_in_web_view() {
+        let settings: Settings = serde_json::from_str(r#"{"open_html":true}"#).unwrap();
+        assert_eq!(settings.html_opens, HtmlOpens::WebView);
+    }
+
+    #[test]
+    fn settings_saved_without_it_open_as_text() {
+        let settings: Settings = serde_json::from_str(r#"{"open_html":false}"#).unwrap();
+        assert_eq!(settings.html_opens, HtmlOpens::Text);
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.html_opens, HtmlOpens::Text);
+    }
+
+    #[test]
+    fn the_choice_is_saved_under_its_own_name() {
+        let settings = Settings {
+            html_opens: HtmlOpens::Bubble,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(!json.contains("open_html"), "{json}");
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.html_opens, HtmlOpens::Bubble);
+    }
 
     #[test]
     fn trusts_a_sender_or_a_domain_and_its_subdomains() {

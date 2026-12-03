@@ -33,7 +33,7 @@ use crate::notify::Notifier;
 use crate::page::Page;
 use crate::palette::{self, Palette};
 use crate::people;
-use crate::settings::{Settings, Who};
+use crate::settings::{HtmlOpens, Settings, Who};
 use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
 use crate::transcribe;
@@ -2384,7 +2384,7 @@ impl App {
         }
         if self.auto_opened.as_ref() != Some(&conversation.key) {
             self.auto_opened = Some(conversation.key.clone());
-            if self.settings.open_html
+            if self.settings.html_opens == HtmlOpens::WebView
                 && self.reading.is_none()
                 && let Some(message) = opens_in_web_view(&conversation)
             {
@@ -3274,7 +3274,12 @@ impl App {
                     .min_scrolled_height(height)
                     .show(ui, |ui| {
                         ui.label(RichText::new("Reading").strong().color(palette.text));
-                        ui.checkbox(&mut settings.open_html, "Open HTML email in Web View");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("HTML email opens");
+                            for choice in HtmlOpens::ALL {
+                                ui.radio_value(&mut settings.html_opens, choice, choice.label());
+                            }
+                        });
                         ui.checkbox(&mut settings.load_images, "Load remote images");
                         if !settings.load_images && !settings.trusted_images.is_empty() {
                             ui.label(
