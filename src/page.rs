@@ -425,6 +425,7 @@ impl Renderer {
                     label_blocked_images(&mut document);
                 }
                 add_cells(&mut document, &cells);
+                document.resolve(0.0);
                 document
             };
             self.document = Some(document);
@@ -970,6 +971,17 @@ mod tests {
              <img src=\"https://cdn.example.com/a.png\">\
              <div style=\"display:table;width:100%\"><div style=\"display:table-cell\">{lines}\
              </div></div></div></body></html>"
+        );
+        assert!(rendered_height(html) > 3000);
+    }
+
+    #[test]
+    fn a_page_parsed_again_keeps_its_layout_after_a_narrow_measure() {
+        let lines = "<p>line</p>".repeat(50);
+        let html = format!(
+            "<html><head><style>@media (max-width:520px){{.stack .column{{display:block}}}}</style>\
+             </head><body><table class=\"stack\" width=\"600\"><tr><td class=\"column\">{lines}</td>\
+             </tr></table><div style=\"display:table\"><div>{lines}</div></div></body></html>"
         );
         assert!(rendered_height(html) > 3000);
     }
