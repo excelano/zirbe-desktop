@@ -137,7 +137,7 @@ use chrono::Utc;
 use tokio::sync::mpsc;
 
 pub use calendar::mark as mark_cards;
-pub use compose::{parse_people, reaction, reply};
+pub use compose::{parse_people, reaction, recipients, reply, written_person};
 pub use kinds::{Kind, is_audio, is_video};
 pub use model::{
     Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,

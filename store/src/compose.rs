@@ -89,7 +89,8 @@ pub fn reply(
 }
 
 pub fn parse_people(text: &str) -> Result<Vec<Person>, String> {
-    text.split([',', ';'])
+    recipients(text)
+        .into_iter()
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .map(|part| {
@@ -99,6 +100,41 @@ pub fn parse_people(text: &str) -> Result<Vec<Person>, String> {
             Ok(person(&mailbox))
         })
         .collect()
+}
+
+/// The recipients typed in a field, split at commas and semicolons outside
+/// a quoted name and an angle-bracketed address.
+pub fn recipients(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut quoted = false;
+    let mut bracketed = false;
+    let mut start = 0;
+    for (index, character) in text.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            '<' if !quoted => bracketed = true,
+            '>' if !quoted => bracketed = false,
+            ',' | ';' if !quoted && !bracketed => {
+                pieces.push(&text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    pieces.push(&text[start..]);
+    pieces
+}
+
+/// A person as typed in a recipient field: the name quoted when it holds a
+/// character that would otherwise end or change it.
+pub fn written_person(person: &Person) -> String {
+    match &person.name {
+        Some(name) if name.contains([',', ';', '"', '<', '>', '(', ')', '@', ':']) => {
+            format!("\"{}\" <{}>", name.replace(['\\', '"'], ""), person.address)
+        }
+        Some(name) => format!("{name} <{}>", person.address),
+        None => person.address.clone(),
+    }
 }
 
 fn person(mailbox: &Mailbox) -> Person {
@@ -425,6 +461,32 @@ mod tests {
         assert!(text.contains("References: <a@x> <b@x>"));
         assert!(text.contains("From: \"Me Myself\" <me@example.org>"));
         assert!(text.contains("To: \"Ana Lopez\" <ana@example.com>, ben@example.com"));
+    }
+
+    #[test]
+    fn a_name_with_a_comma_survives_the_recipient_field() {
+        let people = vec![
+            Person {
+                name: Some("Lopez, Ana".into()),
+                address: "ana@example.com".into(),
+            },
+            Person {
+                name: Some("Ben; Sales".into()),
+                address: "ben@example.com".into(),
+            },
+            Person {
+                name: None,
+                address: "cy@example.com".into(),
+            },
+        ];
+        let field = people
+            .iter()
+            .map(written_person)
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(parse_people(&field).unwrap(), people);
+        let typed = parse_people("Ana <ana@example.com>; \"Doe, Jo\" <jo@example.com>").unwrap();
+        assert_eq!(typed[1].name.as_deref(), Some("Doe, Jo"));
     }
 
     #[test]

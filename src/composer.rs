@@ -41,10 +41,7 @@ pub struct Composer {
 fn written(people: &[Person]) -> String {
     people
         .iter()
-        .map(|person| match &person.name {
-            Some(name) => format!("{name} <{}>", person.address),
-            None => person.address.clone(),
-        })
+        .map(zirbe_store::written_person)
         .collect::<Vec<_>>()
         .join(", ")
 }

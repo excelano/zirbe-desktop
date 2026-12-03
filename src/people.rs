@@ -57,16 +57,6 @@ pub fn known(
     people.into_iter().map(|(person, _, _)| person).collect()
 }
 
-fn written(person: &Person) -> String {
-    match &person.name {
-        Some(name) if name.contains([',', '"', '<']) => {
-            format!("\"{}\" <{}>", name.replace('"', ""), person.address)
-        }
-        Some(name) => format!("{name} <{}>", person.address),
-        None => person.address.clone(),
-    }
-}
-
 pub fn field(
     ui: &mut Ui,
     text: &mut String,
@@ -87,16 +77,15 @@ pub fn field(
         .ctx()
         .data(|data| data.get_temp::<bool>(hovered_key))
         .unwrap_or(false);
-    let (head, typed) = match text.rfind([',', ';']) {
-        Some(at) => (text[..=at].to_string(), text[at + 1..].trim().to_string()),
-        None => (String::new(), text.trim().to_string()),
-    };
+    let pieces = zirbe_store::recipients(text);
+    let last = pieces.last().copied().unwrap_or_default();
+    let head = text[..text.len() - last.len()].to_string();
+    let typed = last.trim().to_string();
     let query = Query::new(&typed);
     let open = response.has_focus() || response.lost_focus() || list_hovered;
-    let chosen_already: Vec<String> = text
-        .to_lowercase()
-        .split([',', ';'])
-        .map(|part| part.trim().to_string())
+    let chosen_already: Vec<String> = pieces
+        .iter()
+        .map(|part| part.trim().to_lowercase())
         .collect();
     let matches: Vec<&Person> = if query.is_empty() || !open {
         Vec::new()
@@ -143,7 +132,10 @@ pub fn field(
         .data_mut(|data| data.insert_temp(hovered_key, hovered && picked.is_none()));
     if let Some(person) = picked {
         let separator = if head.is_empty() { "" } else { " " };
-        *text = format!("{head}{separator}{}, ", written(&person));
+        *text = format!(
+            "{head}{separator}{}, ",
+            zirbe_store::written_person(&person)
+        );
         ui.memory_mut(|memory| memory.request_focus(id));
         if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
             let end = egui::text::CCursor::new(text.chars().count());
@@ -166,7 +158,7 @@ pub enum Line {
 pub fn add(text: &mut String, person: &Person) {
     let kept = text.trim_end().trim_end_matches([',', ';']).trim_end();
     let separator = if kept.is_empty() { "" } else { ", " };
-    *text = format!("{kept}{separator}{}, ", written(person));
+    *text = format!("{kept}{separator}{}, ", zirbe_store::written_person(person));
 }
 
 pub fn picker(ui: &mut Ui, known: &[Person]) -> Option<(Person, Line)> {
