@@ -3,7 +3,7 @@
 
 use chrono::NaiveDate;
 use eframe::egui::{self, Align2, FontId, Key, Rect, Response, Sense, Ui, pos2, vec2};
-use zirbe_store::{Alert, Conversation, Person};
+use zirbe_store::{Account, Alert, Conversation, Person};
 
 use crate::bubbles;
 use crate::contacts::Faces;
@@ -44,6 +44,7 @@ pub fn step(at: Option<usize>, by: isize, rows: usize) -> Option<usize> {
 
 pub struct Look<'a> {
     pub lines: u8,
+    pub account: Option<&'a Account>,
     pub dot: Option<egui::Color32>,
     pub faces: &'a Faces,
 }
@@ -115,13 +116,16 @@ pub fn avatar(ui: &Ui, rect: Rect, person: Option<&Person>, faces: &Faces) {
     );
 }
 
-fn snippet(conversation: &Conversation, account: &str) -> String {
+fn snippet(conversation: &Conversation, account: Option<&Account>) -> String {
     let Some(last) = conversation.last() else {
         return String::new();
     };
     let text: String = last.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let transcript = last.transcript.as_deref().unwrap_or_default().trim();
-    let mine = last.from.as_ref().is_some_and(|from| from.is(account));
+    let mine = last
+        .from
+        .as_ref()
+        .is_some_and(|from| account.is_some_and(|account| account.owns(&from.address)));
     let files = last.shown_attachments();
     let meeting =
         bubbles::meeting_line(last, mine).filter(|_| text.is_empty() && transcript.is_empty());
@@ -263,7 +267,7 @@ pub fn row(
             palette.secondary
         };
         let mut job = egui::text::LayoutJob::single_section(
-            snippet(conversation, conversation.account.as_str()),
+            snippet(conversation, look.account),
             egui::TextFormat::simple(FontId::proportional(12.5), color),
         );
         job.wrap = egui::text::TextWrapping {
@@ -281,7 +285,7 @@ pub fn row(
 
 #[cfg(test)]
 mod tests {
-    use super::{Key, moves, page, snippet, step};
+    use super::{Account, Key, moves, page, snippet, step};
     use chrono::Utc;
     use zirbe_store::{Alert, Attendee, Conversation, Invite, Message, Method, Person};
 
@@ -342,7 +346,11 @@ mod tests {
                 alert: Alert::Default,
                 copies: Vec::new(),
             },
-            "me@example.com",
+            Some(&Account {
+                address: "me@example.com".into(),
+                aliases: vec!["sam@example.org".into()],
+                ..Account::default()
+            }),
         )
     }
 
@@ -364,6 +372,11 @@ mod tests {
         let own = answer(Method::Reply, "ACCEPTED", "me@example.com");
         assert_eq!(
             preview(meeting_message("me@example.com", own)),
+            "You accepted Lunch"
+        );
+        let from_an_alias = answer(Method::Reply, "ACCEPTED", "sam@example.org");
+        assert_eq!(
+            preview(meeting_message("sam@example.org", from_an_alias)),
             "You accepted Lunch"
         );
         let theirs = answer(Method::Reply, "DECLINED", "ana@example.com");

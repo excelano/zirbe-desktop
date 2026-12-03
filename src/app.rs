@@ -967,6 +967,9 @@ impl App {
                                     || self.picked.contains(key));
                             let look = list::Look {
                                 lines: self.settings.preview,
+                                account: accounts
+                                    .iter()
+                                    .find(|account| account.key() == conversation.account),
                                 dot: several
                                     .then(|| colours.get(&conversation.account).copied())
                                     .flatten(),
