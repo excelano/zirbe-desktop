@@ -329,6 +329,7 @@ struct Renderer {
     document: Option<HtmlDocument>,
     size: Option<(u32, f32, bool)>,
     natural: Option<f32>,
+    grown: bool,
 }
 
 impl Renderer {
@@ -341,6 +342,7 @@ impl Renderer {
             document: None,
             size: None,
             natural: None,
+            grown: false,
         }
     }
 
@@ -462,7 +464,8 @@ impl Renderer {
             })
             .collect();
         let reached = content_width(document);
-        let natural = if reached > width as f32 / scale + 1.0 {
+        let natural = if !self.grown && reached > width as f32 / scale + 1.0 {
+            self.grown = true;
             Some(natural.map_or(reached, |natural| natural.max(reached)))
         } else {
             natural
@@ -1042,6 +1045,29 @@ mod tests {
         let wide =
             render("<table width=1200 style=\"width:1200px\"><tr><td>Wide</td></tr></table>");
         assert!(wide.is_some_and(|width| width >= 1199.0), "{wide:?}");
+    }
+
+    #[test]
+    fn content_that_always_overshoots_its_layout_settles() {
+        let html = "<html><body style=\"margin:0\"><div style=\"width:100%;padding-right:20px\">\
+                    Fluid text in a full-width block with padding.</div></body></html>";
+        for room in [480.0, 634.0, 900.0] {
+            let (wake, _) = mpsc::channel();
+            let mut renderer = Renderer::new(html.into(), false, wake, answers());
+            let mut natural = None;
+            let mut asked = Vec::new();
+            for _ in 0..4 {
+                let fit = Sizing::Bubble.fit(natural, room);
+                let width = fit.layout.round() as u32;
+                let request = (width, fit.zoom.to_bits());
+                if asked.last() == Some(&request) {
+                    break;
+                }
+                asked.push(request);
+                natural = renderer.render(width, fit.zoom, true).natural;
+            }
+            assert!(asked.len() < 4, "{room}: {asked:?}");
+        }
     }
 
     #[test]
