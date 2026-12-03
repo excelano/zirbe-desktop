@@ -1519,6 +1519,7 @@ impl App {
     fn keys(&mut self, ctx: &egui::Context, conversations: &[Conversation]) {
         if ctx.egui_wants_keyboard_input()
             || !matches!(self.pane, Pane::Conversation)
+            || self.settings_open
             || self.confirm_delete.is_some()
             || self.confirm_block.is_some()
             || self.confirm_link.is_some()
@@ -3992,6 +3993,41 @@ mod tests {
         settle(&mut app);
         assert!(holds(&app, "First reply"));
         assert!(holds(&app, "Second reply"));
+    }
+
+    #[test]
+    fn list_shortcuts_wait_while_settings_is_open() {
+        let mut app = demo_app();
+        let conversations = app.source.mail().conversations();
+        let first = conversations
+            .first()
+            .expect("a demo conversation")
+            .key
+            .clone();
+        app.selected = Some(first.clone());
+        app.settings_open = true;
+        let ctx = egui::Context::default();
+        let press = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::E,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(press, |ui| app.keys(ui.ctx(), &conversations))
+            .textures_delta
+            .clear();
+        let held = |app: &App| {
+            app.source
+                .mail()
+                .conversations()
+                .iter()
+                .any(|conversation| conversation.key == first && conversation.in_inbox)
+        };
+        assert!(held(&app), "E archived the conversation behind Settings");
     }
 
     #[test]
