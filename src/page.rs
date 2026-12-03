@@ -37,8 +37,16 @@ const BLOCKED_STYLE: &str = "display: inline-block; border: 1px solid #c8c8c8; p
      color: #666; font: 12px sans-serif; word-break: normal; overflow-wrap: normal";
 
 enum Command {
-    Render { width: u32, scale: f32 },
-    Point { x: f32, y: f32, click: bool },
+    Render {
+        width: u32,
+        scale: f32,
+        measure: bool,
+    },
+    Point {
+        x: f32,
+        y: f32,
+        click: bool,
+    },
     Loaded,
     Stop,
 }
@@ -47,7 +55,7 @@ struct Rendered {
     width: u32,
     scale: f32,
     height: u32,
-    natural: f32,
+    natural: Option<f32>,
     tiles: Vec<ColorImage>,
 }
 
@@ -107,7 +115,7 @@ pub struct Page {
     replies: Receiver<Reply>,
     tiles: Vec<(TextureHandle, f32)>,
     shown: Option<(u32, f32)>,
-    asked: Option<(u32, f32)>,
+    asked: Option<(u32, f32, bool)>,
     height: u32,
     natural: Option<f32>,
     matched: bool,
@@ -196,7 +204,7 @@ impl Page {
         let points = ctx.pixels_per_point();
         if let Some(rendered) = newest {
             self.height = rendered.height;
-            self.natural = Some(rendered.natural);
+            self.natural = rendered.natural;
             let mut top = 0.0;
             self.tiles = rendered
                 .tiles
@@ -220,11 +228,13 @@ impl Page {
         let fit = self.fit(sizing, room);
         let scale = points * fit.zoom;
         let wanted = ((fit.layout * scale).round() as u32, scale);
-        if self.asked != Some(wanted) {
-            self.asked = Some(wanted);
+        let measure = matches!(sizing, Sizing::Bubble);
+        if self.asked != Some((wanted.0, wanted.1, measure)) {
+            self.asked = Some((wanted.0, wanted.1, measure));
             let _ = self.commands.send(Command::Render {
                 width: wanted.0,
                 scale,
+                measure,
             });
         }
         if self.tiles.is_empty() && self.ended {
@@ -315,7 +325,7 @@ struct Renderer {
     wake: Sender<Command>,
     answers: Answers,
     document: Option<HtmlDocument>,
-    size: Option<(u32, f32)>,
+    size: Option<(u32, f32, bool)>,
     natural: Option<f32>,
 }
 
@@ -342,7 +352,11 @@ impl Renderer {
             let mut next = Some(first);
             while let Some(command) = next {
                 match command {
-                    Command::Render { width, scale } => render = Some((width, scale)),
+                    Command::Render {
+                        width,
+                        scale,
+                        measure,
+                    } => render = Some((width, scale, measure)),
                     Command::Loaded => loaded = loaded.or(Some(Instant::now())),
                     Command::Stop => return,
                     Command::Point { x, y, click } => {
@@ -366,9 +380,9 @@ impl Renderer {
                 self.size = Some(size);
             }
             if (render.is_some() || loaded)
-                && let Some((width, scale)) = self.size
+                && let Some((width, scale, measure)) = self.size
             {
-                let rendered = self.render(width, scale);
+                let rendered = self.render(width, scale, measure);
                 if !self.answers.send(Reply::Rendered(rendered)) {
                     return;
                 }
@@ -406,15 +420,17 @@ impl Renderer {
         self.document.as_mut().expect("a document")
     }
 
-    fn render(&mut self, width: u32, scale: f32) -> Rendered {
+    fn render(&mut self, width: u32, scale: f32, measure: bool) -> Rendered {
         let known = self.natural;
         let document = self.document(width, scale);
         document.handle_messages();
-        let natural = known.unwrap_or_else(|| {
-            let probe = (PROBE * scale).round() as u32;
-            document.set_viewport(Viewport::new(probe, 800, scale, ColorScheme::Light));
-            document.resolve(0.0);
-            content_width(document)
+        let natural = known.or_else(|| {
+            measure.then(|| {
+                let probe = (PROBE * scale).round() as u32;
+                document.set_viewport(Viewport::new(probe, 800, scale, ColorScheme::Light));
+                document.resolve(0.0);
+                content_width(document)
+            })
         });
         document.set_viewport(Viewport::new(width, 800, scale, ColorScheme::Light));
         document.resolve(0.0);
@@ -437,11 +453,11 @@ impl Renderer {
             .collect();
         let reached = content_width(document);
         let natural = if reached > width as f32 / scale + 1.0 {
-            natural.max(reached)
+            Some(natural.map_or(reached, |natural| natural.max(reached)))
         } else {
             natural
         };
-        self.natural = Some(natural);
+        self.natural = natural;
         Rendered {
             width,
             scale,
@@ -870,14 +886,14 @@ mod tests {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
         let mut renderer = Renderer::new(html, false, wake, answers());
-        renderer.render(800, 1.0);
+        renderer.render(800, 1.0, true);
         renderer
     }
 
     fn rendered_height(html: String) -> u32 {
         let (wake, _) = mpsc::channel();
         Renderer::new(html, false, wake, answers())
-            .render(800, 1.0)
+            .render(800, 1.0, true)
             .height
     }
 
@@ -981,8 +997,24 @@ mod tests {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
         Renderer::new(html, false, wake, answers())
-            .render(800, 1.0)
+            .render(800, 1.0, true)
             .natural
+            .expect("a measured width")
+    }
+
+    #[test]
+    fn the_pane_skips_measuring_an_email_that_fits() {
+        let render = |body: &str| {
+            let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
+            let (wake, _) = mpsc::channel();
+            Renderer::new(html, false, wake, answers())
+                .render(800, 1.0, false)
+                .natural
+        };
+        assert_eq!(render("<p>A short note.</p>"), None);
+        let wide =
+            render("<table width=1200 style=\"width:1200px\"><tr><td>Wide</td></tr></table>");
+        assert!(wide.is_some_and(|width| width >= 1199.0), "{wide:?}");
     }
 
     #[test]
@@ -1181,8 +1213,9 @@ mod tests {
                     <div class=\"card\">Statement</div></body></html>";
         let (wake, _) = mpsc::channel();
         let width = Renderer::new(html.into(), false, wake, answers())
-            .render(600, 1.0)
-            .natural;
+            .render(600, 1.0, true)
+            .natural
+            .expect("a measured width");
         assert!(width >= 639.0, "{width}");
     }
 
@@ -1208,6 +1241,7 @@ mod tests {
         let _ = commands.send(Command::Render {
             width: 400,
             scale: 1.0,
+            measure: true,
         });
         assert!(replies.recv_timeout(Duration::from_secs(5)).is_ok());
         for _ in 0..20 {
@@ -1254,7 +1288,7 @@ mod tests {
             .collect();
         let (wake, _keep) = mpsc::channel();
         let mut renderer = Renderer::new(format!("<p>{images}</p>"), true, wake, answers());
-        renderer.render(400, 1.0);
+        renderer.render(400, 1.0, true);
         let deadline = Instant::now() + Duration::from_secs(10);
         while served.load(Ordering::SeqCst) < 12 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
@@ -1272,7 +1306,7 @@ mod tests {
         for images in [false, true] {
             let (wake, _) = mpsc::channel();
             let mut renderer = Renderer::new(html.into(), images, wake, answers());
-            assert!(renderer.render(800, 1.0).height > 0);
+            assert!(renderer.render(800, 1.0, true).height > 0);
         }
     }
 
