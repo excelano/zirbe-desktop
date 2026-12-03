@@ -54,7 +54,13 @@ fn split(line: &str) -> Option<Line<'_>> {
         (c == ':' && !quoted).then_some(at)
     })?;
     let (head, value) = (&line[..colon], &line[colon + 1..]);
-    let mut parts = head.split(';');
+    let mut quoted = false;
+    let mut parts = head.split(|c| {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        c == ';' && !quoted
+    });
     let name = parts.next()?.to_ascii_uppercase();
     let params = parts
         .filter_map(|part| part.split_once('='))
@@ -240,6 +246,20 @@ mod tests {
 
     fn event(lines: &str) -> String {
         format!("BEGIN:VCALENDAR\nMETHOD:REQUEST\n{lines}END:VCALENDAR\n")
+    }
+
+    #[test]
+    fn a_quoted_name_keeps_its_semicolon() {
+        let ics = REQUEST.replace(
+            "ORGANIZER;CN=\"Harris, J.R.\":mailto:JR@example.com",
+            "ORGANIZER;CN=\"Smith; John\";ROLE=CHAIR:mailto:jr@example.com",
+        );
+        assert_ne!(ics, REQUEST, "the fixture's organizer line");
+        let organizer = parse(&ics)
+            .and_then(|invite| invite.organizer)
+            .expect("an organizer");
+        assert_eq!(organizer.name.as_deref(), Some("Smith; John"));
+        assert_eq!(organizer.address, "jr@example.com");
     }
 
     #[test]

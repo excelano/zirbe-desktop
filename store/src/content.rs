@@ -205,7 +205,7 @@ pub(crate) fn invite(message: &mail_parser::Message<'_>) -> Option<Invite> {
     message
         .parts()
         .filter(|part| part.is_content_type("text", "calendar"))
-        .find_map(|part| crate::invite::parse(&part.text()?))
+        .find_map(|part| crate::invite::parse(&part_text(&part)?))
 }
 
 pub(crate) fn has_html(message: &mail_parser::Message<'_>) -> bool {

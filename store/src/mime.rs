@@ -133,11 +133,12 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
 }
 
 pub(crate) fn calendar_section(structure: &BodyStructure<'_>) -> Option<Vec<u32>> {
-    calendar_leaf(structure, Vec::new()).map(|(section, _)| section)
+    calendar_leaf(structure, Vec::new()).map(|(section, ..)| section)
 }
 
 pub(crate) fn calendar_text(structure: &BodyStructure<'_>, raw: &[u8]) -> Option<Vec<u8>> {
-    let (_, encoding) = calendar_leaf(structure, Vec::new())?;
+    let (_, common, encoding) = calendar_leaf(structure, Vec::new())?;
+    let charset = parameter(&common.ty.params, "charset").unwrap_or_else(|| "utf-8".into());
     let encoding = match encoding {
         ContentEncoding::SevenBit => "7bit",
         ContentEncoding::EightBit => "8bit",
@@ -147,17 +148,17 @@ pub(crate) fn calendar_text(structure: &BodyStructure<'_>, raw: &[u8]) -> Option
         ContentEncoding::Other(other) => other,
     };
     let mut part =
-        format!("Content-Type: text/calendar; charset=utf-8\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n")
+        format!("Content-Type: text/calendar; charset=\"{charset}\"\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n")
             .into_bytes();
     part.extend_from_slice(raw);
     let parsed = MessageParser::default().parse(&part)?;
-    Some(parsed.part(0)?.text()?.as_bytes().to_vec())
+    Some(content::part_text(&parsed.part(0)?)?.as_bytes().to_vec())
 }
 
-fn calendar_leaf<'a>(
-    structure: &'a BodyStructure<'_>,
+fn calendar_leaf<'s, 'a>(
+    structure: &'s BodyStructure<'a>,
     path: Vec<u32>,
-) -> Option<(Vec<u32>, &'a ContentEncoding<'a>)> {
+) -> Option<(Vec<u32>, &'s BodyContentCommon<'a>, &'s ContentEncoding<'a>)> {
     match structure {
         BodyStructure::Multipart { bodies, .. } => {
             bodies.iter().zip(1..).find_map(|(body, number)| {
@@ -170,7 +171,7 @@ fn calendar_leaf<'a>(
             if mime_of(common) == "text/calendar" =>
         {
             let section = if path.is_empty() { vec![1] } else { path };
-            Some((section, &other.transfer_encoding))
+            Some((section, common, &other.transfer_encoding))
         }
         _ => None,
     }
@@ -1308,6 +1309,26 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
         let quoted = "BEGIN:VCALENDAR\r\nSUMMARY:Caf=C3=A9\r\nEND:VCALENDAR\r\n";
         let text = calendar_text(&structure, quoted.as_bytes()).expect("text");
         assert!(String::from_utf8(text).expect("utf8").contains("Caf\u{e9}"));
+    }
+
+    #[test]
+    fn calendar_text_honours_its_charset() {
+        let structure = leaf(
+            "TEXT",
+            "CALENDAR",
+            &[("charset", "iso-8859-1")],
+            None,
+            None,
+            ContentEncoding::QuotedPrintable,
+            40,
+        );
+        let quoted = "BEGIN:VCALENDAR\r\nSUMMARY:Caf=E9 Pl=E4ne\r\nEND:VCALENDAR\r\n";
+        let text = calendar_text(&structure, quoted.as_bytes()).expect("text");
+        assert!(
+            String::from_utf8(text)
+                .expect("utf8")
+                .contains("Caf\u{e9} Pl\u{e4}ne")
+        );
     }
 
     #[test]
