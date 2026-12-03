@@ -1,3 +1,15 @@
+zirbe (0.21.0) unstable; urgency=medium
+
+  * Show a message's text while its email downloads or if it fails
+  * Draw a wide email in its bubble only once it fits
+  * A demo newsletter to show the web bubble
+  * Maximize an email in its bubble and restore it
+  * Read the newest HTML email inside its bubble
+  * Lay out an email at its own width and draw it to fit
+  * Choose how HTML email opens
+
+ -- David M. Anderson <david.anderson@excelano.com>  Thu, 03 Dec 2026 10:41:53 -0600
+
 zirbe (0.20.1) unstable; urgency=medium
 
   * Show Details on a meeting card only when there is more to read
