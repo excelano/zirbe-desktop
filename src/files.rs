@@ -145,20 +145,31 @@ fn read(path: &Path) -> Option<Outgoing> {
     })
 }
 
-pub fn dropped(ctx: &egui::Context) -> Vec<Outgoing> {
-    ctx.input(|input| {
-        input
-            .raw
-            .dropped_files
-            .iter()
-            .filter_map(|file| {
-                Some(Outgoing {
-                    name: file_name(&file.path().file_name()?.to_string_lossy()),
-                    bytes: file.bytes().ok()?,
-                })
+pub fn dropped(ctx: &egui::Context) -> Vec<egui::DroppedFileHandle> {
+    ctx.input(|input| input.raw.dropped_files.clone())
+}
+
+/// Reads dropped files on a thread of their own, so a large one does not
+/// freeze the window, and sends them after the `earlier` files still being
+/// read.
+pub fn read_dropped(
+    dropped: Vec<egui::DroppedFileHandle>,
+    earlier: Option<Receiver<Vec<Outgoing>>>,
+) -> Receiver<Vec<Outgoing>> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut files = earlier
+            .and_then(|earlier| earlier.recv().ok())
+            .unwrap_or_default();
+        files.extend(dropped.iter().filter_map(|file| {
+            Some(Outgoing {
+                name: file_name(&file.path().file_name()?.to_string_lossy()),
+                bytes: file.bytes().ok()?,
             })
-            .collect()
-    })
+        }));
+        let _ = sender.send(files);
+    });
+    receiver
 }
 
 pub fn size(files: &[Outgoing]) -> usize {
@@ -167,7 +178,7 @@ pub fn size(files: &[Outgoing]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_name, sweep};
+    use super::{file_name, read_dropped, sweep};
 
     #[test]
     fn keeps_a_name_inside_its_folder() {
@@ -199,5 +210,39 @@ mod tests {
         assert_eq!(left("open"), ["200-1"]);
         assert_eq!(left("voice"), ["200-2"]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[derive(Debug)]
+    struct Dropped(std::path::PathBuf);
+
+    impl eframe::egui::DroppedFile for Dropped {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|error| error.to_string())
+        }
+    }
+
+    #[test]
+    fn dropped_files_follow_the_ones_already_being_read() {
+        let folder = std::env::temp_dir().join(format!("zirbe-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let path = folder.join("notes.txt");
+        std::fs::write(&path, b"hi").expect("a file");
+        let (earlier, picked) = std::sync::mpsc::channel();
+        let read = read_dropped(vec![std::sync::Arc::new(Dropped(path))], Some(picked));
+        earlier
+            .send(vec![zirbe_store::Outgoing {
+                name: "picked.pdf".into(),
+                bytes: vec![1],
+            }])
+            .expect("the picked files");
+        let files = read.recv().expect("the files");
+        let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+        assert_eq!(names, ["picked.pdf", "notes.txt"]);
+        assert_eq!(files[1].bytes, b"hi");
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

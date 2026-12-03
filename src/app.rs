@@ -3661,11 +3661,8 @@ impl eframe::App for App {
                 Pane::New(composer) => composer.attach(dropped),
                 Pane::Conversation => {
                     if let Some(key) = &self.selected {
-                        self.replying
-                            .entry(key.clone())
-                            .or_default()
-                            .attachments
-                            .extend(dropped);
+                        let state = self.replying.entry(key.clone()).or_default();
+                        state.picking = Some(files::read_dropped(dropped, state.picking.take()));
                     }
                 }
             }

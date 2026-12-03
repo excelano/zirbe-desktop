@@ -139,8 +139,8 @@ impl Composer {
         }
     }
 
-    pub fn attach(&mut self, files: Vec<Outgoing>) {
-        self.attachments.extend(files);
+    pub fn attach(&mut self, dropped: Vec<egui::DroppedFileHandle>) {
+        self.picking = Some(files::read_dropped(dropped, self.picking.take()));
     }
 
     fn has_content(&self) -> bool {
