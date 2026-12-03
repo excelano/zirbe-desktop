@@ -29,11 +29,15 @@ pub struct Check {
     pub cleaned: Option<String>,
 }
 
+/// What the link dialog shows about a link before it opens. A Safe Link or a
+/// Google redirect is judged by the address it leads to, since that is the
+/// site Open Without Tracking goes to.
 pub fn check(href: &str, text: &str) -> Option<Check> {
     let url = Url::parse(href.trim()).ok()?;
-    let host = url.host_str()?.to_string();
+    let destination = unwrapped(&url);
+    let host = destination.host_str()?.to_string();
     let mut warnings = Vec::new();
-    if matches!(url.host(), Some(Host::Ipv4(_) | Host::Ipv6(_))) {
+    if matches!(destination.host(), Some(Host::Ipv4(_) | Host::Ipv6(_))) {
         warnings.push(format!(
             "This link goes to a numeric address, {host}, not a named site."
         ));
@@ -49,9 +53,8 @@ pub fn check(href: &str, text: &str) -> Option<Check> {
     {
         warnings.push(format!("The link reads {named} but goes to {host}."));
     }
-    let cleaned = clean(&url)
-        .map(String::from)
-        .filter(|cleaned| cleaned != url.as_str());
+    let cleaned =
+        Some(String::from(untracked(&destination))).filter(|cleaned| cleaned != url.as_str());
     Some(Check {
         address: url.to_string(),
         host,
@@ -88,8 +91,10 @@ fn same_site(named: &str, host: &str) -> bool {
     host == named || host.ends_with(&format!(".{named}"))
 }
 
-fn clean(url: &Url) -> Option<Url> {
-    let host = url.host_str()?.to_ascii_lowercase();
+/// The address a Safe Link or Google redirect wraps, followed through any
+/// further wrapping, or the link itself.
+fn unwrapped(url: &Url) -> Url {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
     let wrapped = if host.ends_with("safelinks.protection.outlook.com") {
         parameter(url, "url")
     } else if host == "www.google.com" && url.path() == "/url" {
@@ -97,11 +102,13 @@ fn clean(url: &Url) -> Option<Url> {
     } else {
         None
     };
-    if let Some(inner) = wrapped.and_then(|inner| Url::parse(&inner).ok())
-        && matches!(inner.scheme(), "https" | "http")
-    {
-        return clean(&inner).or(Some(inner));
+    match wrapped.and_then(|inner| Url::parse(&inner).ok()) {
+        Some(inner) if matches!(inner.scheme(), "https" | "http") => unwrapped(&inner),
+        _ => url.clone(),
     }
+}
+
+fn untracked(url: &Url) -> Url {
     let kept: Vec<(String, String)> = url
         .query_pairs()
         .filter(|(name, _)| {
@@ -116,7 +123,7 @@ fn clean(url: &Url) -> Option<Url> {
     } else {
         cleaned.query_pairs_mut().clear().extend_pairs(&kept);
     }
-    Some(cleaned)
+    cleaned
 }
 
 fn parameter(url: &Url, name: &str) -> Option<String> {
@@ -207,6 +214,25 @@ mod tests {
         let lookalike = check("https://аpple.com/", "").expect("a link");
         assert_eq!(lookalike.host, "xn--pple-43d.com");
         assert!(lookalike.warnings[0].contains("аpple.com"));
+    }
+
+    #[test]
+    fn a_wrapped_link_is_checked_where_it_leads() {
+        let lookalike = check(
+            "https://www.google.com/url?q=https://xn--pple-43d.com/login",
+            "Sign in",
+        )
+        .expect("a link");
+        assert_eq!(lookalike.host, "xn--pple-43d.com");
+        assert_eq!(lookalike.warnings.len(), 1);
+        assert!(lookalike.warnings[0].contains("аpple.com"));
+        let genuine = check(
+            "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.example.org%2Fdoc&data=x",
+            "example.org",
+        )
+        .expect("a link");
+        assert_eq!(genuine.host, "www.example.org");
+        assert!(genuine.warnings.is_empty(), "{:?}", genuine.warnings);
     }
 
     #[test]
