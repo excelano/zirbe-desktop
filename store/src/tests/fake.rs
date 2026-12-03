@@ -338,7 +338,7 @@ impl Session for FakeSession {
         let mut state = self.state();
         state.attempt("sync", format!("sync {}", mailbox.name))?;
         let folder = state.folder(&mailbox.name)?;
-        let known = mailbox.validate(folder.validity);
+        let earlier = mailbox.validate(folder.validity);
         mailbox
             .messages
             .retain(|uid, _| folder.messages.contains_key(uid));
@@ -357,7 +357,7 @@ impl Session for FakeSession {
                 }
             }
         }
-        Ok(if known { fresh } else { Vec::new() })
+        Ok(earlier.arrivals(mailbox, fresh))
     }
 
     async fn search_into(

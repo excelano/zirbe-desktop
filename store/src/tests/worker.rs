@@ -479,6 +479,30 @@ fn the_first_mail_into_an_empty_inbox_is_an_arrival() {
 }
 
 #[test]
+fn mail_that_arrives_with_a_renumbered_inbox_is_an_arrival() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    assert_eq!(harness.store.arrivals().len(), 0);
+    harness.server.renumber(INBOX);
+    harness
+        .server
+        .deliver(INBOX, &mail("b", "ben@example.org", "Hike", 2, None));
+    harness.store.refresh();
+    harness.settle();
+    let deadline = Instant::now() + WAIT;
+    let mut arrivals = Vec::new();
+    while arrivals.is_empty() && Instant::now() < deadline {
+        arrivals.extend(harness.store.arrivals());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    arrivals.extend(harness.store.arrivals());
+    let subjects: Vec<&str> = arrivals.iter().map(|a| a.subject.as_str()).collect();
+    assert_eq!(subjects, ["Hike"]);
+}
+
+#[test]
 fn searching_the_server_finds_mail_outside_the_fetched_window() {
     let harness = signed_in(|fake| {
         fake.deliver(SPAM, &mail("a", "ana@example.org", "Invoice 114", 1, None));

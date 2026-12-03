@@ -1,7 +1,7 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
@@ -24,18 +24,54 @@ pub(crate) struct Mailbox {
 }
 
 impl Mailbox {
-    /// Takes the server's UIDVALIDITY for this folder, dropping what was cached
-    /// under another, and says whether the folder was synced before under this
-    /// one. Only then can the mail found new in it have arrived since.
-    pub(crate) fn validate(&mut self, validity: u32) -> bool {
-        if validity == self.uid_validity {
-            return validity != 0;
+    pub(crate) fn validate(&mut self, validity: u32) -> Earlier {
+        if validity == self.uid_validity && validity != 0 {
+            return Earlier::Synced;
         }
+        let earlier = if self.uid_validity == 0 {
+            Earlier::Never
+        } else {
+            Earlier::Renumbered(
+                self.messages
+                    .values()
+                    .filter_map(|message| message.message_id.clone())
+                    .collect(),
+            )
+        };
         self.messages.clear();
         self.found.clear();
         self.listed = None;
         self.uid_validity = validity;
-        false
+        earlier
+    }
+}
+
+pub(crate) enum Earlier {
+    Synced,
+    Never,
+    Renumbered(HashSet<String>),
+}
+
+impl Earlier {
+    pub(crate) fn synced(&self) -> bool {
+        matches!(self, Earlier::Synced)
+    }
+
+    pub(crate) fn arrivals(&self, mailbox: &Mailbox, fresh: Vec<u32>) -> Vec<u32> {
+        match self {
+            Earlier::Synced => fresh,
+            Earlier::Never => Vec::new(),
+            Earlier::Renumbered(held) => fresh
+                .into_iter()
+                .filter(|uid| {
+                    mailbox
+                        .messages
+                        .get(uid)
+                        .and_then(|message| message.message_id.as_ref())
+                        .is_some_and(|id| !held.contains(id))
+                })
+                .collect(),
+        }
     }
 }
 

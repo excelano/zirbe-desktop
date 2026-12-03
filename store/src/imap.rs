@@ -330,7 +330,7 @@ impl Session for Connection {
             self.session.select(&mailbox.name).await
         }
         .map_err(failed(host))?;
-        let known = mailbox.validate(selected.uid_validity.unwrap_or(0));
+        let earlier = mailbox.validate(selected.uid_validity.unwrap_or(0));
         if selected.exists == 0 {
             mailbox.messages.clear();
             mailbox.listed = None;
@@ -342,7 +342,7 @@ impl Session for Connection {
             modseq: selected.highest_modseq,
             at: Utc::now().timestamp(),
         };
-        if known && unchanged(mailbox.listed, listing) {
+        if earlier.synced() && unchanged(mailbox.listed, listing) {
             return Ok(Vec::new());
         }
         let first = selected.exists.saturating_sub(WINDOW - 1).max(1);
@@ -412,10 +412,7 @@ impl Session for Connection {
             .await?;
         }
         mailbox.listed = held.is_some().then_some(listing);
-        if !known {
-            return Ok(Vec::new());
-        }
-        Ok(whole.into_iter().chain(large).collect())
+        Ok(earlier.arrivals(mailbox, whole.into_iter().chain(large).collect()))
     }
 
     async fn search_into(
