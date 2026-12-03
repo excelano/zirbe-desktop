@@ -335,7 +335,7 @@ struct Renderer {
 impl Renderer {
     fn new(html: String, images: bool, wake: Sender<Command>, answers: Answers) -> Renderer {
         Renderer {
-            html,
+            html: format!("<!DOCTYPE html>\n{html}"),
             images,
             wake,
             answers,
@@ -984,6 +984,22 @@ mod tests {
              </tr></table><div style=\"display:table\"><div>{lines}</div></div></body></html>"
         );
         assert!(rendered_height(html) > 3000);
+    }
+
+    #[test]
+    fn an_email_that_declares_itself_xhtml_is_read_as_html() {
+        let rules = ".a { color: #123456 } ".repeat(400);
+        let starts = [
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \
+             \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">\n<html>",
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<html>",
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\">",
+        ];
+        for start in starts {
+            let html =
+                format!("{start}<head><style>{rules}</style></head><body><p>Hi</p></body></html>");
+            assert!(rendered_height(html) < 100, "{start}");
+        }
     }
 
     #[test]
