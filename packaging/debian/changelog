@@ -1,3 +1,15 @@
+zirbe (0.20.1) unstable; urgency=medium
+
+  * Show Details on a meeting card only when there is more to read
+  * Offer Join for Teams personal and GoToMeeting meetings
+  * Preview a meeting answer from an alias as yours
+  * Announce mail that arrives as the server renumbers the inbox
+  * Move a blocked sender's mail to Junk once, however often it fails
+  * Leave a signature logo out of a large message's attachments
+  * Open the running Zirbe when it is started a second time
+
+ -- David M. Anderson <david.anderson@excelano.com>  Wed, 02 Dec 2026 23:32:52 -0600
+
 zirbe (0.20.0) unstable; urgency=medium
 
   * Keep the window responsive while a notification is posted
