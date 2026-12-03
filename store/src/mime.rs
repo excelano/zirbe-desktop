@@ -80,7 +80,13 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
             facts.reaction |= !reactions.is_empty();
             facts.parts = others;
             invite = calendar.and_then(|ics| crate::invite::parse(&String::from_utf8_lossy(ics)));
-            (text, attachments.clone(), true, *html, facts)
+            let readable = !text.trim().is_empty();
+            let listed = attachments
+                .iter()
+                .filter(|file| !(readable && file.embedded))
+                .cloned()
+                .collect();
+            (text, listed, true, *html, facts)
         }
     };
     let date = headers
@@ -192,13 +198,21 @@ pub(crate) fn has_html(structure: &BodyStructure<'_>) -> bool {
 }
 
 pub(crate) fn listed_files(structure: &BodyStructure<'_>) -> Vec<Listed> {
-    let common = match structure {
-        BodyStructure::Multipart { bodies, .. } => {
-            return bodies.iter().flat_map(listed_files).collect();
+    files_in(structure, false)
+}
+
+fn files_in(structure: &BodyStructure<'_>, beside_html: bool) -> Vec<Listed> {
+    let (common, other) = match structure {
+        BodyStructure::Multipart { common, bodies, .. } => {
+            let related = common.ty.subtype.eq_ignore_ascii_case("related") && has_html(structure);
+            return bodies
+                .iter()
+                .flat_map(|body| files_in(body, beside_html || related))
+                .collect();
         }
-        BodyStructure::Basic { common, .. }
-        | BodyStructure::Text { common, .. }
-        | BodyStructure::Message { common, .. } => common,
+        BodyStructure::Basic { common, other, .. }
+        | BodyStructure::Text { common, other, .. }
+        | BodyStructure::Message { common, other, .. } => (common, other),
     };
     let disposition = common.disposition.as_ref();
     let attached =
@@ -211,6 +225,7 @@ pub(crate) fn listed_files(structure: &BodyStructure<'_>) -> Vec<Listed> {
         vec![Listed {
             calendar: content::is_calendar_file(&mime_of(common), &name),
             name,
+            embedded: beside_html && other.id.is_some() && !attached,
         }]
     } else {
         Vec::new()
@@ -482,6 +497,7 @@ Content-Type: text/html; charset=utf-8\r\n\
                 attachments: vec![Listed {
                     name: "beach.jpg".into(),
                     calendar: false,
+                    embedded: false,
                 }],
                 html: false,
                 parts: Vec::new(),
@@ -717,6 +733,10 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
     }
 
     fn first_part(structure: &BodyStructure<'static>) -> Message {
+        first_part_reading(structure, b"Hello there.")
+    }
+
+    fn first_part_reading(structure: &BodyStructure<'static>, data: &'static [u8]) -> Message {
         let header = b"From: a@example.com\r\nSubject: Big\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
         parse(&Fetched {
             mailbox: "INBOX",
@@ -725,7 +745,7 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
             header,
             body: Body::FirstPart {
                 mime: Some(b"Content-Type: text/plain; charset=utf-8\r\n\r\n"),
-                data: b"Hello there.",
+                data,
                 attachments: listed_files(structure),
                 html: has_html(structure),
                 parts: parts_of(structure),
@@ -755,6 +775,51 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
                 ),
             ],
         )
+    }
+
+    fn outlook_with_a_large_file() -> BodyStructure<'static> {
+        let html = leaf(
+            "TEXT",
+            "HTML",
+            &[],
+            None,
+            None,
+            ContentEncoding::SevenBit,
+            40,
+        );
+        let logo = leaf(
+            "IMAGE",
+            "PNG",
+            &[("name", "image001.png")],
+            Some("inline"),
+            Some("<image001.png@01DB>"),
+            ContentEncoding::Base64,
+            4000,
+        );
+        let report = leaf(
+            "APPLICATION",
+            "PDF",
+            &[("name", "report.pdf")],
+            Some("attachment"),
+            None,
+            ContentEncoding::Base64,
+            3_000_000,
+        );
+        let alternative = multipart("ALTERNATIVE", &[], vec![body_text(), html]);
+        let related = multipart("RELATED", &[], vec![alternative, logo]);
+        multipart("MIXED", &[], vec![related, report])
+    }
+
+    #[test]
+    fn a_large_message_leaves_its_signature_logo_out_of_the_files() {
+        let message = first_part(&outlook_with_a_large_file());
+        assert_eq!(message.attachments, ["report.pdf"]);
+    }
+
+    #[test]
+    fn a_large_message_with_no_text_still_lists_its_picture() {
+        let message = first_part_reading(&outlook_with_a_large_file(), b"");
+        assert_eq!(message.attachments, ["image001.png", "report.pdf"]);
     }
 
     #[test]
