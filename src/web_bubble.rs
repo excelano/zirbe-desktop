@@ -44,7 +44,7 @@ pub struct WebBubble {
     pub as_text: bool,
     pub chosen: bool,
     pub events: Vec<Event>,
-    scrolled: bool,
+    pub scrolled: bool,
 }
 
 pub struct Look<'a> {

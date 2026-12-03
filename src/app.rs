@@ -1208,6 +1208,11 @@ impl App {
             && self.picked.len() < 2
         {
             self.reading = None;
+            if let Some(web) = &self.web {
+                let mut web = web.borrow_mut();
+                web.maximized = false;
+                web.scrolled = true;
+            }
             self.find = Some(Find {
                 conversation: key.clone(),
                 query: String::new(),
@@ -2806,7 +2811,9 @@ impl App {
                 .settings
                 .images_for(message.from.as_ref().map(|from| from.address.as_str()));
             let reply = self.source.mail().email(&conversation.account, message);
-            std::cell::RefCell::new(WebBubble::new(conversation, message.clone(), images, reply))
+            let mut web = WebBubble::new(conversation, message.clone(), images, reply);
+            web.scrolled = self.find.is_some();
+            std::cell::RefCell::new(web)
         });
     }
 
@@ -4468,6 +4475,24 @@ mod tests {
             .borrow_mut()
             .maximized = true;
         (app, ctx)
+    }
+
+    #[test]
+    fn find_restores_a_maximized_web_bubble_and_keeps_its_scroll_away() {
+        let (mut app, ctx) = maximized_app();
+        pane_frame(&mut app, &ctx);
+        app.open_find();
+        let web = app.web.as_ref().expect("a web bubble").borrow();
+        assert!(!web.maximized);
+        assert!(web.scrolled);
+    }
+
+    #[test]
+    fn a_web_bubble_placed_while_finding_leaves_the_scroll_to_find() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        app.open_find();
+        app.place_web_bubble(&conversation);
+        assert!(app.web.as_ref().expect("a web bubble").borrow().scrolled);
     }
 
     #[test]
