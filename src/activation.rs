@@ -68,6 +68,17 @@ pub fn release() {
     });
 }
 
+pub fn activate(token: &str) {
+    SLOT.with_borrow_mut(|slot| {
+        if let Slot::Ready(activation) = slot {
+            activation
+                .activation
+                .activate(token.into(), &activation.surface);
+            let _ = activation.queue.flush();
+        }
+    });
+}
+
 pub fn open(path: &Path) -> io::Result<()> {
     let token = SLOT.with_borrow_mut(|slot| match slot {
         Slot::Ready(activation) => activation.token(),

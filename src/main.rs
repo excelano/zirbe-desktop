@@ -16,6 +16,7 @@ mod demo;
 mod files;
 mod filter;
 mod held;
+mod instance;
 mod link;
 mod list;
 mod media;
@@ -61,8 +62,16 @@ fn visuals(dark: bool, palette: &Palette) -> Visuals {
 }
 
 fn main() -> eframe::Result {
-    files::clear();
     let demo = std::env::args().any(|argument| argument == "--demo");
+    let instance = if demo {
+        None
+    } else {
+        let Some(instance) = instance::claim(&paths::cache_dir()) else {
+            return Ok(());
+        };
+        Some(instance)
+    };
+    files::clear();
     let dark = system::dark().unwrap_or(false);
     let palette = if dark { palette::DARK } else { palette::LIGHT };
     let clock = system::clock();
@@ -99,8 +108,9 @@ fn main() -> eframe::Result {
                     move || ctx.request_repaint(),
                 ))
             };
+            let instance = instance.map(|instance| instance.listen(&cc.egui_ctx));
             #[allow(unused_mut)]
-            let mut app = App::new(source, palette, clock);
+            let mut app = App::new(source, palette, clock, instance);
             #[cfg(feature = "screenshot")]
             if let Some(opening) = screenshot::Screenshot::opening() {
                 app.open_for_screenshot(&opening);

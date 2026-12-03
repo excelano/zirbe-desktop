@@ -25,6 +25,7 @@ use crate::demo::Demo;
 use crate::files;
 use crate::filter::Filter;
 use crate::held::Held;
+use crate::instance::Instance;
 use crate::link;
 use crate::list;
 use crate::media;
@@ -309,6 +310,7 @@ pub struct App {
     confirm_empty: Option<Emptying>,
     confirm_sweep: Option<(Person, Vec<Conversation>)>,
     notifier: Option<Notifier>,
+    instance: Option<Instance>,
     query: String,
     matches: Option<(String, usize, BTreeSet<String>)>,
     server_search: Option<ServerSearch>,
@@ -345,7 +347,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(source: Source, palette: Palette, clock: Clock) -> App {
+    pub fn new(source: Source, palette: Palette, clock: Clock, instance: Option<Instance>) -> App {
         App {
             source,
             palette,
@@ -372,6 +374,7 @@ impl App {
             confirm_empty: None,
             confirm_sweep: None,
             notifier: None,
+            instance,
             query: String::new(),
             matches: None,
             server_search: None,
@@ -1069,6 +1072,20 @@ impl App {
             self.selected = Some(conversation.key.clone());
             self.picked.clear();
         }
+    }
+
+    fn raise(&mut self, ctx: &egui::Context) {
+        let Some(token) = self.instance.as_ref().and_then(Instance::raised) else {
+            return;
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        #[cfg(target_os = "linux")]
+        if let Some(token) = token {
+            crate::activation::activate(&token);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = token;
     }
 
     fn search_field(&mut self, ui: &mut Ui) {
@@ -3631,6 +3648,7 @@ impl eframe::App for App {
         if let Some(title) = self.screenshot_opening.take() {
             self.open_for_screenshot(&title);
         }
+        self.raise(&ctx);
         self.shortcuts(&ctx);
         self.poll_sending(&ctx);
         self.poll_fetching(&ctx);
@@ -3969,6 +3987,7 @@ mod tests {
             Source::Demo(Demo::new()),
             palette::LIGHT,
             Clock::TwentyFourHour,
+            None,
         )
     }
 

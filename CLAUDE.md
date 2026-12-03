@@ -52,7 +52,9 @@ drawn from the synced mail and `contacts.rs` the desktop address book
 (Evolution Data Server over the session bus: names and addresses for
 suggestions, photos for avatars from the card or a local file and never a URL,
 checked each minute and reread when a book's revision changes), `notify.rs` new-mail notifications
-and the launcher's unread count over the session bus, `signin.rs` the account form,
+and the launcher's unread count over the session bus, `instance.rs` the one
+Zirbe per profile (a lock in the cache folder; a second launch asks the
+running one over the session bus to raise its window and exits), `signin.rs` the account form,
 `audio.rs` the audio player in a bubble (rodio), `media.rs` which attachments
 are audio or video and a video's first frame through ffmpeg, `voice.rs`
 recording a voice message and preparing it to send, `transcribe.rs` running
