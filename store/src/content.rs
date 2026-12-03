@@ -1,13 +1,68 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use mail_parser::{MessagePart, PartRole};
+use std::borrow::Cow;
+
+use mail_parser::decoders::html::{html_to_text, text_to_html};
+use mail_parser::{MessagePart, PartKind, PartRole};
 
 use crate::kinds::{self, Facts, Part};
 use crate::model::{Invite, List, Original, Outgoing};
 
+/// Labels that UTF-8 is sent under by mistake. Text in these charsets almost
+/// never happens to form valid UTF-8 with anything beyond ASCII in it.
+const MISTAKEN_FOR_UTF8: &[&str] = &[
+    "us-ascii",
+    "ascii",
+    "iso-8859-1",
+    "latin1",
+    "iso-8859-15",
+    "windows-1252",
+    "cp1252",
+];
+
+/// A text part's text, read as UTF-8 when its label is ASCII or Latin-1 but
+/// its bytes are valid UTF-8 beyond ASCII.
+pub(crate) fn part_text<'m>(part: &MessagePart<'m>) -> Option<Cow<'m, str>> {
+    let text = part.text()?;
+    let label = part
+        .content_type()
+        .and_then(|kind| kind.attribute("charset"))
+        .unwrap_or("us-ascii")
+        .trim()
+        .to_ascii_lowercase();
+    if !MISTAKEN_FOR_UTF8.contains(&label.as_str()) {
+        return Some(text);
+    }
+    let bytes = part.decoded();
+    if bytes.is_ascii() {
+        return Some(text);
+    }
+    Some(String::from_utf8(bytes.into_owned()).map_or(text, Cow::Owned))
+}
+
+/// The first part of the text body as text, as `Message::body_text` gives it.
+pub(crate) fn body_text(message: &mail_parser::Message<'_>) -> Option<String> {
+    let part = message.text_body().next()?;
+    match part.kind() {
+        PartKind::Text => part_text(&part).map(Cow::into_owned),
+        PartKind::Html => part_text(&part).map(|html| html_to_text(&html)),
+        _ => None,
+    }
+}
+
+/// The first part of the HTML body as HTML, as `Message::body_html` gives it.
+pub(crate) fn body_html(message: &mail_parser::Message<'_>) -> Option<String> {
+    let part = message.html_body().next()?;
+    match part.kind() {
+        PartKind::Html => part_text(&part).map(Cow::into_owned),
+        PartKind::Text => part_text(&part).map(|text| text_to_html(&text)),
+        _ => None,
+    }
+}
+
 pub(crate) fn text_of(message: &mail_parser::Message<'_>) -> String {
-    if let Some(text) = message.body_text(0)
+    if let Some(text) = body_text(message)
         && !text.trim().is_empty()
         && !message
             .text_body()
@@ -15,13 +70,13 @@ pub(crate) fn text_of(message: &mail_parser::Message<'_>) -> String {
             .is_some_and(|part| part.is_content_type("text", "html"))
     {
         if !markup(&text) {
-            return text.into_owned();
+            return text;
         }
         if !has_html(message) {
             return from_html(&text);
         }
     }
-    if let Some(html) = message.body_html(0) {
+    if let Some(html) = body_html(message) {
         return from_html(&html);
     }
     String::new()
@@ -371,7 +426,7 @@ fn starts_quote(lines: &[&str], index: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{attachment, folds_quote, listed_files, reply_part};
+    use super::{attachment, folds_quote, listed_files, reply_part, text_of};
 
     const WITH_FILES: &[u8] = b"From: a@example.com\r\nSubject: Files\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nTwo files.\r\n--x\r\nContent-Type: text/plain; name=notes.txt\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nfirst\r\n--x\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=data.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--x--\r\n";
 
@@ -380,6 +435,20 @@ mod tests {
             .into_iter()
             .map(|file| file.name)
             .collect()
+    }
+
+    #[test]
+    fn utf8_labelled_as_windows_1252_reads_as_utf8() {
+        let mislabelled = b"From: a@example.com\r\nSubject: Statement\r\nContent-Type: text/html; charset=windows-1252\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>That=E2=80=99s the difference</p>\r\n";
+        let message = mail_parser::MessageParser::default()
+            .parse(mislabelled)
+            .expect("a message");
+        assert_eq!(text_of(&message).trim(), "That\u{2019}s the difference");
+        let genuine = b"From: a@example.com\r\nSubject: Statement\r\nContent-Type: text/plain; charset=windows-1252\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nThat=92s the difference\r\n";
+        let message = mail_parser::MessageParser::default()
+            .parse(genuine)
+            .expect("a message");
+        assert_eq!(text_of(&message).trim(), "That\u{2019}s the difference");
     }
 
     #[test]

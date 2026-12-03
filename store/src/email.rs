@@ -10,10 +10,10 @@ pub(crate) fn document(raw: &[u8]) -> Option<String> {
     let html = message
         .html_body()
         .filter(|part| part.is_content_type("text", "html"))
-        .filter_map(|part| part.text())
+        .filter_map(|part| crate::content::part_text(&part))
         .collect::<Vec<_>>();
     if html.is_empty() {
-        let text = message.body_text(0).unwrap_or_default();
+        let text = crate::content::body_text(&message).unwrap_or_default();
         return Some(format!(
             "<pre style=\"white-space: pre-wrap; font: 15px sans-serif\">{}</pre>",
             escape(&text)
@@ -108,6 +108,13 @@ mod tests {
             html.contains("src=\"data:image/jpeg;base64,/9j/4AAQ\""),
             "{html}"
         );
+    }
+
+    #[test]
+    fn reads_utf8_labelled_as_windows_1252_as_utf8() {
+        let raw = b"From: a@example.com\r\nSubject: Statement\r\nContent-Type: text/html; charset=windows-1252\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>That=E2=80=99s the difference</p>\r\n";
+        let html = document(raw).expect("a document");
+        assert!(html.contains("That\u{2019}s"), "{html}");
     }
 
     #[test]
