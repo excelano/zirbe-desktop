@@ -1,3 +1,14 @@
+zirbe (0.21.1) unstable; urgency=medium
+
+  * Show your own web bubble's chips in its own colour and offer no trust for your address
+  * Open only designed HTML email in a web bubble
+  * Download emails beside the sync and keep them for the session
+  * Hold a web bubble's place while its email downloads
+  * Switch a web bubble to Chat View, and open Web View in the bubble
+  * Open HTML email in a web bubble by default
+
+ -- David M. Anderson <david.anderson@excelano.com>  Thu, 03 Dec 2026 11:52:18 -0600
+
 zirbe (0.21.0) unstable; urgency=medium
 
   * Show a message's text while its email downloads or if it fails
