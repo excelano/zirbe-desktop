@@ -488,20 +488,33 @@ fn content_height(document: &BaseDocument) -> f32 {
 }
 
 fn content_width(document: &BaseDocument) -> f32 {
-    let layout = document.root_element().final_layout();
+    let right = |id: NodeId| {
+        document
+            .get_client_bounding_rect(id)
+            .map(|rect| (rect.x + rect.width) as f32)
+    };
+    let clips = |id: NodeId| {
+        document
+            .get_node(id)
+            .is_some_and(|node| node.primary_styles().is_some())
+            && document.resolved_style_value(id, "overflow-x") != "visible"
+    };
     let elements = document
         .tree()
         .iter()
         .filter(|(_, node)| node.data.downcast_element().is_some())
-        .filter_map(|(id, _)| document.get_client_bounding_rect(id))
-        .map(|rect| (rect.x + rect.width) as f32);
-    elements.fold(
-        layout
-            .size
-            .width
-            .max(layout.scrollable_overflow_rect.right()),
-        f32::max,
-    )
+        .filter_map(|(id, node)| {
+            let mut edge = right(id)?;
+            let mut at = node.parent;
+            while let Some(parent) = at {
+                if clips(parent) {
+                    edge = right(parent).map_or(edge, |clip| edge.min(clip));
+                }
+                at = document.get_node(parent).and_then(|node| node.parent);
+            }
+            Some(edge)
+        });
+    elements.fold(document.root_element().final_layout().size.width, f32::max)
 }
 
 fn followable(href: &str) -> Option<String> {
@@ -966,6 +979,15 @@ mod tests {
         let width =
             natural("<table width=600 style=\"width:600px\"><tr><td>Statement</td></tr></table>");
         assert!((598.0..=602.0).contains(&width), "{width}");
+    }
+
+    #[test]
+    fn content_clipped_by_its_box_is_not_measured() {
+        let width = natural(
+            "<div style=\"width:300px;overflow:hidden\">\
+             <div style=\"width:2000px\">a carousel strip</div></div>",
+        );
+        assert!(width <= PROBE + 1.0, "{width}");
     }
 
     #[test]
