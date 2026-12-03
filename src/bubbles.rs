@@ -316,7 +316,7 @@ pub fn show(
                 me,
                 palette,
             };
-            let chosen = invitation(ui, message, &around, Some(details));
+            let chosen = invitation(ui, message, &around, folds_more(message).then_some(details));
             let shape = Rect::from_min_max(row.min, pos2(row.max.x, ui.cursor().top()));
             let open = ui
                 .data(|data| data.get_temp::<bool>(details))
@@ -717,12 +717,14 @@ pub fn meeting_line(message: &Message, mine: bool) -> Option<String> {
 }
 
 fn is_bare(message: &Message) -> bool {
-    message.invite.is_some()
-        && message.text.trim().is_empty()
-        && message.transcript.is_none()
-        && !message.html
-        && !message.partial
-        && message.shown_attachments().is_empty()
+    message.invite.is_some() && !folds_more(message) && message.shown_attachments().is_empty()
+}
+
+fn folds_more(message: &Message) -> bool {
+    !message.text.trim().is_empty()
+        || message.transcript.is_some()
+        || message.html
+        || message.partial
 }
 
 fn is_answer(message: &Message) -> bool {
@@ -1248,4 +1250,56 @@ fn bubble(
         top += CHIP + CHIP_GAP;
     }
     (chosen, shape)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use zirbe_store::{Invite, Message};
+
+    use super::folds_more;
+
+    fn invitation(text: &str) -> Message {
+        Message {
+            mailbox: "INBOX".into(),
+            uid: 1,
+            message_id: None,
+            in_reply_to: None,
+            references: Vec::new(),
+            from: None,
+            to: Vec::new(),
+            cc: Vec::new(),
+            reply_to: Vec::new(),
+            subject: "Lunch".into(),
+            date: Utc::now(),
+            text: text.into(),
+            quoted: false,
+            transcript: None,
+            attachments: vec!["invite.ics".into()],
+            calendar_files: vec![0],
+            seen: true,
+            partial: false,
+            html: false,
+            list: false,
+            mailing_list: None,
+            flagged: false,
+            reaction: None,
+            invite: Some(Invite::default()),
+            waiting: false,
+            card: None,
+            in_drafts: false,
+            kinds: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_card_offers_details_only_when_there_is_more_to_read() {
+        assert!(!folds_more(&invitation("  ")));
+        assert!(folds_more(&invitation("Bring the slides.")));
+        let formatted = Message {
+            html: true,
+            ..invitation("")
+        };
+        assert!(folds_more(&formatted));
+    }
 }
