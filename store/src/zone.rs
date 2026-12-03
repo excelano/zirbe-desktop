@@ -21,6 +21,7 @@ struct Rule {
     month: u32,
     ordinal: i32,
     weekday: Weekday,
+    month_days: Vec<i32>,
     until: Option<NaiveDateTime>,
 }
 
@@ -49,7 +50,32 @@ impl Observance {
 }
 
 impl Rule {
+    /// The day the rule falls on in `year`. With BYMONTHDAY, the older way to
+    /// write "the second Sunday", it is the first of those days that falls on
+    /// the weekday; counted from the month's end when negative.
     fn day_in(&self, year: i32) -> Option<NaiveDate> {
+        if !self.month_days.is_empty() {
+            let first = NaiveDate::from_ymd_opt(year, self.month, 1)?;
+            let length = first
+                .checked_add_months(chrono::Months::new(1))
+                .and_then(|next| next.pred_opt())?
+                .day();
+            let mut days: Vec<u32> = self
+                .month_days
+                .iter()
+                .filter_map(|&day| match day {
+                    1.. => u32::try_from(day).ok(),
+                    ..0 => u32::try_from(i64::from(length) + i64::from(day) + 1).ok(),
+                    0 => None,
+                })
+                .filter(|day| (1..=length).contains(day))
+                .collect();
+            days.sort_unstable();
+            return days
+                .into_iter()
+                .filter_map(|day| NaiveDate::from_ymd_opt(year, self.month, day))
+                .find(|date| date.weekday() == self.weekday);
+        }
         if self.ordinal > 0 {
             let first = NaiveDate::from_ymd_opt(year, self.month, 1)?;
             let ahead = (self.weekday.num_days_from_monday() + 7
@@ -76,6 +102,7 @@ impl Rule {
 
     fn parse(value: &str) -> Option<Rule> {
         let mut month = None;
+        let mut month_days = Vec::new();
         let mut by_day = None;
         let mut until = None;
         for part in value.split(';') {
@@ -85,6 +112,9 @@ impl Rule {
             match pair {
                 ("BYMONTH", number) => month = number.parse().ok(),
                 ("BYDAY", day) => by_day = Some(day),
+                ("BYMONTHDAY", days) => {
+                    month_days = days.split(',').filter_map(|day| day.parse().ok()).collect();
+                }
                 ("UNTIL", end) => {
                     until = parse_wall(end.trim_end_matches('Z')).or_else(|| {
                         NaiveDate::parse_from_str(end, "%Y%m%d")
@@ -116,6 +146,7 @@ impl Rule {
                 "SU" => Weekday::Sun,
                 _ => return None,
             },
+            month_days,
             until,
         })
     }
@@ -472,6 +503,16 @@ END:VTIMEZONE",
             zoned("20261202T130000", "america/chicago"),
             Some(utc("2026-12-02T19:00"))
         );
+    }
+
+    #[test]
+    fn a_rule_with_month_days_picks_the_weekday_among_them() {
+        let second =
+            Rule::parse("FREQ=YEARLY;BYMONTH=3;BYDAY=SU;BYMONTHDAY=8,9,10,11,12,13,14").unwrap();
+        assert_eq!(second.day_in(2026), NaiveDate::from_ymd_opt(2026, 3, 8));
+        let last =
+            Rule::parse("FREQ=YEARLY;BYMONTH=10;BYDAY=SU;BYMONTHDAY=-7,-6,-5,-4,-3,-2,-1").unwrap();
+        assert_eq!(last.day_in(2026), NaiveDate::from_ymd_opt(2026, 10, 25));
     }
 
     #[test]
