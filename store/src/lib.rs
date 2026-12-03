@@ -92,12 +92,34 @@ async fn apply<S: Session>(
                             create: false,
                         };
                     }
-                    connection.move_to(host, mailbox, uids, to).await
+                    move_messages(connection, host, mailbox, uids, to, || {
+                        data.owed.changes[0].action = Action::Delete;
+                    })
+                    .await
                 }
                 Err(error) => Err(error),
             }
         }
     }
+}
+
+/// Moves messages to another folder. A server without MOVE takes a copy and
+/// then deletes the originals; `copied` runs between the two, so a caller can
+/// record that only the delete is left if it fails.
+async fn move_messages<S: Session>(
+    connection: &mut S,
+    host: &str,
+    mailbox: &str,
+    uids: &[u32],
+    to: &str,
+    copied: impl FnOnce(),
+) -> Result<(), String> {
+    if connection.can_move(host).await? {
+        return connection.move_to(host, mailbox, uids, to).await;
+    }
+    connection.copy_to(host, mailbox, uids, to).await?;
+    copied();
+    connection.delete(host, mailbox, uids).await
 }
 
 fn megabytes(bytes: u64) -> String {
@@ -1185,7 +1207,7 @@ impl<S: Server> Worker<S> {
                         .map(|(uid, _)| *uid)
                         .collect();
                 if !unwanted.is_empty() {
-                    connection.move_to(&host, INBOX, &unwanted, &junk).await?;
+                    move_messages(&mut connection, &host, INBOX, &unwanted, &junk, || {}).await?;
                     for uid in &unwanted {
                         data.inbox.messages.remove(uid);
                     }

@@ -84,7 +84,15 @@ pub(crate) trait Session: Sized + Send {
         flag: &str,
         on: bool,
     ) -> impl Future<Output = Result<(), String>> + Send;
+    fn can_move(&mut self, host: &str) -> impl Future<Output = Result<bool, String>> + Send;
     fn move_to(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+        uids: &[u32],
+        destination: &str,
+    ) -> impl Future<Output = Result<(), String>> + Send;
+    fn copy_to(
         &mut self,
         host: &str,
         mailbox: &str,

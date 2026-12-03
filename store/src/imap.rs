@@ -571,21 +571,32 @@ impl Session for Connection {
             return Ok(());
         }
         self.session.select(mailbox).await.map_err(failed(host))?;
+        self.session
+            .uid_mv(uid_set(uids), destination)
+            .await
+            .map_err(failed(host))
+    }
+
+    async fn can_move(&mut self, host: &str) -> Result<bool, String> {
         let capabilities = self.session.capabilities().await.map_err(failed(host))?;
-        if capabilities.has_str("MOVE") {
-            return self
-                .session
-                .uid_mv(uid_set(uids), destination)
-                .await
-                .map_err(failed(host));
+        Ok(capabilities.has_str("MOVE"))
+    }
+
+    async fn copy_to(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+        uids: &[u32],
+        destination: &str,
+    ) -> Result<(), String> {
+        if uids.is_empty() {
+            return Ok(());
         }
+        self.session.select(mailbox).await.map_err(failed(host))?;
         self.session
             .uid_copy(uid_set(uids), destination)
             .await
-            .map_err(failed(host))?;
-        self.store(host, &uid_set(uids), "+FLAGS.SILENT (\\Deleted)")
-            .await?;
-        self.expunge(host, &uid_set(uids)).await
+            .map_err(failed(host))
     }
 
     async fn delete(&mut self, host: &str, mailbox: &str, uids: &[u32]) -> Result<(), String> {

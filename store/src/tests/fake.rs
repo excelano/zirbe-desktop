@@ -20,6 +20,7 @@ pub(crate) const DRAFTS: &str = "INBOX.Drafts";
 pub(crate) const TRASH: &str = "INBOX.Trash";
 pub(crate) const SPAM: &str = "INBOX.spam";
 
+#[derive(Clone)]
 pub(crate) struct Stored {
     pub raw: Vec<u8>,
     pub seen: bool,
@@ -68,6 +69,7 @@ pub(crate) struct State {
     pub files_sent: bool,
     pub size_limit: Option<u64>,
     pub keyring: BTreeMap<String, String>,
+    pub without_move: bool,
 }
 
 impl State {
@@ -182,6 +184,10 @@ impl Fake {
             .get(folder)
             .map(|folder| folder.messages.keys().copied().collect())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn offer_move(&self, offered: bool) {
+        self.state().without_move = !offered;
     }
 
     pub(crate) fn fail(&self, operation: &'static str, on: bool) {
@@ -447,6 +453,28 @@ impl Session for FakeSession {
                 if let Some(copy) = target.messages.get_mut(&moved) {
                     copy.flagged = stored.flagged;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    async fn can_move(&mut self, _host: &str) -> Result<bool, String> {
+        Ok(!self.state().without_move)
+    }
+
+    async fn copy_to(
+        &mut self,
+        _host: &str,
+        mailbox: &str,
+        uids: &[u32],
+        destination: &str,
+    ) -> Result<(), String> {
+        let mut state = self.state();
+        state.attempt("copy", format!("copy {mailbox} {uids:?} -> {destination}"))?;
+        state.folder(destination)?;
+        for uid in uids {
+            if let Some(stored) = state.folder(mailbox)?.messages.get(uid).cloned() {
+                state.folder(destination)?.add(stored.raw, stored.seen);
             }
         }
         Ok(())

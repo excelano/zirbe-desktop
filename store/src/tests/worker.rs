@@ -534,6 +534,35 @@ fn unread_mail_trashed_while_the_server_refuses_is_not_announced_again() {
 }
 
 #[test]
+fn a_move_without_move_is_copied_once_however_often_the_delete_fails() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+        fake.deliver(INBOX, &mail("b", "ben@example.org", "Hike", 2, None));
+    });
+    let lunch = harness
+        .held(&Scope::AllInboxes)
+        .into_iter()
+        .find(|c| c.title == "Lunch")
+        .expect("the lunch conversation");
+    harness.server.offer_move(false);
+    harness.server.fail("delete", true);
+    harness
+        .store
+        .change(&[lunch], &Scope::AllInboxes, Change::Trash);
+    harness.settle();
+    for _ in 0..2 {
+        harness.store.refresh();
+        harness.settle();
+    }
+    harness.server.fail("delete", false);
+    harness.store.refresh();
+    harness.settle();
+    assert_eq!(harness.server.uids(INBOX), [2]);
+    assert_eq!(harness.server.uids(TRASH).len(), 1);
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Hike"]);
+}
+
+#[test]
 fn a_message_that_cannot_go_yet_waits_and_goes_once_the_server_answers() {
     let harness = signed_in(|_| {});
     harness.server.fail("send", true);
