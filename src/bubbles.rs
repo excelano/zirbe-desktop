@@ -1122,7 +1122,13 @@ fn web_bubble_in(
     );
     let look = Look {
         fill,
+        text: if mine {
+            palette.on_accent
+        } else {
+            palette.text
+        },
         tone,
+        mine,
         palette,
         settings: style.settings,
     };

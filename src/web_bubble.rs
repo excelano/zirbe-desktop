@@ -49,7 +49,9 @@ pub struct WebBubble {
 
 pub struct Look<'a> {
     pub fill: Color32,
+    pub text: Color32,
     pub tone: Color32,
+    pub mine: bool,
     pub palette: &'a Palette,
     pub settings: &'a Settings,
 }
@@ -129,13 +131,7 @@ impl WebBubble {
             if ui.add(control(label)).on_hover_text(hint).clicked() {
                 self.events.push(Event::ToggleImages);
             }
-            if let Some(sender) = self
-                .message
-                .from
-                .as_ref()
-                .map(|from| from.address.to_lowercase())
-                .filter(|sender| !look.settings.trusts(sender))
-            {
+            if let Some(sender) = sender_to_trust(&self.message, look.mine, look.settings) {
                 let domain = sender
                     .rsplit_once('@')
                     .map(|(_, domain)| domain.to_string())
@@ -168,7 +164,7 @@ impl WebBubble {
         if !files.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for (index, name) in files {
-                    let chip = ui.add(bubbles::attachment_button(name, look.palette.text));
+                    let chip = ui.add(bubbles::attachment_button(name, look.text));
                     if let Some(choice) = bubbles::attachment_choice(&chip, index) {
                         self.events.push(Event::Attachment(choice));
                     }
@@ -213,6 +209,15 @@ impl WebBubble {
             self.events.push(Event::Read);
         }
     }
+}
+
+fn sender_to_trust(message: &Message, mine: bool, settings: &Settings) -> Option<String> {
+    message
+        .from
+        .as_ref()
+        .filter(|_| !mine)
+        .map(|from| from.address.to_lowercase())
+        .filter(|sender| !settings.trusts(sender))
 }
 
 pub fn draw(ui: &mut Ui, bubble: &mut WebBubble, room: f32, cap: f32, look: &Look<'_>) {
@@ -288,4 +293,37 @@ pub fn draw_maximized(ui: &mut Ui, bubble: &mut WebBubble, look: &Look<'_>) {
         bubble.events.push(Event::Link(link));
     }
     bubble.after_drawing(ui, ready);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sender_to_trust;
+    use crate::settings::Settings;
+    use zirbe_store::{Message, Person};
+
+    fn from(address: &str) -> Message {
+        Message {
+            from: Some(Person {
+                name: None,
+                address: address.into(),
+            }),
+            ..serde_json::from_str(
+                r#"{"mailbox":"INBOX","uid":1,"message_id":null,"in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"","date":"2026-12-03T12:00:00Z","text":"","attachments":[],"seen":true,"partial":false}"#,
+            )
+            .expect("a message")
+        }
+    }
+
+    #[test]
+    fn your_own_message_offers_no_trust_for_your_address() {
+        let settings = Settings::default();
+        assert_eq!(
+            sender_to_trust(&from("me@example.org"), true, &settings),
+            None
+        );
+        assert_eq!(
+            sender_to_trust(&from("News@Example.com"), false, &settings),
+            Some("news@example.com".into())
+        );
+    }
 }

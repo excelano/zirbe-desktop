@@ -2431,7 +2431,13 @@ impl App {
         if let Some(web) = self.web.as_ref().filter(|web| web.borrow().maximized) {
             let look = web_bubble::Look {
                 fill: palette.received,
+                text: palette.text,
                 tone: palette.secondary,
+                mine: web.borrow().message.from.as_ref().is_none_or(|from| {
+                    account
+                        .as_ref()
+                        .is_some_and(|account| account.owns(&from.address))
+                }),
                 palette: &palette,
                 settings: &self.settings,
             };
