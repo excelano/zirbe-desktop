@@ -1,3 +1,9 @@
+zirbe (0.21.3) unstable; urgency=medium
+
+  * Stop an email whose content overshoots its layout from rendering forever
+
+ -- David M. Anderson <david.anderson@excelano.com>  Thu, 03 Dec 2026 14:52:52 -0600
+
 zirbe (0.21.2) unstable; urgency=medium
 
   * Measure clipped and overflowing email content correctly, in one pass
