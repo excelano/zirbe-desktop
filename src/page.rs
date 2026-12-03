@@ -196,7 +196,7 @@ impl Page {
                 .into_iter()
                 .enumerate()
                 .map(|(index, image)| {
-                    let height = image.size[1] as f32 / points;
+                    let height = image.size[1] as f32;
                     let texture = ctx.load_texture(
                         format!("email tile {index}"),
                         image,
@@ -233,23 +233,26 @@ impl Page {
         }
 
         let (pixels, shown_scale) = self.shown.unwrap_or((wanted.0, scale));
-        let tall = self.height as f32 / points;
+        let per_pixel = fit.layout * fit.zoom / pixels.max(1) as f32;
+        let tall = self.height as f32 * per_pixel;
         let height = cap.map_or(tall, |cap| tall.min(cap));
         let (rect, response) =
-            ui.allocate_exact_size(vec2(pixels as f32 / points, height), Sense::click());
+            ui.allocate_exact_size(vec2(pixels as f32 * per_pixel, height), Sense::click());
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::WHITE);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         for (texture, top) in &self.tiles {
-            let spot =
-                Rect::from_min_size(rect.min + vec2(0.0, *top), texture.size_vec2() / points);
+            let spot = Rect::from_min_size(
+                rect.min + vec2(0.0, top * per_pixel),
+                texture.size_vec2() * per_pixel,
+            );
             if ui.is_rect_visible(spot) && spot.intersects(rect) {
                 painter.image(texture.id(), spot, uv, Color32::WHITE);
             }
         }
 
         if let Some(at) = response.hover_pos() {
-            let inside = (at - rect.min) * (points / shown_scale);
+            let inside = (at - rect.min) / (per_pixel * shown_scale);
             if self.pointer != Some(at) {
                 self.pointer = Some(at);
                 let _ = self.commands.send(Command::Point {
@@ -1099,6 +1102,30 @@ mod tests {
             cut = page.show_fitted(ui, Sizing::Bubble, 600.0, None)
         });
         assert!(!cut);
+    }
+
+    #[test]
+    fn a_page_drawn_before_its_new_render_fills_the_width_it_is_given() {
+        let html = format!(
+            "<html><body>{}</body></html>",
+            "<p>words that wrap </p>".repeat(20)
+        );
+        let ctx = egui::Context::default();
+        let mut page = Page::new(html, false, ctx.clone());
+        let mut width = 0.0;
+        let mut draw = |page: &mut Page, room: f32| {
+            frame(&ctx, Vec::new(), &mut |ui| {
+                let left = ui.next_widget_position().x;
+                page.show_fitted(ui, Sizing::Bubble, room, None);
+                width = ui.min_rect().right() - left;
+            });
+        };
+        until(&mut || {
+            draw(&mut page, 600.0);
+            page.ready()
+        });
+        draw(&mut page, 400.0);
+        assert!((width - 400.0).abs() < 1.0, "{width}");
     }
 
     #[test]
