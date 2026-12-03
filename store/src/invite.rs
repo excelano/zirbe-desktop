@@ -4,11 +4,13 @@
 use crate::model::{Attendee, Invite, Method, Person};
 use crate::zone::{Moment, Zones, resolve};
 
-const MEETINGS: [&str; 4] = [
+const MEETINGS: [&str; 6] = [
     "teams.microsoft.com",
+    "teams.live.com",
     "meet.google.com",
     "zoom.us",
     "webex.com",
+    "gotomeeting.com",
 ];
 
 fn unfold(ics: &str) -> Vec<String> {
@@ -299,6 +301,19 @@ mod tests {
                 Utc.with_ymd_and_hms(2026, 11, 16, 2, 0, 0).unwrap()
             ))
         );
+    }
+
+    #[test]
+    fn teams_personal_and_gotomeeting_links_are_join_links() {
+        for link in [
+            "https://teams.live.com/meet/9381234567890",
+            "https://meet.gotomeeting.com/troop-meeting",
+        ] {
+            assert_eq!(
+                super::meeting_link(&format!("Join here: {link}.")).as_deref(),
+                Some(link)
+            );
+        }
     }
 
     #[test]
