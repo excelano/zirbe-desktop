@@ -1,3 +1,12 @@
+zirbe (0.21.4) unstable; urgency=medium
+
+  * Fetch the newest designed emails of the list ahead of time
+  * Draw an email laid out at a width across its own breakpoint
+  * Read an email that declares an XHTML doctype as HTML
+  * Lay out an email parsed a second time when it has mobile styles
+
+ -- David M. Anderson <david.anderson@excelano.com>  Thu, 03 Dec 2026 17:31:00 -0600
+
 zirbe (0.21.3) unstable; urgency=medium
 
   * Stop an email whose content overshoots its layout from rendering forever
