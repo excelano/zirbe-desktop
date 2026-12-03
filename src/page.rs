@@ -32,7 +32,7 @@ const FETCHERS: usize = 4;
 const SETTLE: Duration = Duration::from_millis(250);
 const TRACKING_PIXEL_AREA: f32 = 25.0;
 const BLOCKED_STYLE: &str = "display: inline-block; border: 1px solid #c8c8c8; padding: 2px 6px; \
-     color: #666; font: 12px sans-serif";
+     color: #666; font: 12px sans-serif; word-break: normal; overflow-wrap: normal";
 
 enum Command {
     Render { width: u32, scale: f32 },
@@ -398,7 +398,7 @@ fn content_height(document: &BaseDocument) -> f32 {
         layout
             .size
             .height
-            .max(layout.scrollable_overflow_rect.bottom),
+            .max(layout.scrollable_overflow_rect.bottom()),
         f32::max,
     )
 }
@@ -732,7 +732,7 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{Answers, Command, Page, Renderer, data_url, image_sources, remote};
-    use blitz_dom::DocumentConfig;
+    use blitz_dom::{DocumentConfig, local_name};
     use blitz_html::HtmlDocument;
     use eframe::egui;
     use std::sync::mpsc;
@@ -751,6 +751,23 @@ mod tests {
         Renderer::new(html, false, wake, answers())
             .render(800, 1.0)
             .height
+    }
+
+    #[test]
+    fn a_blocked_images_label_breaks_only_between_words() {
+        let renderer = link_finder(
+            "<table width=32 height=32 style=\"width:32px;height:32px;display:inline-block;\
+             table-layout:fixed\"><tr><td style=\"word-break:break-word\">\
+             <img src=\"https://x.test/f.png\" alt=\"Facebook icon\"></td></tr></table>",
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let label = document
+            .tree()
+            .iter()
+            .find(|(_, node)| node.data.is_element_with_tag_name(&local_name!("span")))
+            .and_then(|(id, _)| document.get_client_bounding_rect(id))
+            .expect("a label");
+        assert!(label.height < 60.0, "{label:?}");
     }
 
     #[test]
