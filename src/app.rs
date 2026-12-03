@@ -2785,7 +2785,13 @@ impl App {
             .filter(|_| self.settings.html_opens == HtmlOpens::Bubble);
         let keep = self.web.as_ref().is_some_and(|web| {
             let web = web.borrow();
+            let held = conversation
+                .messages
+                .iter()
+                .any(|message| bubbles::key_of(message) == bubbles::key_of(&web.message));
             web.conversation == conversation.key
+                && held
+                && self.settings.html_opens == HtmlOpens::Bubble
                 && (web.maximized
                     || web.chosen
                     || wanted.is_some_and(|message| {
@@ -4369,10 +4375,31 @@ mod tests {
 
     #[test]
     fn web_view_on_a_text_bubble_opens_it_in_its_bubble() {
-        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        let (mut app, _) = web_bubble_app(HtmlOpens::Bubble);
+        let conversation = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|conversation| {
+                conversation
+                    .messages
+                    .iter()
+                    .filter(|message| message.html)
+                    .count()
+                    >= 2
+            })
+            .cloned()
+            .expect("a demo conversation with two HTML messages");
+        app.selected = Some(conversation.key.clone());
         let ctx = egui::Context::default();
         pane_frame(&mut app, &ctx);
-        let older = older_html(&conversation);
+        let older = conversation
+            .messages
+            .iter()
+            .find(|message| message.html)
+            .cloned()
+            .expect("an older HTML message");
         app.open_web(&conversation, older.clone(), false);
         pane_frame(&mut app, &ctx);
         pane_frame(&mut app, &ctx);
@@ -4403,6 +4430,31 @@ mod tests {
         let older = older_html(&conversation);
         app.open_web(&conversation, older.clone(), false);
         assert!(app.reading.is_some());
+        assert!(app.web.is_none());
+    }
+
+    #[test]
+    fn a_maximized_web_bubble_goes_when_its_message_or_the_setting_does() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        app.place_web_bubble(&conversation);
+        let maximize = |app: &mut App| {
+            let web = app.web.as_ref().expect("a web bubble");
+            let mut web = web.borrow_mut();
+            web.maximized = true;
+            web.chosen = true;
+        };
+        maximize(&mut app);
+        let mut emptied = conversation.clone();
+        let key = web_key(&app);
+        emptied
+            .messages
+            .retain(|message| Some(crate::bubbles::key_of(message)) != key);
+        app.place_web_bubble(&emptied);
+        assert_eq!(web_key(&app), None);
+        app.place_web_bubble(&conversation);
+        maximize(&mut app);
+        app.settings.html_opens = HtmlOpens::Text;
+        app.place_web_bubble(&conversation);
         assert!(app.web.is_none());
     }
 
