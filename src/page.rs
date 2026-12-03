@@ -114,6 +114,7 @@ pub struct Page {
     hovered: Option<String>,
     clicked: Option<Link>,
     pointer: Option<egui::Pos2>,
+    area: Option<egui::Response>,
     ended: bool,
 }
 
@@ -138,8 +139,13 @@ impl Page {
             hovered: None,
             clicked: None,
             pointer: None,
+            area: None,
             ended: false,
         }
+    }
+
+    pub fn area(&self) -> Option<&egui::Response> {
+        self.area.as_ref()
     }
 
     /// Whether the page has been drawn, so the reader can see the message.
@@ -167,6 +173,7 @@ impl Page {
         room: f32,
         cap: Option<f32>,
     ) -> bool {
+        self.area = None;
         let ctx = ui.ctx().clone();
         let mut newest = None;
         loop {
@@ -276,6 +283,7 @@ impl Page {
             self.pointer = None;
             self.hovered = None;
         }
+        self.area = Some(response);
         tall > height
     }
 }
@@ -1079,6 +1087,24 @@ mod tests {
             clicked.map(|link| link.href).as_deref(),
             Some("https://x.test/far")
         );
+    }
+
+    #[test]
+    fn a_drawn_page_offers_its_area_for_a_menu() {
+        let ctx = egui::Context::default();
+        let mut page = Page::new("<p>Hello</p>".into(), false, ctx.clone());
+        frame(&ctx, Vec::new(), &mut |ui| {
+            page.show_fitted(ui, Sizing::Bubble, 600.0, None);
+        });
+        assert!(page.area().is_none());
+        until(&mut || {
+            frame(&ctx, Vec::new(), &mut |ui| {
+                page.show_fitted(ui, Sizing::Bubble, 600.0, None);
+            });
+            page.ready()
+        });
+        let area = page.area().expect("the page's area");
+        assert!((area.rect.width() - 600.0).abs() < 1.0, "{:?}", area.rect);
     }
 
     #[test]

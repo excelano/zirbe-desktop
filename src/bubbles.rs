@@ -1132,18 +1132,19 @@ fn web_bubble_in(
         palette,
         settings: style.settings,
     };
-    let drawn = ui
-        .scope_builder(
-            UiBuilder::new()
-                .max_rect(inner)
-                .layout(Layout::top_down(Align::Min)),
-            |ui| {
-                ui.set_width(width);
-                web_bubble::draw(ui, &mut bubble, room, cap, &look);
-            },
-        )
-        .response
-        .rect;
+    let drawn = ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(inner)
+            .layout(Layout::top_down(Align::Min)),
+        |ui| {
+            ui.set_width(width);
+            web_bubble::draw(ui, &mut bubble, room, cap, &look)
+        },
+    );
+    if let Some(page) = &drawn.inner {
+        message_menu(page, message, (None, images_by_default), true, &mut chosen);
+    }
+    let drawn = drawn.response.rect;
     let shape = Rect::from_min_max(
         pos2(left, origin.y),
         pos2(left + width + 2.0 * PADDING.x, drawn.bottom() + PADDING.y),

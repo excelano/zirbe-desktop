@@ -19,7 +19,7 @@ const HEADROOM: f32 = 40.0;
 
 pub enum Shown {
     Loading(Reply<String>),
-    Ready { html: String, page: Page },
+    Ready { html: String, page: Box<Page> },
     Failed(String),
 }
 
@@ -83,7 +83,7 @@ impl WebBubble {
         {
             self.shown = match result {
                 Ok(html) => Shown::Ready {
-                    page: Page::new(html.clone(), self.images, ctx.clone()),
+                    page: Box::new(Page::new(html.clone(), self.images, ctx.clone())),
                     html,
                 },
                 Err(error) => Shown::Failed(error),
@@ -94,7 +94,7 @@ impl WebBubble {
     pub fn toggle_images(&mut self, ctx: &egui::Context) {
         self.images = !self.images;
         if let Shown::Ready { html, page } = &mut self.shown {
-            *page = Page::new(html.clone(), self.images, ctx.clone());
+            **page = Page::new(html.clone(), self.images, ctx.clone());
         }
     }
 
@@ -220,20 +220,27 @@ fn sender_to_trust(message: &Message, mine: bool, settings: &Settings) -> Option
         .filter(|sender| !settings.trusts(sender))
 }
 
-pub fn draw(ui: &mut Ui, bubble: &mut WebBubble, room: f32, cap: f32, look: &Look<'_>) {
+pub fn draw(
+    ui: &mut Ui,
+    bubble: &mut WebBubble,
+    room: f32,
+    cap: f32,
+    look: &Look<'_>,
+) -> Option<egui::Response> {
     bubble.controls(ui, look, false);
     ui.add_space(4.0);
     if bubble.waiting(ui, look) {
-        return;
+        return None;
     }
     let Shown::Ready { page, .. } = &mut bubble.shown else {
-        return;
+        return None;
     };
     let top = ui.cursor().top();
     let cut = page.show_fitted(ui, Sizing::Bubble, room, Some(cap));
     let shown = Rect::from_min_max(pos2(ui.min_rect().left(), top), ui.min_rect().max);
     let clicked = page.take_click();
     let ready = page.ready();
+    let area = page.area().cloned();
     if let Some(link) = clicked {
         bubble.events.push(Event::Link(link));
     }
@@ -266,6 +273,7 @@ pub fn draw(ui: &mut Ui, bubble: &mut WebBubble, room: f32, cap: f32, look: &Loo
         }
     }
     bubble.after_drawing(ui, ready);
+    area
 }
 
 pub fn draw_maximized(ui: &mut Ui, bubble: &mut WebBubble, look: &Look<'_>) {

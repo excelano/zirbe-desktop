@@ -2636,7 +2636,7 @@ impl App {
         {
             reading.shown = match result {
                 Ok(html) => Shown::Ready {
-                    page: Page::new(html.clone(), reading.images, ui.ctx().clone()),
+                    page: Box::new(Page::new(html.clone(), reading.images, ui.ctx().clone())),
                     html,
                 },
                 Err(error) => Shown::Failed(error),
@@ -2757,7 +2757,7 @@ impl App {
         if toggle {
             reading.images = !reading.images;
             if let Shown::Ready { html, page } = &mut reading.shown {
-                *page = Page::new(html.clone(), reading.images, ui.ctx().clone());
+                **page = Page::new(html.clone(), reading.images, ui.ctx().clone());
             }
         }
         let focused = ui
@@ -4708,7 +4708,7 @@ mod tests {
             images: false,
             shown: Shown::Ready {
                 html: "<p>Hello</p>".into(),
-                page: Page::new("<p>Hello</p>".into(), false, ctx.clone()),
+                page: Box::new(Page::new("<p>Hello</p>".into(), false, ctx.clone())),
             },
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
