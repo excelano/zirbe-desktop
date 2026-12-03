@@ -21,6 +21,8 @@ The store crate, `store/` (`zirbe-store`), is the mail engine behind
 `owed.rs` (work owed to the server: changes and sends it has not yet accepted,
 saved with the account's cache, settled before every sync and applied to the
 synced view until then),
+`design.rs` (whether an HTML message was laid out as designed mail, a
+newsletter or a receipt, rather than written in a mail program),
 `search.rs` (word-start matching that ignores case and accents), `invite.rs`
 (the text/calendar reader behind invitation cards), `kinds.rs` (the kinds a message
 is, from its parts and headers, that notification rules match),
@@ -103,8 +105,9 @@ run against a live account without touching the real profile.
 
 ## Rules
 
-Messages are shown as text, except the newest HTML message of a conversation,
-which its bubble draws as HTML unless "HTML email opens" is set to a text bubble
+Messages are shown as text, except the newest message of a conversation when it
+is designed HTML (list mail, or HTML that `design.rs` judges laid out), which its
+bubble draws as HTML unless "HTML email opens" is set to a text bubble
 or Web View. HTML is rendered only by Blitz, which runs no script: in that
 bubble, and in Web View, which the user opens per message. The page's `NetProvider` in
 `src/page.rs` answers images embedded in the message and nothing else, unless

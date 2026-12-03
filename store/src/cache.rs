@@ -83,7 +83,7 @@ pub(crate) struct Listing {
     pub at: i64,
 }
 
-const FORMAT: u32 = 7;
+const FORMAT: u32 = 8;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -359,6 +359,22 @@ mod tests {
         format!(
             r#"{{"folder":"Inbox","uid":{uid},"message_id":"<{uid}@x>","in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"Hi","date":"2026-11-09T12:00:00Z","text":"","attachments":[],"seen":true,"partial":false,"invite":{{"method":"REQUEST","summary":"Lunch","start":{{"value":"20261116T170000Z","zone":null}},"end":null,"location":"","organizer":"Ana","join":null,"sequence":0,"cancelled":false,"answer":null,"ics":""}}}}"#
         )
+    }
+
+    #[test]
+    fn messages_cached_before_they_were_judged_designed_are_fetched_again() {
+        let json = format!(
+            r#"{{"format":7,"inbox":{{"name":"INBOX","uid_validity":1,"messages":{{"1":{}}}}}}}"#,
+            old_message(1)
+        );
+        let path = std::env::temp_dir().join(format!(
+            "zirbe-designed-format-test-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, json).expect("a written cache");
+        let data = load_data(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(data.inbox.messages.is_empty());
     }
 
     #[test]

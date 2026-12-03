@@ -3463,7 +3463,7 @@ impl App {
                                 });
                         });
                         ui.label(
-                            RichText::new("Zirbe draws the newest HTML email in its own bubble as the sender laid it out, and older messages as text. A text bubble shows only the plain-text version; Web View opens the message beside the conversation. Loading remote images can let a sender know you opened the message and roughly where you are, so it stays off unless you turn it on.")
+                            RichText::new("Zirbe draws the newest designed email, such as a newsletter or a receipt, in its own bubble as the sender laid it out, and other messages as text. A text bubble shows only the plain-text version; Web View opens the message beside the conversation. Loading remote images can let a sender know you opened the message and roughly where you are, so it stays off unless you turn it on.")
                                 .size(11.0)
                                 .color(palette.secondary),
                         );
@@ -3897,7 +3897,7 @@ fn opens_in_web_view(conversation: &Conversation) -> Option<&Message> {
         .find(|message| {
             message.reaction.is_none() && !message.invite.as_ref().is_some_and(Invite::is_answer)
         })
-        .filter(|message| message.html)
+        .filter(|message| message.html && message.designed)
 }
 
 fn alert_for(conversations: &[Conversation], arrival: &Arrival) -> Alert {
@@ -3968,6 +3968,7 @@ mod tests {
     fn web_view_opens_on_the_newest_message_only() {
         let mut newsletter = unread("news@example.com", &[]);
         newsletter.html = true;
+        newsletter.designed = true;
         let reply = unread("ana@example.com", &[]);
         let mut reaction = unread("ana@example.com", &[]);
         reaction.reaction = Some("👍".into());
@@ -3975,6 +3976,15 @@ mod tests {
         thread.messages = vec![newsletter.clone(), reaction.clone()];
         assert_eq!(opens_in_web_view(&thread), Some(&newsletter));
         thread.messages = vec![newsletter, reply, reaction];
+        assert_eq!(opens_in_web_view(&thread), None);
+    }
+
+    #[test]
+    fn a_personal_html_note_opens_as_text() {
+        let mut note = unread("ana@example.com", &[]);
+        note.html = true;
+        let mut thread = conversation("<a@x>", Alert::Default);
+        thread.messages = vec![note];
         assert_eq!(opens_in_web_view(&thread), None);
     }
 
@@ -4014,6 +4024,7 @@ mod tests {
             seen: false,
             partial: false,
             html: false,
+            designed: false,
             list: false,
             mailing_list: None,
             flagged: false,

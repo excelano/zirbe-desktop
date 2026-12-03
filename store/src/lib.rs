@@ -8,6 +8,7 @@ mod cache;
 mod calendar;
 mod compose;
 mod content;
+mod design;
 mod email;
 mod folders;
 mod imap;

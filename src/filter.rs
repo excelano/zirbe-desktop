@@ -183,6 +183,7 @@ mod tests {
             partial: false,
             html,
             list,
+            designed: false,
             mailing_list: None,
             flagged: false,
             reaction: None,

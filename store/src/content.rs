@@ -208,6 +208,15 @@ pub(crate) fn invite(message: &mail_parser::Message<'_>) -> Option<Invite> {
         .find_map(|part| crate::invite::parse(&part_text(&part)?))
 }
 
+pub(crate) fn designed(message: &mail_parser::Message<'_>) -> bool {
+    let html: String = message
+        .html_body()
+        .filter(|part| part.is_content_type("text", "html"))
+        .filter_map(|part| part_text(&part))
+        .collect();
+    crate::design::designed(&html)
+}
+
 pub(crate) fn has_html(message: &mail_parser::Message<'_>) -> bool {
     message
         .html_body()

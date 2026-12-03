@@ -640,6 +640,7 @@ pub(crate) mod tests {
             partial: false,
             html: false,
             list: false,
+            designed: false,
             mailing_list: None,
             flagged: false,
             reaction: None,

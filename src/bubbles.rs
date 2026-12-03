@@ -1377,6 +1377,7 @@ mod tests {
             seen: true,
             partial: false,
             html: false,
+            designed: false,
             list: false,
             mailing_list: None,
             flagged: false,

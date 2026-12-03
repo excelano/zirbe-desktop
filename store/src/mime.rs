@@ -41,16 +41,18 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
     let parser = MessageParser::default();
     let headers = parser.parse(fetched.header)?;
     let mut invite = None;
-    let (text, listed, partial, html, facts) = match &fetched.body {
+    let (text, listed, partial, html, facts, designed) = match &fetched.body {
         Body::Whole => {
             let text = content::text_of(&headers);
             let facts = content::facts(&headers, &text);
+            let designed = facts.html && content::designed(&headers);
             (
                 text,
                 content::listed_files(&headers),
                 false,
                 facts.html,
                 facts,
+                designed,
             )
         }
         Body::FirstPart {
@@ -86,7 +88,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
                 .filter(|file| !(readable && file.embedded))
                 .cloned()
                 .collect();
-            (text, listed, true, *html, facts)
+            (text, listed, true, *html, facts, false)
         }
     };
     let date = headers
@@ -121,6 +123,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         seen: fetched.seen,
         partial,
         html,
+        designed: designed || facts.newsletter,
         list: headers.headers().iter().any(|header| {
             matches!(
                 header.name(),
@@ -632,6 +635,16 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
     fn precedence_bulk_is_a_newsletter() {
         let raw = b"From: a@example.com\r\nSubject: Deals\r\nPrecedence: bulk\r\n\r\nBuy.";
         assert_eq!(whole(raw).kinds, [Kind::Newsletters]);
+    }
+
+    #[test]
+    fn designed_html_and_list_mail_are_marked_designed() {
+        let layout = b"From: shop@example.com\r\nSubject: Sale\r\nContent-Type: text/html\r\n\r\n<img src=\"https://cdn.example.com/a.jpg\">";
+        assert!(whole(layout).designed);
+        let list = b"From: list@example.com\r\nSubject: Digest\r\nList-Id: <d.example.com>\r\nContent-Type: text/html\r\n\r\n<p>Hi.</p>";
+        assert!(whole(list).designed);
+        let note = b"From: ana@example.com\r\nSubject: Lunch\r\nContent-Type: text/html\r\n\r\n<div dir=\"ltr\">Noon?</div>";
+        assert!(!whole(note).designed);
     }
 
     fn params(pairs: &[(&'static str, &'static str)]) -> BodyParams<'static> {

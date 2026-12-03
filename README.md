@@ -139,7 +139,8 @@ password in the desktop keyring under `service=zirbe`.
 
 ## Privacy
 
-The newest message of a conversation, when it has an HTML version, is
+The newest message of a conversation, when it is a designed email such as a
+newsletter or a receipt rather than a note written in a mail program, is
 downloaded again from your server and drawn in its bubble as the sender laid it
 out; older messages are shown as text and carry Web View and Show Images at the
 top of their bubbles, which draw that message's HTML in its bubble instead (or

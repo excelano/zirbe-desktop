@@ -194,6 +194,8 @@ pub struct Message {
     #[serde(default)]
     pub list: bool,
     #[serde(default)]
+    pub designed: bool,
+    #[serde(default)]
     pub mailing_list: Option<List>,
     #[serde(default)]
     pub flagged: bool,
