@@ -10,7 +10,7 @@ use zirbe_store::{Conversation, Message, Reply};
 
 use crate::app::arrived;
 use crate::bubbles::{self, Choice};
-use crate::page::{self, FLUID, Link, Page};
+use crate::page::{FLUID, Link, Page, Sizing};
 use crate::palette::Palette;
 use crate::settings::Settings;
 
@@ -93,10 +93,10 @@ impl WebBubble {
 
     pub fn width(&self, room: f32) -> f32 {
         match &self.shown {
-            Shown::Ready { page, .. } => page.natural_width().map_or(room.min(FLUID), |natural| {
-                let fitted = page::fit(natural, room);
+            Shown::Ready { page, .. } => {
+                let fitted = page.fit(Sizing::Bubble, room);
                 fitted.layout * fitted.zoom
-            }),
+            }
             _ => room.min(FLUID),
         }
     }
@@ -212,15 +212,8 @@ pub fn draw(ui: &mut Ui, bubble: &mut WebBubble, room: f32, cap: f32, look: &Loo
     let Shown::Ready { page, .. } = &mut bubble.shown else {
         return;
     };
-    let fitted = page.natural_width().map_or(
-        page::Fit {
-            layout: room.min(FLUID),
-            zoom: 1.0,
-        },
-        |natural| page::fit(natural, room),
-    );
     let top = ui.cursor().top();
-    let cut = page.show_fitted(ui, fitted, Some(cap));
+    let cut = page.show_fitted(ui, Sizing::Bubble, room, Some(cap));
     let shown = Rect::from_min_max(pos2(ui.min_rect().left(), top), ui.min_rect().max);
     let clicked = page.take_click();
     let ready = page.ready();
@@ -275,14 +268,7 @@ pub fn draw_maximized(ui: &mut Ui, bubble: &mut WebBubble, look: &Look<'_>) {
         .auto_shrink(false)
         .show(ui, |ui| {
             let room = ui.available_width();
-            let fitted = match page.natural_width() {
-                Some(natural) if natural > room => page::fit(natural, room),
-                _ => page::Fit {
-                    layout: room,
-                    zoom: 1.0,
-                },
-            };
-            page.show_fitted(ui, fitted, None);
+            page.show_fitted(ui, Sizing::Fill, room, None);
         });
     let clicked = page.take_click();
     let ready = page.ready();

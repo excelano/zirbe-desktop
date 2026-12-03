@@ -79,6 +79,29 @@ pub fn fit(natural: f32, room: f32) -> Fit {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sizing {
+    Bubble,
+    Fill,
+}
+
+impl Sizing {
+    pub fn fit(self, natural: Option<f32>, room: f32) -> Fit {
+        match (self, natural) {
+            (Sizing::Bubble, Some(natural)) => fit(natural, room),
+            (Sizing::Bubble, None) => Fit {
+                layout: room.min(FLUID),
+                zoom: 1.0,
+            },
+            (Sizing::Fill, Some(natural)) if natural > room => fit(natural, room),
+            (Sizing::Fill, _) => Fit {
+                layout: room,
+                zoom: 1.0,
+            },
+        }
+    }
+}
+
 pub struct Page {
     commands: Sender<Command>,
     replies: Receiver<Reply>,
@@ -87,6 +110,7 @@ pub struct Page {
     asked: Option<(u32, f32)>,
     height: u32,
     natural: Option<f32>,
+    matched: bool,
     hovered: Option<String>,
     clicked: Option<Link>,
     pointer: Option<egui::Pos2>,
@@ -110,6 +134,7 @@ impl Page {
             asked: None,
             height: 0,
             natural: None,
+            matched: false,
             hovered: None,
             clicked: None,
             pointer: None,
@@ -119,26 +144,29 @@ impl Page {
 
     /// Whether the page has been drawn, so the reader can see the message.
     pub fn ready(&self) -> bool {
-        !self.tiles.is_empty()
+        self.matched && !self.tiles.is_empty()
     }
 
     pub fn take_click(&mut self) -> Option<Link> {
         self.clicked.take()
     }
 
-    pub fn natural_width(&self) -> Option<f32> {
-        self.natural
+    pub fn fit(&self, sizing: Sizing, room: f32) -> Fit {
+        sizing.fit(self.natural, room)
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
-        let fitted = Fit {
-            layout: ui.available_width().max(200.0),
-            zoom: 1.0,
-        };
-        self.show_fitted(ui, fitted, None);
+        let room = ui.available_width().max(200.0);
+        self.show_fitted(ui, Sizing::Fill, room, None);
     }
 
-    pub fn show_fitted(&mut self, ui: &mut Ui, fit: Fit, cap: Option<f32>) -> bool {
+    pub fn show_fitted(
+        &mut self,
+        ui: &mut Ui,
+        sizing: Sizing,
+        room: f32,
+        cap: Option<f32>,
+    ) -> bool {
         let ctx = ui.ctx().clone();
         let mut newest = None;
         loop {
@@ -182,6 +210,7 @@ impl Page {
             self.shown = Some((rendered.width, rendered.scale));
         }
 
+        let fit = self.fit(sizing, room);
         let scale = points * fit.zoom;
         let wanted = ((fit.layout * scale).round() as u32, scale);
         if self.asked != Some(wanted) {
@@ -196,7 +225,8 @@ impl Page {
             ui.vertical_centered(|ui| ui.label("This email could not be shown."));
             return false;
         }
-        if self.tiles.is_empty() {
+        self.matched |= self.shown == Some(wanted);
+        if !self.ready() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| ui.spinner());
             return false;
@@ -394,6 +424,12 @@ impl Renderer {
                 ColorImage::from_rgba_premultiplied([width as usize, tall as usize], &pixels)
             })
             .collect();
+        let reached = content_width(document);
+        let natural = if reached > width as f32 / scale + 1.0 {
+            natural.max(reached)
+        } else {
+            natural
+        };
         self.natural = Some(natural);
         Rendered {
             width,
@@ -797,7 +833,8 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Answers, Command, FLUID, PROBE, Page, Renderer, data_url, fit, image_sources, remote,
+        Answers, Command, FLUID, PROBE, Page, Renderer, Sizing, data_url, fit, image_sources,
+        remote,
     };
     use blitz_dom::{DocumentConfig, local_name};
     use blitz_html::HtmlDocument;
@@ -983,11 +1020,10 @@ mod tests {
                     </body></html>";
         let ctx = egui::Context::default();
         let mut page = Page::new(html.into(), false, ctx.clone());
-        let fitted = fit(1200.0, 600.0);
         let origin = std::cell::Cell::new(egui::Pos2::ZERO);
         let draw = |page: &mut Page, ui: &mut egui::Ui| {
             origin.set(ui.next_widget_position());
-            page.show_fitted(ui, fitted, None);
+            page.show_fitted(ui, Sizing::Bubble, 600.0, None);
         };
         until(&mut || {
             frame(&ctx, Vec::new(), &mut |ui| draw(&mut page, ui));
@@ -1025,13 +1061,12 @@ mod tests {
         let html = format!("<html><body>{}</body></html>", "<p>line</p>".repeat(200));
         let ctx = egui::Context::default();
         let mut page = Page::new(html, false, ctx.clone());
-        let fitted = fit(PROBE, 600.0);
         let mut cut = false;
         let mut height = 0.0;
         until(&mut || {
             frame(&ctx, Vec::new(), &mut |ui| {
                 let top = ui.next_widget_position().y;
-                cut = page.show_fitted(ui, fitted, Some(300.0));
+                cut = page.show_fitted(ui, Sizing::Bubble, 600.0, Some(300.0));
                 height = ui.min_rect().bottom() - top;
             });
             page.ready()
@@ -1039,9 +1074,41 @@ mod tests {
         assert!(cut);
         assert!((height - 300.0).abs() < 1.0, "{height}");
         frame(&ctx, Vec::new(), &mut |ui| {
-            cut = page.show_fitted(ui, fitted, None)
+            cut = page.show_fitted(ui, Sizing::Bubble, 600.0, None)
         });
         assert!(!cut);
+    }
+
+    #[test]
+    fn a_wide_email_is_never_shown_at_the_width_it_was_first_guessed() {
+        let html = "<html><body style=\"margin:0\"><table width=1200 style=\"width:1200px\">\
+                    <tr><td>Wide</td></tr></table></body></html>";
+        let ctx = egui::Context::default();
+        let mut page = Page::new(html.into(), false, ctx.clone());
+        let mut widths = Vec::new();
+        until(&mut || {
+            frame(&ctx, Vec::new(), &mut |ui| {
+                page.show_fitted(ui, Sizing::Bubble, 600.0, None);
+            });
+            if page.ready() {
+                widths.extend(page.shown.map(|(pixels, scale)| pixels as f32 / scale));
+            }
+            page.ready() && page.natural.is_some_and(|natural| natural > 1000.0) && widths.len() > 3
+        });
+        assert!(!widths.is_empty());
+        assert!(widths.iter().all(|width| *width > 1100.0), "{widths:?}");
+    }
+
+    #[test]
+    fn an_email_wider_than_its_narrow_layout_measures_its_full_width() {
+        let html = "<html><body style=\"margin:0\"><style>.card{width:640px} \
+                    @media (max-width:480px){.card{width:100%}}</style>\
+                    <div class=\"card\">Statement</div></body></html>";
+        let (wake, _) = mpsc::channel();
+        let width = Renderer::new(html.into(), false, wake, answers())
+            .render(600, 1.0)
+            .natural;
+        assert!(width >= 639.0, "{width}");
     }
 
     fn answers() -> Answers {
