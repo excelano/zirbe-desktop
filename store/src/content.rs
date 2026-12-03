@@ -82,14 +82,18 @@ pub(crate) fn text_of(message: &mail_parser::Message<'_>) -> String {
     String::new()
 }
 
+/// Whether a plain part is an HTML document sent as text: it opens with a
+/// doctype, or with an `html`, `head` or `body` tag.
 fn markup(text: &str) -> bool {
     let start: String = text
         .trim_start()
         .chars()
-        .take(512)
+        .take(16)
         .collect::<String>()
         .to_lowercase();
-    start.starts_with("<!doctype html") || start.starts_with("<html") || start.contains("<body")
+    ["<!doctype html", "<html", "<head", "<body"]
+        .iter()
+        .any(|opening| start.starts_with(opening))
 }
 
 pub(crate) const REACTION_MIME: &str = "text/vnd.google.email-reaction+json";
@@ -435,6 +439,23 @@ mod tests {
             .into_iter()
             .map(|file| file.name)
             .collect()
+    }
+
+    #[test]
+    fn plain_text_that_mentions_a_body_tag_stays_plain() {
+        let raw = b"From: a@example.com\r\nSubject: Page\r\nContent-Type: text/plain\r\n\r\nHi team,\r\n\r\nThe <body> tag is missing.\r\nLine <b>two</b>.\r\n";
+        let message = mail_parser::MessageParser::default()
+            .parse(raw)
+            .expect("a message");
+        assert_eq!(
+            text_of(&message).trim(),
+            "Hi team,\r\n\r\nThe <body> tag is missing.\r\nLine <b>two</b>."
+        );
+        let raw = b"From: a@example.com\r\nSubject: Page\r\nContent-Type: text/plain\r\n\r\n<head><title>x</title></head><body><p>Hello</p></body>\r\n";
+        let message = mail_parser::MessageParser::default()
+            .parse(raw)
+            .expect("a message");
+        assert_eq!(text_of(&message).trim(), "Hello");
     }
 
     #[test]
