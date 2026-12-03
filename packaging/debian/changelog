@@ -1,3 +1,46 @@
+zirbe (0.20.0) unstable; urgency=medium
+
+  * Keep the window responsive while a notification is posted
+  * Keep the window responsive while a dropped file is read
+  * Keep the window responsive while an attachment opens
+  * Keep a second Zirbe from deleting the first one's open files
+  * Open a draft again after its composer closes or it fails to load
+  * Keep list shortcuts from acting behind Settings
+  * Stop logging in with a password the server refused
+  * Move mail once on a server without MOVE, however often it fails
+  * Stop announcing mail the user already trashed or read
+  * Announce the first message into an empty inbox
+  * Leave a signature logo out of a message's attachments
+  * Read invitation names and text as their sender wrote them
+  * Keep a plain-text message that mentions <body> as written
+  * Keep a recipient whose name holds a comma in one piece
+  * Place meetings correctly in zones whose rules name month days
+  * Name attachments of large messages as their sender wrote them
+  * Read text a sender mislabelled as Latin-1 as UTF-8
+  * Warn about a wrapped link by the site it leads to
+  * Show Web View beside the conversation
+  * Mark a message read when it is read in Web View
+  * Open Web View only when the newest message is HTML
+  * Show embedded pictures that a mailer did not label as images
+  * Show Web View's pictures as soon as they load
+  * Free a Web View page's memory when it closes
+  * Lay out a newsletter whose tables hold blocks instead of cells
+  * Show the whole of a message whose template sets its page's height
+  * Judge a private reply by its own messages in filters and search
+  * Keep private answers to one list post apart
+  * Keep a reaction to a list post in the list's conversation
+  * Let an invitation sent to one person start a private conversation
+  * Keep quiet about a reaction to a message Zirbe does not hold
+  * Send a reply to the message's Reply-To in place of its sender
+  * Mark unread the newest message someone else sent
+  * Show a message with relative image or stylesheet addresses in Web View
+  * Find the Sent folder again after it is renamed or removed
+  * Write a waiting message off the queue as soon as it is sent
+  * Drop a change owed to a folder the server has renumbered
+  * Send a message held for Undo after leaving its pane, and keep each conversation's send apart
+
+ -- David M. Anderson <david.anderson@excelano.com>  Wed, 02 Dec 2026 21:49:23 -0600
+
 zirbe (0.19.0) unstable; urgency=medium
 
   * Bring the calendar application or viewer to the front when opening an attachment
