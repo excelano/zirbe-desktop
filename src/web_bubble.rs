@@ -15,6 +15,7 @@ use crate::palette::Palette;
 use crate::settings::Settings;
 
 const FADE: f32 = 48.0;
+const HEADROOM: f32 = 40.0;
 
 pub enum Shown {
     Loading(Reply<String>),
@@ -228,7 +229,8 @@ pub fn draw(ui: &mut Ui, bubble: &mut WebBubble, room: f32, cap: f32, look: &Loo
     }
     if ready && !bubble.scrolled {
         bubble.scrolled = true;
-        ui.scroll_to_rect(ui.min_rect(), Some(Align::TOP));
+        let bubble_top = ui.min_rect().top() - HEADROOM;
+        ui.scroll_to_rect(ui.min_rect().with_min_y(bubble_top), Some(Align::TOP));
     }
     if cut {
         let fade = Rect::from_min_max(pos2(shown.left(), shown.bottom() - FADE), shown.max);

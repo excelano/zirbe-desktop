@@ -391,6 +391,7 @@ impl Demo {
         let mira = person("Mira Hoffmann", "mira@example.de");
         let lisa = person("Lisa Chen", "billing@cedarworks.example");
         let club = person("Priya Nair", "priya@example.org");
+        let outfitter = person("Fernweh Outfitters", "news@fernweh.example");
         let conversations = vec![
             conversation(
                 "hike",
@@ -471,6 +472,19 @@ impl Demo {
                         )
                     },
                 ],
+            ),
+            conversation(
+                "trail-notes",
+                NEWSLETTER,
+                vec![outfitter.clone()],
+                vec![Line {
+                    seen: false,
+                    ..line(
+                        outfitter.clone(),
+                        at(1, 6, 30),
+                        "Winter routes, a pack that carries a week, and a free waxing evening at the shop on the 14th.",
+                    )
+                }],
             ),
             archived(conversation(
                 "books",
@@ -803,6 +817,11 @@ impl MailSource for Demo {
     }
 
     fn email(&self, _account: &str, message: &Message) -> Reply<String> {
+        if message.subject == NEWSLETTER {
+            let (reply, receiver) = mpsc::channel();
+            let _ = reply.send(Ok(newsletter()));
+            return receiver;
+        }
         let sender = message.from.as_ref().map_or("", |from| from.display());
         let paragraphs: String = message
             .text
@@ -820,6 +839,52 @@ impl MailSource for Demo {
         let _ = reply.send(Ok(html));
         receiver
     }
+}
+
+const NEWSLETTER: &str = "Trail notes: December";
+
+fn newsletter() -> String {
+    let section = |title: &str, text: &str, colour: &str| {
+        format!(
+            "<tr><td style=\"padding:28px 40px 0\">\
+             <div style=\"height:140px;background:{colour};border-radius:6px\"></div>\
+             <h2 style=\"font:bold 20px sans-serif;color:#1f3b2c;margin:18px 0 8px\">{title}</h2>\
+             <p style=\"font:15px/1.6 sans-serif;color:#3c3c3c;margin:0\">{text}</p></td></tr>"
+        )
+    };
+    let sections = [
+        section(
+            "Winter routes worth the early start",
+            "Three loops that stay below the snow line until February, with the huts that keep their stoves going and where to leave the car when the upper lot closes.",
+            "#9cb8a5",
+        ),
+        section(
+            "A pack that carries a week",
+            "We spent October loading the new 55-litre pack until it complained. It never did. Notes on the frame, the hip belt and the one pocket we would move.",
+            "#c9a77c",
+        ),
+        section(
+            "Waxing evening at the shop",
+            "Bring your skis on the 14th from six. We supply the wax, the irons and the mulled cider; you leave with bases that glide.",
+            "#8fa6c4",
+        ),
+    ]
+    .concat();
+    format!(
+        "<html><body style=\"margin:0;background:#ece8df\">\
+         <table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#ece8df\"><tr><td align=\"center\" style=\"padding:24px 0\">\
+         <table width=\"600\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:600px;background:#ffffff\">\
+         <tr><td style=\"background:#1f3b2c;padding:22px 40px;font:bold 22px sans-serif;color:#f4efe2\">Fernweh Outfitters\
+         <span style=\"float:right;font:13px sans-serif;color:#b9cbbd;padding-top:6px\">Trail notes \u{b7} December</span></td></tr>\
+         {sections}\
+         <tr><td align=\"center\" style=\"padding:32px 40px\">\
+         <a href=\"https://fernweh.example/winter\" style=\"display:inline-block;background:#d0632f;color:#ffffff;\
+         font:bold 15px sans-serif;text-decoration:none;padding:14px 32px;border-radius:4px\">See the winter routes</a></td></tr>\
+         <tr><td style=\"background:#f4f1ea;padding:24px 40px;font:12px/1.6 sans-serif;color:#7a7a7a\">\
+         You are receiving this because you joined the Fernweh trail list. \
+         Fernweh Outfitters, 12 Example Lane, Sampletown. Unsubscribe or change how often we write.</td></tr>\
+         </table></td></tr></table></body></html>"
+    )
 }
 
 fn chime() -> Vec<u8> {
