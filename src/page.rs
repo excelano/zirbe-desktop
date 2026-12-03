@@ -1,7 +1,7 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -327,6 +327,8 @@ struct Renderer {
     wake: Sender<Command>,
     answers: Answers,
     document: Option<HtmlDocument>,
+    built: Option<(u32, f32, bool)>,
+    fetched: Fetched,
     size: Option<(u32, f32, bool)>,
     natural: Option<f32>,
     grown: bool,
@@ -340,6 +342,8 @@ impl Renderer {
             wake,
             answers,
             document: None,
+            built: None,
+            fetched: Fetched::default(),
             size: None,
             natural: None,
             grown: false,
@@ -394,13 +398,14 @@ impl Renderer {
         }
     }
 
-    fn document(&mut self, width: u32, scale: f32) -> &mut HtmlDocument {
-        if self.document.is_none() {
+    fn document(&mut self, width: u32, scale: f32, fetch: bool) -> &mut HtmlDocument {
+        if self.built != Some((width, scale, fetch)) {
             let config = |allowed: HashSet<String>| DocumentConfig {
                 viewport: Some(Viewport::new(width, 800, scale, ColorScheme::Light)),
                 base_url: Some(BASE_URL.into()),
                 net_provider: Some(Arc::new(Provider {
                     allowed,
+                    fetched: Arc::clone(&self.fetched),
                     wake: self.wake.clone(),
                     fetches: OnceLock::new(),
                 })),
@@ -412,7 +417,7 @@ impl Renderer {
             }
             probe.resolve(0.0);
             let cells = cellless_runs(&probe);
-            let allowed = if self.images {
+            let allowed = if self.images && fetch {
                 image_sources(&probe)
             } else {
                 HashSet::new()
@@ -429,22 +434,19 @@ impl Renderer {
                 document
             };
             self.document = Some(document);
+            self.built = Some((width, scale, fetch));
         }
         self.document.as_mut().expect("a document")
     }
 
     fn render(&mut self, width: u32, scale: f32, measure: bool) -> Rendered {
-        let known = self.natural;
-        let document = self.document(width, scale);
+        if measure && self.natural.is_none() {
+            let probe = (PROBE * scale).round() as u32;
+            self.natural = Some(content_width(self.document(probe, scale, false)));
+        }
+        let natural = self.natural;
+        let document = self.document(width, scale, true);
         document.handle_messages();
-        let natural = known.or_else(|| {
-            measure.then(|| {
-                let probe = (PROBE * scale).round() as u32;
-                document.set_viewport(Viewport::new(probe, 800, scale, ColorScheme::Light));
-                document.resolve(0.0);
-                content_width(document)
-            })
-        });
         document.set_viewport(Viewport::new(width, 800, scale, ColorScheme::Light));
         document.resolve(0.0);
         let height = ((content_height(document) * scale).ceil() as u32).clamp(1, TALLEST);
@@ -788,8 +790,11 @@ fn add_cells(document: &mut BaseDocument, runs: &[Vec<Vec<usize>>]) {
     }
 }
 
+type Fetched = Arc<Mutex<HashMap<String, Bytes>>>;
+
 struct Provider {
     allowed: HashSet<String>,
+    fetched: Fetched,
     wake: Sender<Command>,
     fetches: OnceLock<Sender<Fetch>>,
 }
@@ -806,14 +811,19 @@ impl Provider {
             for _ in 0..FETCHERS {
                 let queue = Arc::clone(&queue);
                 let wake = self.wake.clone();
+                let fetched = Arc::clone(&self.fetched);
                 std::thread::spawn(move || {
                     loop {
                         let next = queue.lock().map(|queue| queue.recv());
                         let Ok(Ok((url, handler))) = next else {
                             return;
                         };
-                        let bytes = fetch_image(&url).unwrap_or_default();
-                        handler.bytes(url, Bytes::from(bytes));
+                        let bytes = Bytes::from(fetch_image(&url).unwrap_or_default());
+                        fetched
+                            .lock()
+                            .expect("fetched lock")
+                            .insert(url.clone(), bytes.clone());
+                        handler.bytes(url, bytes);
                         let _ = wake.send(Command::Loaded);
                     }
                 });
@@ -834,7 +844,18 @@ impl NetProvider for Provider {
             handler.bytes(url, Bytes::new());
             return;
         }
-        let _ = self.fetches().send((url, handler));
+        let kept = self
+            .fetched
+            .lock()
+            .expect("fetched lock")
+            .get(&url)
+            .cloned();
+        match kept {
+            Some(bytes) => handler.bytes(url, bytes),
+            None => {
+                let _ = self.fetches().send((url, handler));
+            }
+        }
     }
 }
 
@@ -1000,6 +1021,36 @@ mod tests {
                 format!("{start}<head><style>{rules}</style></head><body><p>Hi</p></body></html>");
             assert!(rendered_height(html) < 100, "{start}");
         }
+    }
+
+    #[test]
+    fn a_page_redrawn_past_its_own_breakpoint_draws_its_content() {
+        let column = "<p>Words in a column of the template.</p>".repeat(30);
+        let html = format!(
+            "<html><head><style>@media (max-width:520px){{.stack .column{{display:block;width:100%}}}}\
+             </style></head><body><table class=\"stack\" width=\"500\" align=\"center\"><tr>\
+             <td class=\"column\" width=\"250\">{column}</td><td class=\"column\" width=\"250\">{column}</td>\
+             </tr></table></body></html>"
+        );
+        let inked = |rendered: &super::Rendered| {
+            rendered
+                .tiles
+                .iter()
+                .flat_map(|tile| tile.pixels.iter())
+                .filter(|pixel| pixel.r() < 128)
+                .count()
+        };
+        let fresh = {
+            let (wake, _) = mpsc::channel();
+            Renderer::new(html.clone(), false, wake, answers()).render(500, 1.0, false)
+        };
+        let (wake, _) = mpsc::channel();
+        let mut renderer = Renderer::new(html, false, wake, answers());
+        renderer.render(634, 1.0, true);
+        let redrawn = renderer.render(500, 1.0, true);
+        assert_eq!(redrawn.height, fresh.height);
+        assert_eq!(inked(&redrawn), inked(&fresh));
+        assert!(inked(&fresh) > 0);
     }
 
     #[test]
@@ -1395,6 +1446,42 @@ mod tests {
         }
         assert_eq!(served.load(Ordering::SeqCst), 12);
         assert!(most.load(Ordering::SeqCst) <= super::FETCHERS);
+    }
+
+    #[test]
+    fn a_page_drawn_at_a_new_width_does_not_fetch_its_images_again() {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let served = Arc::new(AtomicUsize::new(0));
+        {
+            let served = served.clone();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let _ = stream.read(&mut [0; 1024]);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    served.fetch_add(1, Ordering::SeqCst);
+                }
+            });
+        }
+        let html =
+            format!("<p><img width=100 height=100 src=\"http://127.0.0.1:{port}/a.gif\"></p>");
+        let (wake, _keep) = mpsc::channel();
+        let mut renderer = Renderer::new(html, true, wake, answers());
+        renderer.render(400, 1.0, true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while served.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        renderer.render(600, 1.0, true);
+        renderer.render(500, 2.0, true);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(served.load(Ordering::SeqCst), 1);
     }
 
     #[test]
