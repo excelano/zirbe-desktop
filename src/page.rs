@@ -403,6 +403,9 @@ impl Renderer {
                 ..DocumentConfig::default()
             };
             let mut probe = HtmlDocument::from_html(&self.html, config(HashSet::new()));
+            if !self.images {
+                label_blocked_images(&mut probe);
+            }
             probe.resolve(0.0);
             let cells = cellless_runs(&probe);
             let allowed = if self.images {
@@ -410,11 +413,16 @@ impl Renderer {
             } else {
                 HashSet::new()
             };
-            let mut document = HtmlDocument::from_html(&self.html, config(allowed));
-            add_cells(&mut document, &cells);
-            if !self.images {
-                label_blocked_images(&mut document);
-            }
+            let document = if cells.is_empty() && allowed.is_empty() {
+                probe
+            } else {
+                let mut document = HtmlDocument::from_html(&self.html, config(allowed));
+                if !self.images {
+                    label_blocked_images(&mut document);
+                }
+                add_cells(&mut document, &cells);
+                document
+            };
             self.document = Some(document);
         }
         self.document.as_mut().expect("a document")
@@ -938,6 +946,18 @@ mod tests {
         let lines = "<p>line</p>".repeat(100);
         let html = format!(
             "<html><body><div style=\"display:table;width:100%\">\
+             <div style=\"display:table;width:100%\"><div style=\"display:table-cell\">{lines}\
+             </div></div></div></body></html>"
+        );
+        assert!(rendered_height(html) > 3000);
+    }
+
+    #[test]
+    fn a_blocked_image_before_a_table_without_cells_leaves_it_whole() {
+        let lines = "<p>line</p>".repeat(100);
+        let html = format!(
+            "<html><body><div style=\"display:table;width:100%\">\
+             <img src=\"https://cdn.example.com/a.png\">\
              <div style=\"display:table;width:100%\"><div style=\"display:table-cell\">{lines}\
              </div></div></div></body></html>"
         );
