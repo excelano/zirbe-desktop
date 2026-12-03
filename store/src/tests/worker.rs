@@ -511,6 +511,29 @@ fn a_trashed_conversation_stays_gone_while_the_server_refuses_and_moves_once_it_
 }
 
 #[test]
+fn unread_mail_trashed_while_the_server_refuses_is_not_announced_again() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    harness.store.arrivals();
+    let lunch = harness
+        .held(&Scope::AllInboxes)
+        .into_iter()
+        .find(|c| c.title == "Lunch")
+        .expect("the lunch conversation");
+    assert!(lunch.unread > 0, "the lunch mail is unread");
+    harness.server.fail("move", true);
+    harness
+        .store
+        .change(&[lunch], &Scope::AllInboxes, Change::Trash);
+    harness.settle();
+    harness.store.refresh();
+    harness.settle();
+    assert!(harness.titles(&Scope::AllInboxes).is_empty());
+    assert_eq!(harness.store.arrivals(), []);
+}
+
+#[test]
 fn a_message_that_cannot_go_yet_waits_and_goes_once_the_server_answers() {
     let harness = signed_in(|_| {});
     harness.server.fail("send", true);

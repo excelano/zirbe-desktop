@@ -1169,6 +1169,7 @@ impl<S: Server> Worker<S> {
                 .retain(|name, _| folders.iter().any(|folder| &folder.name == name));
             data.folders = folders;
             let arrived = connection.sync(&host, &mut data.inbox).await?;
+            owed::apply_locally(&mut data);
             if !data.blocked.is_empty()
                 && let Some(junk) = actions::role_folder(&data.folders, Role::Junk)
             {
