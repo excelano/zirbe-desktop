@@ -222,6 +222,9 @@ fn name_of(part: &MessagePart<'_>) -> String {
     part.attachment_name().unwrap_or("attachment").to_string()
 }
 
+/// The parts a message lists as files. A picture the HTML shows inline by its
+/// Content-ID is left out while the message has text to read beside it; with
+/// none, the picture is what was sent, so it stays.
 fn files<'m>(message: &'m mail_parser::Message<'_>) -> Vec<MessagePart<'m>> {
     let media = message
         .text_body()
@@ -231,6 +234,16 @@ fn files<'m>(message: &'m mail_parser::Message<'_>) -> Vec<MessagePart<'m>> {
         message.attachments().chain(media).filter(listed).collect();
     parts.sort_by_key(MessagePart::id);
     parts.dedup_by_key(|part| part.id());
+    let html = body_html(message).unwrap_or_default();
+    let inline = |part: &MessagePart<'_>| {
+        part.is_inline()
+            && part
+                .content_id()
+                .is_some_and(|id| crate::email::references_cid(&html, id))
+    };
+    if parts.iter().any(inline) && !text_of(message).trim().is_empty() {
+        parts.retain(|part| !inline(part));
+    }
     parts
 }
 
@@ -495,6 +508,22 @@ mod tests {
             .expect("a message");
         assert_eq!(names(&message), ["IMG_0001.jpeg", "drawing.png"]);
         assert_eq!(attachment(raw, 1, "drawing.png"), Some(vec![3, 4, 5]));
+    }
+
+    #[test]
+    fn leaves_a_picture_the_text_shows_inline_out_of_the_files() {
+        let signed = b"From: a@example.com\r\nSubject: Report\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<p>Report attached.</p><img src=\"cid:image001.png@01DA\">\r\n--r\r\nContent-Type: image/png; name=image001.png\r\nContent-Disposition: inline; filename=image001.png\r\nContent-ID: <image001.png@01DA>\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--r--\r\n--m\r\nContent-Type: application/pdf; name=report.pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nAwQF\r\n--m--\r\n";
+        let message = mail_parser::MessageParser::default()
+            .parse(signed)
+            .expect("a message");
+        assert_eq!(names(&message), ["report.pdf"]);
+        assert_eq!(attachment(signed, 0, "report.pdf"), Some(vec![3, 4, 5]));
+
+        let screenshot = b"From: a@example.com\r\nSubject: Look\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:shot@host\">\r\n--r\r\nContent-Type: image/png; name=Screenshot.png\r\nContent-Disposition: inline; filename=Screenshot.png\r\nContent-ID: <shot@host>\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--r--\r\n";
+        let message = mail_parser::MessageParser::default()
+            .parse(screenshot)
+            .expect("a message");
+        assert_eq!(names(&message), ["Screenshot.png"]);
     }
 
     #[test]

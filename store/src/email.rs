@@ -33,7 +33,6 @@ pub(crate) fn document(raw: &[u8]) -> Option<String> {
             .map(str::to_string)
             .or(declared)
             .unwrap_or_else(|| "application/octet-stream".into());
-        let id = id.trim().trim_start_matches('<').trim_end_matches('>');
         let uri = format!("data:{kind};base64,{}", STANDARD.encode(bytes));
         document = replace_cid(&document, id, &uri);
     }
@@ -60,20 +59,39 @@ fn sniffed(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn replace_cid(html: &str, id: &str, uri: &str) -> String {
+/// Where the HTML says `cid:` and the Content-ID `id`, ignoring case: each
+/// match's byte range, and whether it ends there rather than running on into
+/// a longer ID.
+fn cid_matches(html: &str, id: &str) -> Vec<(usize, usize, bool)> {
     let lower = html.to_ascii_lowercase();
+    let id = id.trim().trim_start_matches('<').trim_end_matches('>');
     let wanted = format!("cid:{}", id.to_ascii_lowercase());
-    let mut out = String::with_capacity(html.len());
+    let mut matches = Vec::new();
     let mut rest = 0;
     while let Some(found) = lower[rest..].find(&wanted) {
         let start = rest + found;
         let end = start + wanted.len();
-        let boundary = html[end..]
+        let whole = html[end..]
             .chars()
             .next()
             .is_none_or(|next| matches!(next, '"' | '\'' | ')' | '>' | ' ' | '\t' | '\r' | '\n'));
+        matches.push((start, end, whole));
+        rest = end;
+    }
+    matches
+}
+
+/// Whether the HTML shows the part with Content-ID `id` inline.
+pub(crate) fn references_cid(html: &str, id: &str) -> bool {
+    cid_matches(html, id).iter().any(|&(.., whole)| whole)
+}
+
+fn replace_cid(html: &str, id: &str, uri: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = 0;
+    for (start, end, whole) in cid_matches(html, id) {
         out.push_str(&html[rest..start]);
-        out.push_str(if boundary { uri } else { &html[start..end] });
+        out.push_str(if whole { uri } else { &html[start..end] });
         rest = end;
     }
     out.push_str(&html[rest..]);
