@@ -3,7 +3,8 @@
 
 use eframe::egui::containers::menu::MenuButton;
 use eframe::egui::{
-    self, Align, Color32, CursorIcon, Layout, Mesh, Rect, RichText, Sense, Ui, pos2,
+    self, Align, Color32, CursorIcon, Frame, Layout, Margin, Mesh, Rect, RichText, ScrollArea,
+    Sense, Ui, pos2,
 };
 use zirbe_store::{Conversation, Message, Reply};
 
@@ -251,6 +252,40 @@ pub fn draw(ui: &mut Ui, bubble: &mut WebBubble, room: f32, cap: f32, look: &Loo
         if more.clicked() {
             bubble.events.push(Event::Maximize);
         }
+    }
+    bubble.after_drawing(ui, ready);
+}
+
+pub fn draw_maximized(ui: &mut Ui, bubble: &mut WebBubble, look: &Look<'_>) {
+    Frame::new()
+        .inner_margin(Margin::symmetric(16, 8))
+        .show(ui, |ui| bubble.controls(ui, look, true));
+    ui.separator();
+    if bubble.waiting(ui, look) {
+        return;
+    }
+    let salt = ("maximized", bubble.conversation.clone(), bubble.message.uid);
+    let Shown::Ready { page, .. } = &mut bubble.shown else {
+        return;
+    };
+    ScrollArea::vertical()
+        .id_salt(salt)
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            let room = ui.available_width();
+            let fitted = match page.natural_width() {
+                Some(natural) if natural > room => page::fit(natural, room),
+                _ => page::Fit {
+                    layout: room,
+                    zoom: 1.0,
+                },
+            };
+            page.show_fitted(ui, fitted, None);
+        });
+    let clicked = page.take_click();
+    let ready = page.ready();
+    if let Some(link) = clicked {
+        bubble.events.push(Event::Link(link));
     }
     bubble.after_drawing(ui, ready);
 }

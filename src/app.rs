@@ -492,6 +492,13 @@ impl App {
         {
             self.reading = None;
         }
+        if self.confirm_link.is_none()
+            && self.web.as_ref().is_some_and(|web| web.borrow().maximized)
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+            && let Some(web) = &self.web
+        {
+            web.borrow_mut().maximized = false;
+        }
     }
 
     fn poll_sending(&mut self, ctx: &egui::Context) {
@@ -2421,6 +2428,21 @@ impl App {
                 .show(ui, |ui| self.reading_view(ui, &conversation, false));
             return;
         }
+        if let Some(web) = self.web.as_ref().filter(|web| web.borrow().maximized) {
+            let look = web_bubble::Look {
+                fill: palette.received,
+                tone: palette.secondary,
+                palette: &palette,
+                settings: &self.settings,
+            };
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(palette.canvas))
+                .show(ui, |ui| {
+                    web_bubble::draw_maximized(ui, &mut web.borrow_mut(), &look)
+                });
+            self.web_events(&conversation, ui.ctx());
+            return;
+        }
         egui::CentralPanel::default()
             .frame(Frame::new().fill(palette.canvas))
             .show(ui, |ui| {
@@ -2487,14 +2509,7 @@ impl App {
                     })
                     .inner;
                 self.listen(&conversation, &me);
-                let events = self
-                    .web
-                    .as_ref()
-                    .map(|web| std::mem::take(&mut web.borrow_mut().events))
-                    .unwrap_or_default();
-                for event in events {
-                    self.web_event(&conversation, event, ui.ctx());
-                }
+                self.web_events(&conversation, ui.ctx());
                 if focused {
                     self.mark_seen(&conversation, seen.into_inner());
                 }
@@ -2780,6 +2795,17 @@ impl App {
             let reply = self.source.mail().email(&conversation.account, message);
             std::cell::RefCell::new(WebBubble::new(conversation, message.clone(), images, reply))
         });
+    }
+
+    fn web_events(&mut self, conversation: &Conversation, ctx: &egui::Context) {
+        let events = self
+            .web
+            .as_ref()
+            .map(|web| std::mem::take(&mut web.borrow_mut().events))
+            .unwrap_or_default();
+        for event in events {
+            self.web_event(conversation, event, ctx);
+        }
     }
 
     fn web_event(
@@ -4212,6 +4238,66 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(app.marked.1.contains(&place));
+    }
+
+    fn maximized_app() -> (App, egui::Context) {
+        let (mut app, _) = web_bubble_app(HtmlOpens::Bubble);
+        let ctx = egui::Context::default();
+        pane_frame(&mut app, &ctx);
+        app.web
+            .as_ref()
+            .expect("a web bubble")
+            .borrow_mut()
+            .maximized = true;
+        (app, ctx)
+    }
+
+    #[test]
+    fn esc_restores_a_maximized_web_bubble() {
+        let (mut app, ctx) = maximized_app();
+        pane_frame(&mut app, &ctx);
+        assert!(app.web.as_ref().expect("a web bubble").borrow().maximized);
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let conversations = app.source.mail().conversations();
+        let window = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            events: vec![esc],
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(window, |ui| {
+            app.shortcuts(ui.ctx());
+            app.conversation_pane(ui, &conversations);
+        })
+        .textures_delta
+        .clear();
+        assert!(!app.web.as_ref().expect("a web bubble").borrow().maximized);
+    }
+
+    #[test]
+    fn showing_images_while_maximized_stays_maximized() {
+        let (mut app, ctx) = maximized_app();
+        let conversation = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|found| Some(&found.key) == app.selected.as_ref())
+            .cloned()
+            .expect("the open conversation");
+        let before = app.web.as_ref().expect("a web bubble").borrow().images;
+        app.web_event(&conversation, crate::web_bubble::Event::ToggleImages, &ctx);
+        let web = app.web.as_ref().expect("a web bubble").borrow();
+        assert_eq!(web.images, !before);
+        assert!(web.maximized);
     }
 
     fn demo_app() -> App {
