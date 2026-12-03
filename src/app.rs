@@ -759,6 +759,10 @@ impl App {
             Some(Ok(None)) => None,
             Some(Err(error)) => Some(failed(error)),
         };
+        if matches!(&work, Work::Original { purpose, .. } if matches!(**purpose, Purpose::Draft { .. }))
+        {
+            self.opening_draft = None;
+        }
         if let Some(error) = error {
             self.failures.insert(conversation, error);
             return;
@@ -2126,6 +2130,23 @@ impl App {
                 .rev()
                 .find(|message| &message.mailbox == name && message.uid != 0)
         {
+            if let Some(error) = self.failures.get(&conversation.key).cloned() {
+                let mut again = false;
+                egui::CentralPanel::default()
+                    .frame(Frame::new().fill(palette.canvas))
+                    .show(ui, |ui| {
+                        ui.centered_and_justified(|ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(error).color(palette.failure));
+                                again = ui.button("Try Again").clicked();
+                            });
+                        });
+                    });
+                if again {
+                    self.failures.remove(&conversation.key);
+                }
+                return;
+            }
             if self.opening_draft.as_ref() != Some(&conversation.key) {
                 self.opening_draft = Some(conversation.key.clone());
                 self.fetching.push(Fetching {
@@ -3177,7 +3198,12 @@ impl App {
             self.settings.undo_delay(),
         ) {
             composer::Outcome::Open => {}
-            composer::Outcome::Closed => self.pane = Pane::Conversation,
+            composer::Outcome::Closed => {
+                if self.in_role(Role::Drafts) {
+                    self.selected = None;
+                }
+                self.pane = Pane::Conversation;
+            }
             composer::Outcome::Sent { subject } => {
                 let fresh = self.source.mail().conversations();
                 self.selected = fresh
@@ -3733,7 +3759,10 @@ mod tests {
     use eframe::egui::{self, Modifiers};
     use zirbe_store::Draft;
 
-    use super::{App, Pane, Reading, Shown, Source, alert_for, badged, opens_in_web_view};
+    use super::{
+        App, Fetching, Pane, Purpose, Reading, Shown, Source, Work, alert_for, badged,
+        opens_in_web_view,
+    };
     use crate::composer::Composer;
     use crate::demo::Demo;
     use crate::held::Held;
@@ -3993,6 +4022,29 @@ mod tests {
         settle(&mut app);
         assert!(holds(&app, "First reply"));
         assert!(holds(&app, "Second reply"));
+    }
+
+    #[test]
+    fn a_draft_that_fails_to_open_says_why_and_can_be_opened_again() {
+        let mut app = demo_app();
+        let (answer, reply) = std::sync::mpsc::channel();
+        answer
+            .send(Err("the server did not answer".into()))
+            .expect("a reply");
+        app.opening_draft = Some("draft".into());
+        app.fetching.push(Fetching {
+            conversation: "draft".into(),
+            work: Work::Original {
+                reply,
+                purpose: Box::new(Purpose::Draft {
+                    account: "me@example.com".into(),
+                    message: unread("me@example.com", &[]),
+                }),
+            },
+        });
+        app.poll_fetching(&egui::Context::default());
+        assert_eq!(app.opening_draft, None);
+        assert!(app.failures["draft"].contains("the server did not answer"));
     }
 
     #[test]
