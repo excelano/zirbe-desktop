@@ -21,6 +21,7 @@ use crate::media::{is_audio, is_video};
 use crate::palette::Palette;
 use crate::settings::Settings;
 use crate::system::Clock;
+use crate::web_bubble::{self, Look, WebBubble};
 
 const GAP_FOR_A_TIME: i64 = 60 * 60;
 const PADDING: Vec2 = vec2(12.0, 8.0);
@@ -32,6 +33,8 @@ const CONTROLS: f32 = 20.0;
 const CONTROL_GAP: f32 = 12.0;
 pub const WEB_VIEW: &str = "🌐 Web View";
 const SEEN_HEIGHT: f32 = 48.0;
+const CAP_MARGIN: f32 = 80.0;
+const CAP_LEAST: f32 = 240.0;
 pub const SHOW_IMAGES: &str = "👁 Show Images";
 const SHOW_QUOTED: &str = "Show quoted text";
 const HIDE_QUOTED: &str = "Hide quoted text";
@@ -93,6 +96,7 @@ pub struct View<'a> {
     pub faces: &'a Faces,
     pub sound: Option<Sound<'a>>,
     pub hearing: Option<&'a str>,
+    pub web: Option<&'a RefCell<WebBubble>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -302,7 +306,13 @@ pub fn show(
         }
         let details = ui.scope_id().with(("details", key_of(message)));
         let avatar = (!mine).then_some(!same_sender || !group);
-        let (mut choice, shape) = if message.card.is_some() {
+        let web = view.web.filter(|web| {
+            let web = web.borrow();
+            !web.maximized && key_of(&web.message) == key_of(message)
+        });
+        let (mut choice, shape) = if let Some(web) = web {
+            web_bubble_in(ui, message, mine, &style, avatar, mark, web)
+        } else if message.card.is_some() {
             let left = ui.cursor().left();
             let top = ui.cursor().top();
             let row = Rect::from_min_max(
@@ -346,6 +356,7 @@ pub fn show(
         };
         if !message.seen
             && !mine
+            && web.is_none()
             && ui.clip_rect().intersect(shape).height() >= shape.height().min(SEEN_HEIGHT)
         {
             view.seen.borrow_mut().push(message.clone());
@@ -1045,6 +1056,106 @@ fn message_menu(
     });
 }
 
+fn outline(ui: &Ui, shape: Rect, mark: Mark, palette: &Palette) {
+    let stroke = match mark {
+        Mark::Plain => return,
+        Mark::Found => egui::Stroke::new(1.5, palette.flag.gamma_multiply(0.6)),
+        Mark::Current { scroll } => {
+            if scroll {
+                ui.scroll_to_rect(shape, Some(Align::Center));
+            }
+            egui::Stroke::new(2.5, palette.flag)
+        }
+    };
+    ui.painter().rect_stroke(
+        shape.expand(2.0),
+        CornerRadius::same(18),
+        stroke,
+        egui::StrokeKind::Outside,
+    );
+}
+
+fn web_bubble_in(
+    ui: &mut Ui,
+    message: &Message,
+    mine: bool,
+    style: &Style<'_>,
+    avatar: Option<bool>,
+    mark: Mark,
+    web: &RefCell<WebBubble>,
+) -> (Option<Choice>, Rect) {
+    let palette = style.palette;
+    let (fill, tone) = if mine {
+        (palette.accent, palette.on_accent.gamma_multiply(0.85))
+    } else {
+        (palette.received, palette.secondary)
+    };
+    let images_by_default = style
+        .settings
+        .images_for(message.from.as_ref().map(|from| from.address.as_str()));
+    let full = ui.available_width();
+    let room = (full - 2.0 * EDGE - AVATAR - 8.0 - 2.0 * PADDING.x).max(120.0);
+    let cap = (ui.clip_rect().height() - CAP_MARGIN).max(CAP_LEAST);
+    let mut bubble = web.borrow_mut();
+    let width = bubble.width(room);
+    let origin = ui.cursor().min;
+    let left = if mine {
+        origin.x + full - EDGE - width - 2.0 * PADDING.x
+    } else {
+        origin.x + EDGE + AVATAR + 8.0
+    };
+    let id = ui.scope_id().with(("web bubble", key_of(message)));
+    let mut chosen = None;
+    if let Some(shape) = ui.data(|data| data.get_temp::<Rect>(id)) {
+        let area = ui
+            .interact(shape, id.with("menu"), Sense::click())
+            .on_hover_text(dates::stamp(message.date, style.clock));
+        message_menu(&area, message, (None, images_by_default), true, &mut chosen);
+    }
+    let background = ui.painter().add(egui::Shape::Noop);
+    let inner = Rect::from_min_size(
+        pos2(left + PADDING.x, origin.y + PADDING.y),
+        vec2(width, f32::MAX / 4.0),
+    );
+    let look = Look {
+        fill,
+        tone,
+        palette,
+        settings: style.settings,
+    };
+    let drawn = ui
+        .scope_builder(
+            UiBuilder::new()
+                .max_rect(inner)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_width(width);
+                web_bubble::draw(ui, &mut bubble, room, cap, &look);
+            },
+        )
+        .response
+        .rect;
+    let shape = Rect::from_min_max(
+        pos2(left, origin.y),
+        pos2(left + width + 2.0 * PADDING.x, drawn.bottom() + PADDING.y),
+    );
+    ui.painter().set(
+        background,
+        egui::epaint::RectShape::filled(shape, CornerRadius::same(16), fill),
+    );
+    ui.data_mut(|data| data.insert_temp(id, shape));
+    ui.add_space(PADDING.y);
+    outline(ui, shape, mark, palette);
+    if avatar == Some(true) {
+        let spot = Rect::from_min_size(
+            pos2(origin.x + EDGE, shape.bottom() - AVATAR),
+            vec2(AVATAR, AVATAR),
+        );
+        list::avatar(ui, spot, message.from.as_ref(), style.faces);
+    }
+    (chosen, shape)
+}
+
 fn bubble(
     ui: &mut Ui,
     message: &Message,
@@ -1130,24 +1241,7 @@ fn bubble(
     let shape = Rect::from_min_size(pos2(left, row.top()), size);
     ui.painter()
         .rect_filled(shape, CornerRadius::same(16), fill);
-    let outline = match mark {
-        Mark::Plain => None,
-        Mark::Found => Some(egui::Stroke::new(1.5, palette.flag.gamma_multiply(0.6))),
-        Mark::Current { scroll } => {
-            if scroll {
-                ui.scroll_to_rect(shape, Some(Align::Center));
-            }
-            Some(egui::Stroke::new(2.5, palette.flag))
-        }
-    };
-    if let Some(stroke) = outline {
-        ui.painter().rect_stroke(
-            shape.expand(2.0),
-            CornerRadius::same(18),
-            stroke,
-            egui::StrokeKind::Outside,
-        );
-    }
+    outline(ui, shape, mark, palette);
     if avatar == Some(true) {
         let spot = Rect::from_min_size(
             pos2(row.left() + EDGE, row.bottom() - AVATAR),

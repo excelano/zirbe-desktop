@@ -38,6 +38,7 @@ use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
 use crate::transcribe;
 use crate::voice;
+use crate::web_bubble::{self, Shown, WebBubble};
 
 const SEARCH: &str = "conversation search";
 
@@ -164,12 +165,6 @@ struct Reading {
     message: Message,
     images: bool,
     shown: Shown,
-}
-
-enum Shown {
-    Loading(Reply<String>),
-    Ready { html: String, page: Page },
-    Failed(String),
 }
 
 enum Work {
@@ -336,6 +331,7 @@ pub struct App {
     reacting: Option<Reacting>,
     reaction_sends: Vec<(String, Reply)>,
     auto_opened: Option<String>,
+    web: Option<std::cell::RefCell<WebBubble>>,
     adding_account: bool,
     new_favorite: String,
     sign_in: SignIn,
@@ -400,6 +396,7 @@ impl App {
             reacting: None,
             reaction_sends: Vec::new(),
             auto_opened: None,
+            web: None,
             adding_account: false,
             new_favorite: String::new(),
             sign_in: SignIn::default(),
@@ -2140,6 +2137,7 @@ impl App {
                 .find(|conversation| &conversation.key == key)
         });
         let Some(conversation) = found else {
+            self.web = None;
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(palette.canvas))
                 .show(ui, |ui| {
@@ -2394,6 +2392,10 @@ impl App {
                 self.open_reading(&conversation, message.clone(), images);
             }
         }
+        self.place_web_bubble(&conversation);
+        if let Some(web) = &self.web {
+            web.borrow_mut().poll(ui.ctx());
+        }
         let beside = self.reading.is_some() && ui.available_width() >= WEB_VIEW_BESIDE;
         if beside {
             let widest = ui.available_width() - CONVERSATION_BESIDE;
@@ -2478,12 +2480,21 @@ impl App {
                                         .hearing
                                         .as_ref()
                                         .map(|hearing| hearing.key.as_str()),
+                                    web: self.web.as_ref(),
                                 },
                             )
                         })
                     })
                     .inner;
                 self.listen(&conversation, &me);
+                let events = self
+                    .web
+                    .as_ref()
+                    .map(|web| std::mem::take(&mut web.borrow_mut().events))
+                    .unwrap_or_default();
+                for event in events {
+                    self.web_event(&conversation, event, ui.ctx());
+                }
                 if focused {
                     self.mark_seen(&conversation, seen.into_inner());
                 }
@@ -2744,6 +2755,69 @@ impl App {
         }
         if close {
             self.reading = None;
+        }
+    }
+
+    fn place_web_bubble(&mut self, conversation: &Conversation) {
+        let wanted = opens_in_web_view(conversation)
+            .filter(|message| message.invite.is_none())
+            .filter(|_| self.settings.html_opens == HtmlOpens::Bubble);
+        let keep = self.web.as_ref().is_some_and(|web| {
+            let web = web.borrow();
+            web.conversation == conversation.key
+                && (web.maximized
+                    || wanted.is_some_and(|message| {
+                        bubbles::key_of(message) == bubbles::key_of(&web.message)
+                    }))
+        });
+        if keep {
+            return;
+        }
+        self.web = wanted.map(|message| {
+            let images = self
+                .settings
+                .images_for(message.from.as_ref().map(|from| from.address.as_str()));
+            let reply = self.source.mail().email(&conversation.account, message);
+            std::cell::RefCell::new(WebBubble::new(conversation, message.clone(), images, reply))
+        });
+    }
+
+    fn web_event(
+        &mut self,
+        conversation: &Conversation,
+        event: web_bubble::Event,
+        ctx: &egui::Context,
+    ) {
+        let Some(web) = &self.web else {
+            return;
+        };
+        match event {
+            web_bubble::Event::ToggleImages => web.borrow_mut().toggle_images(ctx),
+            web_bubble::Event::Trust(entry) => {
+                if !web.borrow().images {
+                    web.borrow_mut().toggle_images(ctx);
+                }
+                self.settings.trust(&entry);
+                self.settings.save();
+            }
+            web_bubble::Event::Maximize => web.borrow_mut().maximized = true,
+            web_bubble::Event::Restore => web.borrow_mut().maximized = false,
+            web_bubble::Event::Attachment(choice) => {
+                let (key, account, message) = {
+                    let web = web.borrow();
+                    (
+                        web.conversation.clone(),
+                        web.account.clone(),
+                        web.message.clone(),
+                    )
+                };
+                self.attachment(&key, &account, &message, choice);
+            }
+            web_bubble::Event::Link(link) => self.follow(&link.href, &link.text, true),
+            web_bubble::Event::Read => {
+                let message = web.borrow().message.clone();
+                self.mark_seen(conversation, vec![message]);
+            }
         }
     }
 
@@ -3799,16 +3873,17 @@ mod tests {
     use zirbe_store::Draft;
 
     use super::{
-        App, Fetching, Pane, Purpose, Reading, Shown, Source, Work, alert_for, badged,
-        opens_in_web_view,
+        App, Fetching, Pane, Purpose, Reading, Source, Work, alert_for, badged, opens_in_web_view,
     };
     use crate::composer::Composer;
     use crate::demo::Demo;
     use crate::held::Held;
     use crate::page::Page;
     use crate::palette;
-    use crate::settings::{Settings, Who};
+    use crate::settings::{HtmlOpens, Settings, Who};
     use crate::system::Clock;
+    use crate::web_bubble::{Shown, WebBubble};
+    use std::cell::RefCell;
 
     fn conversation(message_id: &str, alert: Alert) -> Conversation {
         Conversation {
@@ -3988,6 +4063,155 @@ mod tests {
             Alert::Default
         );
         assert_eq!(alert_for(&conversations, &arrival(None)), Alert::Default);
+    }
+
+    fn web_bubble_app(opens: HtmlOpens) -> (App, Conversation) {
+        let mut app = demo_app();
+        app.settings.html_opens = opens;
+        let conversation = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|conversation| {
+                opens_in_web_view(conversation).is_some_and(|message| message.invite.is_none())
+            })
+            .cloned()
+            .expect("a demo conversation ending in HTML mail");
+        app.selected = Some(conversation.key.clone());
+        (app, conversation)
+    }
+
+    fn pane_frame(app: &mut App, ctx: &egui::Context) {
+        let conversations = app.source.mail().conversations();
+        let window = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            focused: true,
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(window, |ui| app.conversation_pane(ui, &conversations))
+            .textures_delta
+            .clear();
+    }
+
+    fn web_key(app: &App) -> Option<String> {
+        app.web
+            .as_ref()
+            .map(|web| crate::bubbles::key_of(&web.borrow().message))
+    }
+
+    #[test]
+    fn the_newest_html_message_opens_in_a_web_bubble() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        pane_frame(&mut app, &egui::Context::default());
+        let newest = opens_in_web_view(&conversation).expect("an HTML message");
+        assert_eq!(web_key(&app), Some(crate::bubbles::key_of(newest)));
+        assert!(app.reading.is_none());
+    }
+
+    #[test]
+    fn text_and_web_view_settings_make_no_web_bubble() {
+        for opens in [HtmlOpens::Text, HtmlOpens::WebView] {
+            let (mut app, _) = web_bubble_app(opens);
+            pane_frame(&mut app, &egui::Context::default());
+            assert!(app.web.is_none(), "{opens:?}");
+        }
+    }
+
+    #[test]
+    fn a_web_bubble_moves_to_newer_mail_unless_maximized() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        app.place_web_bubble(&conversation);
+        let older = web_key(&app).expect("a web bubble");
+        let mut newer = conversation.clone();
+        let mut message = opens_in_web_view(&conversation).cloned().expect("HTML");
+        message.uid += 1000;
+        message.message_id = Some("<newer@example.com>".into());
+        message.date += chrono::Duration::minutes(5);
+        newer.messages.push(message.clone());
+        app.web
+            .as_ref()
+            .expect("a web bubble")
+            .borrow_mut()
+            .maximized = true;
+        app.place_web_bubble(&newer);
+        assert_eq!(web_key(&app), Some(older));
+        app.web
+            .as_ref()
+            .expect("a web bubble")
+            .borrow_mut()
+            .maximized = false;
+        app.place_web_bubble(&newer);
+        assert_eq!(web_key(&app), Some(crate::bubbles::key_of(&message)));
+    }
+
+    #[test]
+    fn leaving_the_conversation_drops_its_web_bubble_and_late_email() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        let message = opens_in_web_view(&conversation).cloned().expect("HTML");
+        let (send, reply) = std::sync::mpsc::channel();
+        app.web = Some(RefCell::new(WebBubble::new(
+            &conversation,
+            message,
+            false,
+            reply,
+        )));
+        let other = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|other| other.key != conversation.key)
+            .cloned()
+            .expect("a second conversation");
+        app.selected = Some(other.key.clone());
+        let ctx = egui::Context::default();
+        pane_frame(&mut app, &ctx);
+        let _ = send.send(Ok("<p>late</p>".into()));
+        pane_frame(&mut app, &ctx);
+        assert!(
+            app.web
+                .as_ref()
+                .is_none_or(|web| web.borrow().conversation == other.key)
+        );
+    }
+
+    #[test]
+    fn a_failed_download_shows_in_the_bubble() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        let message = opens_in_web_view(&conversation).cloned().expect("HTML");
+        let (send, reply) = std::sync::mpsc::channel();
+        app.web = Some(RefCell::new(WebBubble::new(
+            &conversation,
+            message,
+            false,
+            reply,
+        )));
+        let _ = send.send(Err("gone".into()));
+        pane_frame(&mut app, &egui::Context::default());
+        let web = app.web.as_ref().expect("a web bubble").borrow();
+        assert!(matches!(&web.shown, Shown::Failed(error) if error == "gone"));
+    }
+
+    #[test]
+    fn a_web_bubble_marks_its_message_read_once_drawn() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        let message = opens_in_web_view(&conversation).cloned().expect("HTML");
+        assert!(
+            !message.seen,
+            "the demo's newest HTML message starts unread"
+        );
+        let place = (message.mailbox.clone(), message.uid);
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !app.marked.1.contains(&place) && std::time::Instant::now() < deadline {
+            pane_frame(&mut app, &ctx);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.marked.1.contains(&place));
     }
 
     fn demo_app() -> App {

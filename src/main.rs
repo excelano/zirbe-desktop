@@ -32,6 +32,7 @@ mod signin;
 mod system;
 mod transcribe;
 mod voice;
+mod web_bubble;
 
 use eframe::egui::{self, CornerRadius, Stroke, Visuals};
 use zirbe_store::Store;

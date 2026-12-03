@@ -45,7 +45,7 @@ holding those messages is published, so an arrival's conversation is always in
 the list the window reads. A sent message's raw text stays
 in the cache until its copy is seen in the Sent folder, and every sync retries
 saving it there. The app crate is the window: `app.rs` lays it out, `list.rs` draws the
-conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages and their attachment chips,
+conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages and their attachment chips, `web_bubble.rs` the newest HTML message drawn inside its bubble when "HTML email opens" is set to a web bubble (fitted to the email's own width, capped at about a screen, maximized over the conversation),
 `files.rs` opening, saving, picking and dropping files, `composer.rs` the
 new-conversation, forward and draft pane, `people.rs` recipient suggestions
 drawn from the synced mail and `contacts.rs` the desktop address book
