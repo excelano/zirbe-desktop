@@ -28,8 +28,8 @@ impl Who {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HtmlOpens {
-    #[default]
     Text,
+    #[default]
     Bubble,
     WebView,
 }
@@ -64,7 +64,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
-            html_opens: HtmlOpens::Text,
+            html_opens: HtmlOpens::Bubble,
             load_images: false,
             notify: true,
             notify_kinds: BTreeMap::new(),
@@ -209,10 +209,17 @@ mod tests {
     }
 
     #[test]
-    fn settings_saved_without_it_open_as_text() {
+    fn settings_saved_without_it_open_in_a_web_bubble() {
         let settings: Settings = serde_json::from_str(r#"{"open_html":false}"#).unwrap();
-        assert_eq!(settings.html_opens, HtmlOpens::Text);
+        assert_eq!(settings.html_opens, HtmlOpens::Bubble);
         let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.html_opens, HtmlOpens::Bubble);
+        assert_eq!(Settings::default().html_opens, HtmlOpens::Bubble);
+    }
+
+    #[test]
+    fn a_text_bubble_chosen_in_settings_stays_chosen() {
+        let settings: Settings = serde_json::from_str(r#"{"html_opens":"Text"}"#).unwrap();
         assert_eq!(settings.html_opens, HtmlOpens::Text);
     }
 

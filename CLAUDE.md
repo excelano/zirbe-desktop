@@ -100,10 +100,10 @@ run against a live account without touching the real profile.
 
 ## Rules
 
-Messages are shown as text unless the user chooses otherwise. HTML is
-rendered only by Blitz, which runs no script: in Web View, which the user opens
-per message, and in the newest message's bubble when "HTML email opens" is set
-to a web bubble. The page's `NetProvider` in
+Messages are shown as text, except the newest HTML message of a conversation,
+which its bubble draws as HTML unless "HTML email opens" is set to a text bubble
+or Web View. HTML is rendered only by Blitz, which runs no script: in that
+bubble, and in Web View, which the user opens per message. The page's `NetProvider` in
 `src/page.rs` answers images embedded in the message and nothing else, unless
 the user chose Show Images; then it fetches the message's `<img>` sources and
 nothing more, and keeps a response only if it is an image. Plain IMAP or SMTP without TLS is never offered. ffmpeg (a
