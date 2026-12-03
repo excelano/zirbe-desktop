@@ -4206,7 +4206,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_download_shows_in_the_bubble() {
+    fn a_failed_download_is_kept_as_failed() {
         let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
         let message = opens_in_web_view(&conversation).cloned().expect("HTML");
         let (send, reply) = std::sync::mpsc::channel();
@@ -4236,6 +4236,26 @@ mod tests {
         while !app.marked.1.contains(&place) && std::time::Instant::now() < deadline {
             pane_frame(&mut app, &ctx);
             std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(app.marked.1.contains(&place));
+    }
+
+    #[test]
+    fn a_message_whose_email_failed_still_reads_as_text() {
+        let (mut app, conversation) = web_bubble_app(HtmlOpens::Bubble);
+        let message = opens_in_web_view(&conversation).cloned().expect("HTML");
+        let (send, reply) = std::sync::mpsc::channel();
+        app.web = Some(RefCell::new(WebBubble::new(
+            &conversation,
+            message.clone(),
+            false,
+            reply,
+        )));
+        let _ = send.send(Err("gone".into()));
+        let place = (message.mailbox.clone(), message.uid);
+        let ctx = egui::Context::default();
+        for _ in 0..5 {
+            pane_frame(&mut app, &ctx);
         }
         assert!(app.marked.1.contains(&place));
     }

@@ -21,7 +21,7 @@ use crate::media::{is_audio, is_video};
 use crate::palette::Palette;
 use crate::settings::Settings;
 use crate::system::Clock;
-use crate::web_bubble::{self, Look, WebBubble};
+use crate::web_bubble::{self, Look, Shown, WebBubble};
 
 const GAP_FOR_A_TIME: i64 = 60 * 60;
 const PADDING: Vec2 = vec2(12.0, 8.0);
@@ -308,7 +308,9 @@ pub fn show(
         let avatar = (!mine).then_some(!same_sender || !group);
         let web = view.web.filter(|web| {
             let web = web.borrow();
-            !web.maximized && key_of(&web.message) == key_of(message)
+            !web.maximized
+                && matches!(web.shown, Shown::Ready { .. })
+                && key_of(&web.message) == key_of(message)
         });
         let (mut choice, shape) = if let Some(web) = web {
             web_bubble_in(ui, message, mine, &style, avatar, mark, web)
