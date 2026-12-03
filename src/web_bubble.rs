@@ -28,6 +28,7 @@ pub enum Event {
     Trust(String),
     Maximize,
     Restore,
+    ChatView,
     Attachment(Choice),
     Link(Link),
     Read,
@@ -40,6 +41,8 @@ pub struct WebBubble {
     pub images: bool,
     pub shown: Shown,
     pub maximized: bool,
+    pub as_text: bool,
+    pub chosen: bool,
     pub events: Vec<Event>,
     scrolled: bool,
 }
@@ -65,6 +68,8 @@ impl WebBubble {
             images,
             shown: Shown::Loading(reply),
             maximized: false,
+            as_text: false,
+            chosen: false,
             events: Vec::new(),
             scrolled: false,
         }
@@ -106,6 +111,13 @@ impl WebBubble {
             egui::Button::new(RichText::new(text).size(13.0).color(look.tone)).frame(false)
         };
         ui.horizontal(|ui| {
+            if ui
+                .add(control("☰ Chat View"))
+                .on_hover_text("Show this message as text in the conversation")
+                .clicked()
+            {
+                self.events.push(Event::ChatView);
+            }
             let (label, hint) = if self.images {
                 ("👁 Hide Images", "Stop loading pictures from the sender's servers")
             } else {
@@ -143,9 +155,9 @@ impl WebBubble {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (label, hint, event) = if maximized {
-                    ("✕ Restore", "Back to the conversation (Esc)", Event::Restore)
+                    ("🗗 Restore", "Back to the conversation (Esc)", Event::Restore)
                 } else {
-                    ("⤢ Maximize", "Read the whole email on its own", Event::Maximize)
+                    ("🗖 Maximize", "Read the whole email on its own", Event::Maximize)
                 };
                 if ui.add(control(label)).on_hover_text(hint).clicked() {
                     self.events.push(event);

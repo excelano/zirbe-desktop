@@ -309,6 +309,7 @@ pub fn show(
         let web = view.web.filter(|web| {
             let web = web.borrow();
             !web.maximized
+                && !web.as_text
                 && matches!(web.shown, Shown::Ready { .. })
                 && key_of(&web.message) == key_of(message)
         });

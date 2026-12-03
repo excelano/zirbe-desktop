@@ -139,14 +139,17 @@ password in the desktop keyring under `service=zirbe`.
 
 ## Privacy
 
-Messages are shown as text. A message with an HTML version carries
-Web View and Show Images at the top of its bubble. Web View downloads that
-message again from your server and shows its full HTML in the reading pane,
-drawn by Zirbe itself with nothing loaded from the network; pictures the sender
-embedded in the message still show. Show Images loads the sender's linked
-pictures too, which can tell the sender you opened the message and roughly
-where you are. Settings can open HTML email in Web View and load its pictures
-without being asked; both are off until you turn them on. Always Show Images,
+The newest message of a conversation, when it has an HTML version, is
+downloaded again from your server and drawn in its bubble as the sender laid it
+out; older messages are shown as text and carry Web View and Show Images at the
+top of their bubbles, which draw that message's HTML in its bubble instead (or
+in the reading pane, when Settings opens HTML email in Web View). Chat View
+turns a drawn message back into text. Either way the HTML is drawn by Zirbe itself with nothing loaded from the
+network; pictures the sender embedded in the message still show. Show Images
+loads the sender's linked pictures too, which can tell the sender you opened
+the message and roughly where you are. Settings can show HTML email as text
+instead, open it in Web View, and load its pictures without being asked;
+loading pictures is off until you turn it on. Always Show Images,
 beside Show Images, loads pictures without asking for one sender or for anyone
 at their domain, and Settings lists those choices to take back. A link in Web View
 opens in your browser after a dialog shows the site it really goes to, warns
