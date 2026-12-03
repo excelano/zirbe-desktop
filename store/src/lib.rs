@@ -1224,11 +1224,21 @@ impl<S: Server> Worker<S> {
                         .map(|(uid, _)| *uid)
                         .collect();
                 if !unwanted.is_empty() {
-                    move_messages(&mut connection, &host, INBOX, &unwanted, &junk, || {}).await?;
-                    for uid in &unwanted {
-                        data.inbox.messages.remove(uid);
-                    }
+                    data.owed.changes.push(OwedChange {
+                        mailbox: INBOX.into(),
+                        uid_validity: data.inbox.uid_validity,
+                        uids: unwanted,
+                        action: Action::Move {
+                            to: junk,
+                            create: false,
+                        },
+                        failures: 0,
+                    });
+                    owed::apply_locally(&mut data);
                     data.inbox.listed = None;
+                    if owed_changes.is_none() {
+                        settle_changes(&mut connection, &host, &mut data).await?;
+                    }
                 }
             }
             let mut fresh: Vec<Arrival> = arrived

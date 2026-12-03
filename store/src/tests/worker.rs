@@ -407,6 +407,31 @@ fn a_blocked_sender_is_moved_to_junk_when_the_inbox_is_next_checked() {
 }
 
 #[test]
+fn a_blocked_sender_is_copied_to_junk_once_however_often_the_delete_fails() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "pest@example.net", "Offer", 1, None));
+        fake.deliver(INBOX, &mail("b", "ana@example.org", "Lunch", 2, None));
+    });
+    harness.server.offer_move(false);
+    harness.server.fail("delete", true);
+    harness
+        .store
+        .block(&harness.key(), "pest@example.net", true);
+    harness.settle();
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Lunch"]);
+    for _ in 0..2 {
+        harness.store.refresh();
+        harness.settle();
+    }
+    harness.server.fail("delete", false);
+    harness.store.refresh();
+    harness.settle();
+    assert_eq!(harness.server.uids(INBOX), [2]);
+    assert_eq!(harness.server.uids(SPAM).len(), 1);
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Lunch"]);
+}
+
+#[test]
 fn new_mail_announced_by_the_server_is_fetched_and_queued_as_an_arrival() {
     let harness = signed_in(|fake| {
         fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
