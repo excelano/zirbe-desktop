@@ -1022,3 +1022,66 @@ fn an_email_downloads_while_a_sync_is_running() {
         "the email waited for the sync"
     );
 }
+
+#[test]
+fn an_email_asked_for_twice_at_once_is_downloaded_once() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &html_mail("n3"));
+    });
+    let message = newest(&harness);
+    harness.server.take_log();
+    let first = harness.store.email(&harness.key(), &message);
+    let second = harness.store.email(&harness.key(), &message);
+    for reply in [first, second] {
+        let document = reply
+            .recv_timeout(WAIT)
+            .expect("a reply")
+            .expect("the email");
+        assert!(document.contains("This is n3."));
+    }
+    let downloads = harness
+        .server
+        .take_log()
+        .into_iter()
+        .filter(|entry| entry.starts_with("whole "))
+        .count();
+    assert_eq!(downloads, 1);
+}
+
+#[test]
+fn an_email_fetched_ahead_opens_without_another_download() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &html_mail("n4"));
+    });
+    let message = newest(&harness);
+    harness.server.take_log();
+    harness.store.prefetch(&harness.key(), &message);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !harness
+        .server
+        .state()
+        .log
+        .iter()
+        .any(|entry| entry.starts_with("whole "))
+    {
+        assert!(Instant::now() < deadline, "the email was not fetched ahead");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    harness.server.take_log();
+    let document = harness
+        .store
+        .email(&harness.key(), &message)
+        .recv_timeout(WAIT)
+        .expect("a reply")
+        .expect("the email");
+    assert!(document.contains("This is n4."));
+    assert!(
+        !harness
+            .server
+            .take_log()
+            .iter()
+            .any(|entry| entry.starts_with("whole ")),
+        "the email was downloaded again"
+    );
+}

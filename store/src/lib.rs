@@ -222,6 +222,7 @@ pub trait MailSource {
     fn refresh(&self);
     fn transcribed(&self, account: &str, message: &Message, text: String);
     fn email(&self, account: &str, message: &Message) -> Reply<String>;
+    fn prefetch(&self, account: &str, message: &Message);
     fn attachment(&self, account: &str, message: &Message, index: usize) -> Reply<Vec<u8>>;
 }
 
@@ -357,6 +358,10 @@ enum Command {
         at: Located,
         reply: reply::Sender<Result<String, String>>,
     },
+    Prefetch {
+        account: String,
+        at: Located,
+    },
     Attachment {
         account: String,
         at: Located,
@@ -398,6 +403,7 @@ impl Store {
             shared: Arc::clone(&shared),
             kept: Arc::default(),
             turns: HashMap::new(),
+            ahead: HashMap::new(),
         };
         let worker = Worker {
             server,
@@ -703,6 +709,15 @@ impl MailSource for Store {
         receiver
     }
 
+    fn prefetch(&self, account: &str, message: &Message) {
+        if message.uid != 0 {
+            let _ = self.fetches.send(Command::Prefetch {
+                account: account.to_string(),
+                at: Located::of(message),
+            });
+        }
+    }
+
     fn attachment(&self, account: &str, message: &Message, index: usize) -> Reply<Vec<u8>> {
         let (sender, receiver) = reply::channel();
         self.download(
@@ -734,6 +749,7 @@ struct Fetcher<S: Server> {
     shared: Arc<Shared>,
     kept: Arc<Mutex<email::Kept>>,
     turns: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    ahead: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 impl<S: Server> Fetcher<S> {
@@ -746,26 +762,15 @@ impl<S: Server> Fetcher<S> {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Email { account, at, reply } => {
-                let kept = Arc::clone(&self.kept);
-                if let Some(document) = kept.lock().expect("kept lock").get(&account, &at) {
-                    let _ = reply.send(Ok(document));
-                    return;
-                }
-                let raw = self.whole(&account, &at);
+                let turn = self.turn(&account);
+                let document = self.email(account, at, turn);
                 tokio::spawn(async move {
-                    let document = match raw.await {
-                        Ok(raw) => blocking(move || email::document(&raw))
-                            .await
-                            .ok_or_else(|| "the message could not be read".to_string()),
-                        Err(error) => Err(error),
-                    };
-                    if let Ok(document) = &document {
-                        kept.lock()
-                            .expect("kept lock")
-                            .keep(&account, &at, document);
-                    }
-                    let _ = reply.send(document);
+                    let _ = reply.send(document.await);
                 });
+            }
+            Command::Prefetch { account, at } => {
+                let lane = Arc::clone(self.ahead.entry(account.clone()).or_default());
+                tokio::spawn(self.email(account, at, lane));
             }
             Command::Attachment {
                 account,
@@ -774,8 +779,10 @@ impl<S: Server> Fetcher<S> {
                 name,
                 reply,
             } => {
+                let turn = self.turn(&account);
                 let raw = self.whole(&account, &at);
                 tokio::spawn(async move {
+                    let _turn = turn.lock().await;
                     let file = match raw.await {
                         Ok(raw) => blocking(move || content::attachment(&raw, index, &name))
                             .await
@@ -788,8 +795,10 @@ impl<S: Server> Fetcher<S> {
                 });
             }
             Command::Original { account, at, reply } => {
+                let turn = self.turn(&account);
                 let raw = self.whole(&account, &at);
                 tokio::spawn(async move {
+                    let _turn = turn.lock().await;
                     let original = match raw.await {
                         Ok(raw) => blocking(move || content::original(&raw))
                             .await
@@ -803,11 +812,43 @@ impl<S: Server> Fetcher<S> {
         }
     }
 
+    fn email(
+        &self,
+        account: String,
+        at: Located,
+        lane: Arc<tokio::sync::Mutex<()>>,
+    ) -> impl Future<Output = Result<String, String>> + Send + use<S> {
+        let kept = Arc::clone(&self.kept);
+        let raw = self.whole(&account, &at);
+        async move {
+            let _turn = lane.lock().await;
+            if let Some(document) = kept.lock().expect("kept lock").get(&account, &at) {
+                return Ok(document);
+            }
+            let document = match raw.await {
+                Ok(raw) => blocking(move || email::document(&raw))
+                    .await
+                    .ok_or_else(|| "the message could not be read".to_string()),
+                Err(error) => Err(error),
+            };
+            if let Ok(document) = &document {
+                kept.lock()
+                    .expect("kept lock")
+                    .keep(&account, &at, document);
+            }
+            document
+        }
+    }
+
+    fn turn(&mut self, account: &str) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(self.turns.entry(account.to_string()).or_default())
+    }
+
     fn whole(
-        &mut self,
+        &self,
         account: &str,
         at: &Located,
-    ) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<u8>, String>> + Send + use<S> {
         let known = self
             .shared
             .published
@@ -817,13 +858,11 @@ impl<S: Server> Fetcher<S> {
             .iter()
             .find(|known| known.key() == account)
             .cloned();
-        let turn = Arc::clone(self.turns.entry(account.to_string()).or_default());
         let server = Arc::clone(&self.server);
         let mailbox = at.mailbox.clone();
         let uid = at.uid;
         async move {
             let known = known.ok_or("that account is no longer signed in")?;
-            let _turn = turn.lock().await;
             whole(&*server, &known, &mailbox, uid).await
         }
     }
@@ -1123,6 +1162,7 @@ impl<S: Server> Worker<S> {
                 keys,
                 highest,
             } => self.empty(&account, &mailbox, &keys, highest).await,
+            Command::Prefetch { .. } => {}
             Command::Email { account, at, reply } => {
                 let document = match self.raw(&account, &at).await {
                     Ok(raw) => blocking(move || email::document(&raw))

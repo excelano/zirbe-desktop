@@ -818,6 +818,8 @@ impl MailSource for Demo {
         receiver
     }
 
+    fn prefetch(&self, _account: &str, _message: &Message) {}
+
     fn email(&self, _account: &str, message: &Message) -> Reply<String> {
         if message.subject == NEWSLETTER {
             let (reply, receiver) = mpsc::channel();

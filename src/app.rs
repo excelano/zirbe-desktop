@@ -112,6 +112,7 @@ const WEB_VIEW_BESIDE: f32 = 1000.0;
 const CONVERSATION_BESIDE: f32 = 360.0;
 const WEB_VIEW_WIDTH: f32 = 680.0;
 const WEB_VIEW_NARROWEST: f32 = 480.0;
+const PREFETCH: usize = 5;
 
 enum Unsubscribing {
     Reading {
@@ -332,6 +333,7 @@ pub struct App {
     reaction_sends: Vec<(String, Reply)>,
     auto_opened: Option<String>,
     web: Option<std::cell::RefCell<WebBubble>>,
+    prefetched: HashSet<(String, String)>,
     adding_account: bool,
     new_favorite: String,
     sign_in: SignIn,
@@ -397,6 +399,7 @@ impl App {
             reaction_sends: Vec::new(),
             auto_opened: None,
             web: None,
+            prefetched: HashSet::new(),
             adding_account: false,
             new_favorite: String::new(),
             sign_in: SignIn::default(),
@@ -906,6 +909,7 @@ impl App {
                     })
                     .collect();
                 self.shown = shown.iter().map(|c| c.key.clone()).collect();
+                self.prefetch(&shown);
                 match action {
                     Some(ListAction::SelectAll) => self.select_all(),
                     Some(ListAction::MarkAllRead) => {
@@ -2785,9 +2789,8 @@ impl App {
     }
 
     fn place_web_bubble(&mut self, conversation: &Conversation) {
-        let wanted = opens_in_web_view(conversation)
-            .filter(|message| message.invite.is_none())
-            .filter(|_| self.settings.html_opens == HtmlOpens::Bubble);
+        let wanted =
+            in_web_bubble(conversation).filter(|_| self.settings.html_opens == HtmlOpens::Bubble);
         let keep = self.web.as_ref().is_some_and(|web| {
             let web = web.borrow();
             let held = conversation
@@ -2815,6 +2818,24 @@ impl App {
             web.scrolled = self.find.is_some();
             std::cell::RefCell::new(web)
         });
+    }
+
+    fn prefetch(&mut self, shown: &[&Conversation]) {
+        if self.settings.html_opens == HtmlOpens::Text {
+            return;
+        }
+        let ahead = shown
+            .iter()
+            .filter_map(|conversation| {
+                in_web_bubble(conversation).map(|message| (*conversation, message))
+            })
+            .take(PREFETCH);
+        for (conversation, message) in ahead {
+            let place = (conversation.account.clone(), bubbles::key_of(message));
+            if self.prefetched.insert(place) {
+                self.source.mail().prefetch(&conversation.account, message);
+            }
+        }
     }
 
     fn open_web(&mut self, conversation: &Conversation, message: Message, images: bool) {
@@ -3919,6 +3940,10 @@ fn opens_in_web_view(conversation: &Conversation) -> Option<&Message> {
         .filter(|message| message.html && message.designed)
 }
 
+fn in_web_bubble(conversation: &Conversation) -> Option<&Message> {
+    opens_in_web_view(conversation).filter(|message| message.invite.is_none())
+}
+
 fn alert_for(conversations: &[Conversation], arrival: &Arrival) -> Alert {
     arrival
         .message_id
@@ -4463,6 +4488,24 @@ mod tests {
         app.settings.html_opens = HtmlOpens::Text;
         app.place_web_bubble(&conversation);
         assert!(app.web.is_none());
+    }
+
+    #[test]
+    fn the_newest_designed_emails_in_the_list_are_fetched_ahead() {
+        for (opens, expected) in [
+            (HtmlOpens::Bubble, true),
+            (HtmlOpens::WebView, true),
+            (HtmlOpens::Text, false),
+        ] {
+            let (mut app, conversation) = web_bubble_app(opens);
+            app.selected = None;
+            let conversations = app.source.mail().conversations();
+            let shown: Vec<&Conversation> = conversations.iter().collect();
+            app.prefetch(&shown);
+            let newest = opens_in_web_view(&conversation).expect("HTML");
+            let place = (conversation.account.clone(), crate::bubbles::key_of(newest));
+            assert_eq!(app.prefetched.contains(&place), expected, "{opens:?}");
+        }
     }
 
     fn maximized_app() -> (App, egui::Context) {
