@@ -1,9 +1,50 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::collections::{HashMap, VecDeque};
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use mail_parser::MessageParser;
+
+use crate::Located;
+
+const KEPT_BYTES: usize = 32 * 1024 * 1024;
+
+type Place = (String, String, u32);
+
+#[derive(Default)]
+pub(crate) struct Kept {
+    order: VecDeque<Place>,
+    documents: HashMap<Place, String>,
+    bytes: usize,
+}
+
+impl Kept {
+    pub(crate) fn get(&self, account: &str, at: &Located) -> Option<String> {
+        self.documents
+            .get(&(account.to_string(), at.mailbox.clone(), at.uid))
+            .cloned()
+    }
+
+    pub(crate) fn keep(&mut self, account: &str, at: &Located, document: &str) {
+        let place = (account.to_string(), at.mailbox.clone(), at.uid);
+        if document.len() > KEPT_BYTES || self.documents.contains_key(&place) {
+            return;
+        }
+        while self.bytes + document.len() > KEPT_BYTES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(gone) = self.documents.remove(&oldest) {
+                self.bytes -= gone.len();
+            }
+        }
+        self.bytes += document.len();
+        self.order.push_back(place.clone());
+        self.documents.insert(place, document.to_string());
+    }
+}
 
 pub(crate) fn document(raw: &[u8]) -> Option<String> {
     let message = MessageParser::default().parse(raw)?;
@@ -106,7 +147,29 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{document, replace_cid};
+    use super::{KEPT_BYTES, Kept, document, replace_cid};
+    use crate::Located;
+
+    fn at(uid: u32) -> Located {
+        Located {
+            mailbox: "INBOX".into(),
+            uid,
+            message_id: None,
+        }
+    }
+
+    #[test]
+    fn kept_emails_give_way_to_newer_ones_past_the_limit() {
+        let mut kept = Kept::default();
+        let third = "x".repeat(KEPT_BYTES / 3 + 1);
+        for uid in 1..=3 {
+            kept.keep("a", &at(uid), &third);
+        }
+        assert!(kept.get("a", &at(1)).is_none());
+        assert!(kept.get("a", &at(2)).is_some());
+        assert!(kept.get("a", &at(3)).is_some());
+        assert!(kept.get("b", &at(3)).is_none());
+    }
 
     #[test]
     fn paints_inline_images_from_the_message() {

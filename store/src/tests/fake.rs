@@ -121,11 +121,9 @@ impl Fake {
         changed.notify_all();
     }
 
-    fn wait_while_paused(&self) {
-        let (paused, changed) = &*self.paused;
-        let mut on = paused.lock().expect("pause lock");
-        while *on {
-            on = changed.wait(on).expect("pause lock");
+    async fn wait_while_paused(&self) {
+        while *self.paused.0.lock().expect("pause lock") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 
@@ -312,7 +310,7 @@ impl Session for FakeSession {
     async fn close(self) {}
 
     async fn folders(&mut self, _host: &str) -> Result<Vec<FolderInfo>, String> {
-        self.fake.wait_while_paused();
+        self.fake.wait_while_paused().await;
         let mut state = self.state();
         state.attempt("folders", "folders".into())?;
         let listed = state

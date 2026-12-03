@@ -42,7 +42,10 @@ IDLE in 25-second rounds and asks for that account's sync when the server
 reports a change or the message count moves; new unread mail from others found
 by a sync is queued for the window as arrivals, only after the snapshot
 holding those messages is published, so an arrival's conversation is always in
-the list the window reads. A sent message's raw text stays
+the list the window reads. Downloads of a message from the server (an email for Web View
+or a web bubble, an attachment, the quoted text) run on their own task beside
+the sync, one at a time per account, and the emails built from them are kept in
+memory for the session. A sent message's raw text stays
 in the cache until its copy is seen in the Sent folder, and every sync retries
 saving it there. The app crate is the window: `app.rs` lays it out, `list.rs` draws the
 conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages and their attachment chips,

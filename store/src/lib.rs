@@ -243,6 +243,7 @@ impl Located {
 pub struct Store {
     shared: Arc<Shared>,
     commands: mpsc::UnboundedSender<Command>,
+    fetches: mpsc::UnboundedSender<Command>,
 }
 
 struct Shared {
@@ -389,8 +390,16 @@ impl Store {
             notify: Box::new(notify),
         });
         let (commands, receiver) = mpsc::unbounded_channel();
+        let (fetches, fetched) = mpsc::unbounded_channel();
+        let server = Arc::new(server);
+        let fetcher = Fetcher {
+            server: Arc::clone(&server),
+            shared: Arc::clone(&shared),
+            kept: Arc::default(),
+            turns: HashMap::new(),
+        };
         let worker = Worker {
-            server: Arc::new(server),
+            server,
             shared: Arc::clone(&shared),
             accounts_path: config_dir.join("accounts.json"),
             cache_dir,
@@ -411,10 +420,17 @@ impl Store {
                     .enable_all()
                     .build()
                     .expect("a runtime for mail sync")
-                    .block_on(worker.run(receiver));
+                    .block_on(async {
+                        tokio::spawn(fetcher.run(fetched));
+                        worker.run(receiver).await;
+                    });
             })
             .expect("a thread for mail sync");
-        Store { shared, commands }
+        Store {
+            shared,
+            commands,
+            fetches,
+        }
     }
 
     pub fn sign_in(&self, account: Account, password: String) -> Reply {
@@ -560,11 +576,14 @@ impl MailSource for Store {
 
     fn original(&self, account: &str, message: &Message) -> Reply<Original> {
         let (sender, receiver) = reply::channel();
-        let _ = self.commands.send(Command::Original {
-            account: account.to_string(),
-            at: Located::of(message),
-            reply: sender,
-        });
+        self.download(
+            message,
+            Command::Original {
+                account: account.to_string(),
+                at: Located::of(message),
+                reply: sender,
+            },
+        );
         receiver
     }
 
@@ -672,25 +691,155 @@ impl MailSource for Store {
 
     fn email(&self, account: &str, message: &Message) -> Reply<String> {
         let (sender, receiver) = reply::channel();
-        let _ = self.commands.send(Command::Email {
-            account: account.to_string(),
-            at: Located::of(message),
-            reply: sender,
-        });
+        self.download(
+            message,
+            Command::Email {
+                account: account.to_string(),
+                at: Located::of(message),
+                reply: sender,
+            },
+        );
         receiver
     }
 
     fn attachment(&self, account: &str, message: &Message, index: usize) -> Reply<Vec<u8>> {
         let (sender, receiver) = reply::channel();
-        let _ = self.commands.send(Command::Attachment {
-            account: account.to_string(),
-            at: Located::of(message),
-            index,
-            name: message.attachments.get(index).cloned().unwrap_or_default(),
-            reply: sender,
-        });
+        self.download(
+            message,
+            Command::Attachment {
+                account: account.to_string(),
+                at: Located::of(message),
+                index,
+                name: message.attachments.get(index).cloned().unwrap_or_default(),
+                reply: sender,
+            },
+        );
         receiver
     }
+}
+
+impl Store {
+    fn download(&self, message: &Message, command: Command) {
+        let _ = if message.uid == 0 {
+            self.commands.send(command)
+        } else {
+            self.fetches.send(command)
+        };
+    }
+}
+
+struct Fetcher<S: Server> {
+    server: Arc<S>,
+    shared: Arc<Shared>,
+    kept: Arc<Mutex<email::Kept>>,
+    turns: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl<S: Server> Fetcher<S> {
+    async fn run(mut self, mut fetches: mpsc::UnboundedReceiver<Command>) {
+        while let Some(command) = fetches.recv().await {
+            self.handle(command);
+        }
+    }
+
+    fn handle(&mut self, command: Command) {
+        match command {
+            Command::Email { account, at, reply } => {
+                let kept = Arc::clone(&self.kept);
+                if let Some(document) = kept.lock().expect("kept lock").get(&account, &at) {
+                    let _ = reply.send(Ok(document));
+                    return;
+                }
+                let raw = self.whole(&account, &at);
+                tokio::spawn(async move {
+                    let document = match raw.await {
+                        Ok(raw) => blocking(move || email::document(&raw))
+                            .await
+                            .ok_or_else(|| "the message could not be read".to_string()),
+                        Err(error) => Err(error),
+                    };
+                    if let Ok(document) = &document {
+                        kept.lock()
+                            .expect("kept lock")
+                            .keep(&account, &at, document);
+                    }
+                    let _ = reply.send(document);
+                });
+            }
+            Command::Attachment {
+                account,
+                at,
+                index,
+                name,
+                reply,
+            } => {
+                let raw = self.whole(&account, &at);
+                tokio::spawn(async move {
+                    let file = match raw.await {
+                        Ok(raw) => blocking(move || content::attachment(&raw, index, &name))
+                            .await
+                            .ok_or_else(|| {
+                                "the attachment is no longer in the message".to_string()
+                            }),
+                        Err(error) => Err(error),
+                    };
+                    let _ = reply.send(file);
+                });
+            }
+            Command::Original { account, at, reply } => {
+                let raw = self.whole(&account, &at);
+                tokio::spawn(async move {
+                    let original = match raw.await {
+                        Ok(raw) => blocking(move || content::original(&raw))
+                            .await
+                            .ok_or_else(|| "the message could not be read".to_string()),
+                        Err(error) => Err(error),
+                    };
+                    let _ = reply.send(original);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn whole(
+        &mut self,
+        account: &str,
+        at: &Located,
+    ) -> impl Future<Output = Result<Vec<u8>, String>> + Send + 'static {
+        let known = self
+            .shared
+            .published
+            .read()
+            .expect("published lock")
+            .accounts
+            .iter()
+            .find(|known| known.key() == account)
+            .cloned();
+        let turn = Arc::clone(self.turns.entry(account.to_string()).or_default());
+        let server = Arc::clone(&self.server);
+        let mailbox = at.mailbox.clone();
+        let uid = at.uid;
+        async move {
+            let known = known.ok_or("that account is no longer signed in")?;
+            let _turn = turn.lock().await;
+            whole(&*server, &known, &mailbox, uid).await
+        }
+    }
+}
+
+async fn whole<S: Server>(
+    server: &S,
+    account: &Account,
+    mailbox: &str,
+    uid: u32,
+) -> Result<Vec<u8>, String> {
+    let password = server.password(&account.key()).await?;
+    let host = account.imap_host.trim().to_string();
+    let mut connection = server.connect(account, &password).await?;
+    let raw = connection.whole(&host, mailbox, uid).await;
+    connection.close().await;
+    raw
 }
 
 struct Worker<S: Server> {
@@ -1829,11 +1978,6 @@ impl<S: Server> Worker<S> {
                 .and_then(|copy| STANDARD.decode(&copy.raw).ok())
                 .ok_or_else(|| "this message is not on the server yet".into());
         }
-        let password = self.server.password(account).await?;
-        let host = known.imap_host.trim().to_string();
-        let mut connection = self.server.connect(&known, &password).await?;
-        let raw = connection.whole(&host, &at.mailbox, at.uid).await;
-        connection.close().await;
-        raw
+        whole(&*self.server, &known, &at.mailbox, at.uid).await
     }
 }

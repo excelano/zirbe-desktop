@@ -961,3 +961,64 @@ fn a_reaction_to_a_message_not_held_is_not_an_arrival() {
     assert_eq!(subjects, ["Hike"]);
     assert_eq!(harness.titles(&Scope::AllInboxes), ["Hike", "Lunch"]);
 }
+
+fn html_mail(id: &str) -> String {
+    format!(
+        "From: news@example.org\r\nTo: {ME}\r\nSubject: News\r\n\
+         Date: Mon, 16 Nov 2026 10:05:00 +0000\r\nMessage-ID: <{id}@example.org>\r\n\
+         Content-Type: text/html; charset=utf-8\r\n\r\n<p>This is {id}.</p>\r\n"
+    )
+}
+
+fn newest(harness: &Harness<Fake>) -> crate::Message {
+    harness
+        .held(&harness.folder(INBOX))
+        .into_iter()
+        .flat_map(|conversation| conversation.messages)
+        .find(|message| message.html)
+        .expect("an HTML message")
+}
+
+#[test]
+fn an_email_opened_again_is_not_downloaded_again() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &html_mail("n1"));
+    });
+    let message = newest(&harness);
+    harness.server.take_log();
+    for _ in 0..2 {
+        let document = harness
+            .store
+            .email(&harness.key(), &message)
+            .recv_timeout(WAIT)
+            .expect("a reply")
+            .expect("the email");
+        assert!(document.contains("This is n1."));
+    }
+    let downloads = harness
+        .server
+        .take_log()
+        .into_iter()
+        .filter(|entry| entry.starts_with("whole "))
+        .count();
+    assert_eq!(downloads, 1);
+}
+
+#[test]
+fn an_email_downloads_while_a_sync_is_running() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &html_mail("n2"));
+    });
+    let message = newest(&harness);
+    harness.server.pause_folders(true);
+    harness.store.refresh();
+    std::thread::sleep(Duration::from_millis(200));
+    let reply = harness.store.email(&harness.key(), &message);
+    let answer = reply.recv_timeout(Duration::from_secs(3));
+    harness.server.pause_folders(false);
+    harness.settle();
+    assert!(
+        answer.is_ok_and(|document| document.is_ok()),
+        "the email waited for the sync"
+    );
+}
