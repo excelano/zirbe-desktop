@@ -70,6 +70,7 @@ pub(crate) struct State {
     pub size_limit: Option<u64>,
     pub keyring: BTreeMap<String, String>,
     pub without_move: bool,
+    pub logins: usize,
 }
 
 impl State {
@@ -242,6 +243,7 @@ impl Server for Fake {
         if self.state().failing.contains("connect") {
             return Err(format!("{} could not be reached", account.imap_host));
         }
+        self.state().logins += 1;
         self.check(account, password)?;
         Ok(FakeSession { fake: self.clone() })
     }

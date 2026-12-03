@@ -122,6 +122,12 @@ async fn move_messages<S: Session>(
     connection.delete(host, mailbox, uids).await
 }
 
+/// Whether a login failed because the server refused the password, which
+/// trying again with the same one cannot change.
+fn refused(error: &str) -> bool {
+    error.contains("refused the address or password")
+}
+
 fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / 1_000_000.0)
 }
@@ -754,10 +760,14 @@ impl<S: Server> Worker<S> {
                     Ok(password) => server.connect(&account, &password).await,
                     Err(error) => Err(error),
                 };
-                let Ok(mut connection) = opened else {
-                    tokio::time::sleep(retry).await;
-                    retry = (retry * 2).min(WATCH_RETRY_MOST);
-                    continue;
+                let mut connection = match opened {
+                    Ok(connection) => connection,
+                    Err(error) if refused(&error) => return,
+                    Err(_) => {
+                        tokio::time::sleep(retry).await;
+                        retry = (retry * 2).min(WATCH_RETRY_MOST);
+                        continue;
+                    }
                 };
                 let mut known = None;
                 while let Ok((next, exists, news)) =
@@ -807,6 +817,7 @@ impl<S: Server> Worker<S> {
         self.server.check_smtp(&known, &password).await?;
         self.server.save_password(&known.key(), &password).await?;
         self.locked.remove(account);
+        self.watch(known);
         self.publish();
         Ok(())
     }
@@ -1122,16 +1133,22 @@ impl<S: Server> Worker<S> {
         self.set_status(Status::Syncing);
         let mut failures = Vec::new();
         for account in accounts {
-            match self.sync_account(&account).await {
-                Ok(()) => {
-                    self.locked.remove(&account.key());
-                }
-                Err(error) => {
-                    if error.contains("refused the address or password") {
-                        self.locked.insert(account.key());
+            if self.locked.contains(&account.key()) {
+                failures.push(format!(
+                    "{}: {} refused the saved password; choose Sign In Again in Settings",
+                    account.address,
+                    account.imap_host.trim()
+                ));
+                continue;
+            }
+            if let Err(error) = self.sync_account(&account).await {
+                if refused(&error) {
+                    self.locked.insert(account.key());
+                    if let Some(watcher) = self.watchers.remove(&account.key()) {
+                        watcher.abort();
                     }
-                    failures.push(format!("{}: {error}", account.address));
                 }
+                failures.push(format!("{}: {error}", account.address));
             }
             self.save_data(&account.key());
             self.publish();

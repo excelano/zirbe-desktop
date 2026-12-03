@@ -96,6 +96,13 @@ fn a_password_the_server_stops_accepting_locks_the_account() {
     harness.settle();
     assert!(harness.store.locked(&harness.key()));
     assert!(matches!(harness.store.status(), Status::Failed(error) if error.contains("refused")));
+    let logins = harness.server.state().logins;
+    for _ in 0..2 {
+        harness.store.refresh();
+        harness.settle();
+    }
+    assert_eq!(harness.server.state().logins, logins);
+    assert!(matches!(harness.store.status(), Status::Failed(error) if error.contains("refused")));
     harness
         .store
         .sign_in_again(&harness.key(), "changed".into())
