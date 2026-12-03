@@ -34,8 +34,42 @@ pub fn private(kind: &str) -> Result<PathBuf, String> {
     Ok(directory)
 }
 
+/// Removes the working folders that earlier runs of Zirbe left behind,
+/// leaving those of another Zirbe still running.
 pub fn clear() {
-    let _ = fs::remove_dir_all(folder());
+    sweep(&folder(), std::process::id(), running);
+}
+
+/// Removes the folders under `root`'s kinds that belong to a process other
+/// than one `running`, or to an earlier process that had this one's ID.
+fn sweep(root: &Path, own: u32, running: impl Fn(u32) -> bool) {
+    let Ok(kinds) = fs::read_dir(root) else {
+        return;
+    };
+    for kind in kinds.flatten() {
+        let Ok(folders) = fs::read_dir(kind.path()) else {
+            continue;
+        };
+        for folder in folders.flatten() {
+            let pid = folder
+                .file_name()
+                .to_str()
+                .and_then(|name| name.split('-').next()?.parse::<u32>().ok());
+            if pid.is_none_or(|pid| pid == own || !running(pid)) {
+                let _ = fs::remove_dir_all(folder.path());
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn running(pid: u32) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn running(_pid: u32) -> bool {
+    true
 }
 
 fn file_name(name: &str) -> String {
@@ -122,12 +156,37 @@ pub fn size(files: &[Outgoing]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use super::{file_name, sweep};
 
     #[test]
     fn keeps_a_name_inside_its_folder() {
         assert_eq!(file_name("../../.bashrc"), "_.._.bashrc");
         assert_eq!(file_name("..."), "attachment");
         assert_eq!(file_name("Grüße.pdf"), "Grüße.pdf");
+    }
+
+    #[test]
+    fn a_new_process_leaves_the_folders_of_one_still_running() {
+        let root = std::env::temp_dir().join(format!("zirbe-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for name in ["open/100-1", "open/200-1", "voice/200-2", "voice/300-5"] {
+            std::fs::create_dir_all(root.join(name)).expect("a folder");
+        }
+        sweep(&root, 300, |pid| pid == 200 || pid == 300);
+        let left = |kind: &str| -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(root.join(kind))
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            names
+        };
+        assert_eq!(left("open"), ["200-1"]);
+        assert_eq!(left("voice"), ["200-2"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
