@@ -330,12 +330,7 @@ impl Session for FakeSession {
         let mut state = self.state();
         state.attempt("sync", format!("sync {}", mailbox.name))?;
         let folder = state.folder(&mailbox.name)?;
-        if folder.validity != mailbox.uid_validity {
-            mailbox.messages.clear();
-            mailbox.found.clear();
-            mailbox.uid_validity = folder.validity;
-        }
-        let known = !mailbox.messages.is_empty();
+        let known = mailbox.validate(folder.validity);
         mailbox
             .messages
             .retain(|uid, _| folder.messages.contains_key(uid));

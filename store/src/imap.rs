@@ -330,14 +330,7 @@ impl Session for Connection {
             self.session.select(&mailbox.name).await
         }
         .map_err(failed(host))?;
-        let validity = selected.uid_validity.unwrap_or(0);
-        if validity != mailbox.uid_validity {
-            mailbox.messages.clear();
-            mailbox.found.clear();
-            mailbox.listed = None;
-            mailbox.uid_validity = validity;
-        }
-        let known = !mailbox.messages.is_empty();
+        let known = mailbox.validate(selected.uid_validity.unwrap_or(0));
         if selected.exists == 0 {
             mailbox.messages.clear();
             mailbox.listed = None;

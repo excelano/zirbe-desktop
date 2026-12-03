@@ -23,6 +23,22 @@ pub(crate) struct Mailbox {
     pub listed: Option<Listing>,
 }
 
+impl Mailbox {
+    /// Takes the server's UIDVALIDITY for this folder, dropping what was cached
+    /// under another, and says whether the folder was synced before under this
+    /// one. Only then can the mail found new in it have arrived since.
+    pub(crate) fn validate(&mut self, validity: u32) -> bool {
+        if validity == self.uid_validity {
+            return validity != 0;
+        }
+        self.messages.clear();
+        self.found.clear();
+        self.listed = None;
+        self.uid_validity = validity;
+        false
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Listing {
     pub exists: u32,
