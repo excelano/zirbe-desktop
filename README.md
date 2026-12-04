@@ -1,4 +1,4 @@
-# Zirbe for the Linux desktop
+# Zirbe for the desktop
 
 Zirbe is an email client that reads like a texting app while keeping real email
 underneath. A conversation is an email thread, not a person, shown like a named
@@ -9,7 +9,7 @@ which says how messages are grouped, when a private reply starts a conversation
 of its own, and how reactions travel. Starting a new conversation means naming
 it, and that name is the subject.
 
-This is the primary Zirbe app. The [Zirbe app for iPhone and iPad](https://github.com/excelano/zirbe-ios)
+This is the primary Zirbe app, for Linux and Windows. The [Zirbe app for iPhone and iPad](https://github.com/excelano/zirbe-ios)
 follows it, with the same principles. It speaks only the email standards (IMAP, SMTP and
 MIME), has no backend and no telemetry, and connects to nothing but the mail
 servers you sign in to.
@@ -35,7 +35,8 @@ the top of those folders deletes everything in them after asking, keeping any
 mail that arrived since the last check. New mail in an inbox shows
 within seconds, and while Zirbe is open but not in front it posts a
 notification for each new message, which opens the conversation when clicked;
-Settings can turn the notifications off. The search field above the list
+Settings can turn the notifications off. The unread count shows on the launcher
+or the taskbar button. The search field above the list
 (Ctrl+F) finds conversations by words or the start of words in their subject,
 people and messages, ignoring case and accents, and can then ask the server for
 older matches in the folder being shown, which Zirbe keeps once found; Find in
@@ -47,14 +48,14 @@ Above the reply box are the people a reply reaches, any of whom can be left out
 of it, and files can be attached with the paperclip or by dropping them on the
 window. The microphone beside the paperclip records a voice message, which can
 be played back before it goes and is sent as Voice Message.m4a, or as a WAV
-file where ffmpeg is not installed. Where whisper.cpp is installed, Zirbe
+file where ffmpeg is not installed. On Linux, where whisper.cpp is installed, Zirbe
 transcribes the recording on this computer and sends the transcript as the
 message's text, as the iPhone app does, so the words reach a recipient in any
 mail program; a voice or video message that arrives with no text is
 transcribed too, its transcript shown in the bubble and found by search.
 Settings says whether transcription is installed and what to install if not. A new conversation has Cc and Bcc, takes its name from its people when
 it has no subject, suggests addresses from the mail already synced and from the
-desktop's address book, offers the same people as a searchable list under
+Linux desktop's address book, offers the same people as a searchable list under
 Contacts, and can be saved to the server's Drafts folder instead of sent; opening a draft from the
 Drafts folder brings it back to finish. Undo send in Settings holds a message
 for a few seconds after Send, with an Undo that keeps it in the reply box. A
@@ -117,6 +118,10 @@ whisper.cpp and its speech model, close to 500 MB, from the same repository:
 sudo apt install whisper.cpp-tools whisper.cpp-model-small
 ```
 
+On Windows, from the [Microsoft Store](https://apps.microsoft.com/detail/9NLZQ4LN5K3C).
+Voice messages are encoded as M4A when ffmpeg is on the PATH, and there is no
+transcription or address book.
+
 ## Building
 
 It is a Rust workspace and builds with a current stable toolchain:
@@ -135,7 +140,8 @@ password. iCloud, Gmail, Yahoo, AOL and Fastmail want an app-specific password
 rather than the account's own, and the sign-in form says where to make one. The
 servers are filled in from the address and can be changed under Servers before
 signing in. Zirbe checks both servers before it keeps anything, then saves the
-password in the desktop keyring under `service=zirbe`.
+password in the system keyring (the Secret Service on Linux, Credential Manager
+on Windows) under `service=zirbe`.
 
 ## Privacy
 
@@ -158,7 +164,7 @@ when the link's text names a different site or the address is numeric or
 written in look-alike letters, and offers the address without its tracking
 parameters. Apart from those images, the only connections are to your own IMAP and
 SMTP servers. The microphone is open only while a voice message is recording,
-and transcription runs on this computer, so a recording and its transcript go
+and transcription, on Linux, runs on this computer, so a recording and its transcript go
 nowhere but into the message. [SECURITY.md](SECURITY.md#what-zirbe-can-access) says what else
 Zirbe reads, and [What Zirbe stores](SECURITY.md#what-zirbe-stores) where it
 keeps your mail, settings and password.

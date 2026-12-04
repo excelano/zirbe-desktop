@@ -1,0 +1,24 @@
+                <h3 id="zirbe-desktop">Zirbe (Linux, Windows) &mdash; Privacy</h3>
+                <p>Zirbe for the desktop is an open-source email client for Linux and Windows. It connects only to your own mail servers, keeps what it holds on your computer, and sends nothing about you anywhere. This section is the canonical statement of what it does and does not do with your data. The source is at <a href="https://github.com/excelano/zirbe-desktop" rel="noopener noreferrer" target="_blank">github.com/excelano/zirbe-desktop</a>, so every claim here can be checked against the code.</p>
+
+                <h4>What stays on your computer</h4>
+                <p>So that your inbox opens at once and works offline, Zirbe keeps a copy of the mail it has synced: each account's folder list, its blocked senders, the newest messages of its inbox, its Sent folder and each folder you have opened, and the transcripts of voice and video messages it has transcribed. On Linux it is under <code>~/.cache/zirbe</code>; on Windows under <code>%LOCALAPPDATA%\zirbe</code>. Your accounts' addresses, names, labels, colors and servers, and your settings, are under <code>~/.config/zirbe</code> on Linux and <code>%APPDATA%\zirbe</code> on Windows. None of it is uploaded or shared.</p>
+                <p>Each account's password is kept in your system's own credential store: the Secret Service (GNOME Keyring, KWallet or another provider) on Linux, and Credential Manager on Windows. Zirbe never writes it to a file itself.</p>
+                <p>An attachment you open is written to a private temporary folder and handed to the application your computer uses for that kind of file; Zirbe empties that folder each time it starts. New-mail notifications are shown by your desktop's notification service, which keeps them in its own history under its own settings.</p>
+
+                <h4>What leaves your computer</h4>
+                <p><strong>Your IMAP and SMTP servers.</strong> Zirbe reads mail from the IMAP server you sign in to and sends through that account's SMTP server, always over an encrypted connection: TLS on ports 993 and 465, and STARTTLS required on any other port, so your password is never sent unencrypted. It adds no headers, identifiers or analytics to that traffic.</p>
+                <p><strong>Images you choose to load.</strong> Zirbe draws HTML email itself, runs no script, and loads nothing from the network for it. Only when you choose Show Images for a message, or turn on loading images for a sender or in Settings, does it fetch that message's pictures from wherever the sender put them, which lets the sender's servers see the request.</p>
+                <p><strong>Nothing else.</strong> Zirbe has no server, no account of its own, no update check, no analytics, no crash reporting and no telemetry. A link you open goes to your web browser, after a dialog shows the site it really leads to.</p>
+
+                <h4>The microphone and transcription</h4>
+                <p>The microphone is open only while you record a voice message. On Linux, if you have installed whisper.cpp and its speech model, Zirbe transcribes recordings on your computer; it never downloads a model. A recording and its transcript go nowhere but into the message you send.</p>
+
+                <h4>What Zirbe does not collect</h4>
+                <p>Zirbe does not collect your mail, usage events, crash reports, diagnostic logs, device identifiers or anything else. Nothing is sent to Excelano.</p>
+
+                <h4>One thing outside the app's control</h4>
+                <p>On Windows, Windows Error Reporting can send a report to Microsoft when an app crashes, under the diagnostic-data setting in <strong>Settings &gt; Privacy &amp; security &gt; Diagnostics &amp; feedback</strong>, and Microsoft shows developers aggregate failure data for their Microsoft Store apps. Zirbe neither collects nor sends this data, but the developer account may still see aggregate crash signatures. That setting applies to every app on the computer.</p>
+
+                <h4>Updates to this section</h4>
+                <p>This section changes as the design changes. The change history is the git log of <code>packaging/privacy-entry.html</code> in <a href="https://github.com/excelano/zirbe-desktop" rel="noopener noreferrer" target="_blank">github.com/excelano/zirbe-desktop</a>.</p>

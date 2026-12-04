@@ -38,11 +38,13 @@ Evolution keep (Evolution Data Server) for recipient suggestions and sender
 photos, and never writes to it; a photo is shown only when it is in the contact
 card or in a file on this computer, never fetched from a URL. It also posts
 new-mail notifications and the launcher's unread count there.
+On Windows, Zirbe reads no address book, and posts its notifications and the
+taskbar's unread count through the Windows notification platform.
 
 The default microphone is opened only while the user records a voice message.
 Recording, encoding and transcription stay on the computer: Zirbe runs
 `ffmpeg` to encode a recording and to read received recordings and videos, and
-`whisper-cli` from whisper.cpp to transcribe them, both as separate programs
+on Linux `whisper-cli` from whisper.cpp to transcribe them, both as separate programs
 reading files from Zirbe's private runtime folder, and neither reaches the
 network. Zirbe never downloads a speech model; transcription works only once
 the user has installed one. A received recording or video is untrusted input:
@@ -51,8 +53,8 @@ ffmpeg parses it when Zirbe draws a video's first frame or transcribes it, and
 
 ## What Zirbe stores
 
-Each account's password, in the system keyring (the Secret Service on Linux),
-never on disk by Zirbe itself. The account's address, name, label, color and
+Each account's password, in the system keyring (the Secret Service on Linux,
+Credential Manager on Windows), never on disk by Zirbe itself. The account's address, name, label, color and
 servers, in `~/.config/zirbe/accounts.json`, and the display and notification
 settings in `~/.config/zirbe/settings.json`. The account's folder list, its
 blocked senders, and the newest messages of its inbox, its Sent folder and each
@@ -62,7 +64,8 @@ attachment the user opens is written to a private folder under
 `$XDG_RUNTIME_DIR/zirbe`, which Zirbe empties each time it starts and the
 system clears at logout. A recording being encoded or transcribed, and a video
 whose first frame is being drawn, sit in the same folder until the work is
-done.
+done. On Windows the same files sit in `%APPDATA%\zirbe`,
+`%LOCALAPPDATA%\zirbe` and `%TEMP%\zirbe`.
 
 ## Verifying releases
 

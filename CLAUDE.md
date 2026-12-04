@@ -63,9 +63,9 @@ drawn from the synced mail and `contacts.rs` the desktop address book
 (Evolution Data Server over the session bus: names and addresses for
 suggestions, photos for avatars from the card or a local file and never a URL,
 checked each minute and reread when a book's revision changes), `notify.rs` new-mail notifications
-and the launcher's unread count over the session bus, `instance.rs` the one
-Zirbe per profile (a lock in the cache folder; a second launch asks the
-running one over the session bus to raise its window and exits), `signin.rs` the account form,
+and the unread count, `instance.rs` the one
+Zirbe per profile (a lock in the cache folder; a second launch raises the
+running window, over the session bus on Linux, and exits), `signin.rs` the account form,
 `audio.rs` the audio player in a bubble (rodio), `media.rs` which attachments
 are audio or video and a video's first frame through ffmpeg, `voice.rs`
 recording a voice message and preparing it to send, `transcribe.rs` running
@@ -78,14 +78,29 @@ message's HTML on its own thread into tiles the reading pane draws, and its
 
 ## Platforms
 
-Linux is the only platform built and shipped. Code that differs by platform sits
-behind `cfg(target_os)` so the macOS and Windows lanes can be added without
-restructuring: the keyring store in `store/src/secrets.rs`, the desktop settings
-read over the XDG portal in `src/system.rs`, the empty window icon on macOS in
-`src/main.rs`, and the Windows manifest that `build.rs` embeds. Paths come from
-`dirs`. `aws-lc-rs`, the TLS crypto provider, compiles C, so a cross-target `cargo check` from Linux needs that
-platform's SDK headers; check those arms on the Mac and on winwork.
-`~/notes/desktop_app_from_the_start.md` lists what each store lane still needs.
+Linux and Windows are built; macOS is not. Code that differs by platform sits
+behind `cfg(target_os)`: the keyring store in `store/src/secrets.rs`, the
+desktop's light or dark setting and clock format in `src/system.rs` (the XDG
+portal on Linux, the registry on Windows), notifications and the unread count
+in `src/notify.rs` (the session bus on Linux, WinRT toasts and the taskbar
+badge on Windows, which work only inside the MSIX package, whose identity they
+need), the empty window icon on macOS in `src/main.rs`, and the Windows
+manifest `build.rs` embeds. `src/win32.rs` is
+the one module that allows unsafe code: it raises the running window on a
+second launch and tells a live process from a dead one. On Windows egui takes
+its symbols from the fonts it bundles (`monochrome_emoji_fonts`), because
+Windows' own fonts draw some of the window's icons as empty boxes. Transcription
+and the address book are Linux only. Paths come from `dirs`.
+
+The Windows build runs on winwork: `stylo`'s build script needs Python there,
+and `aws-lc-rs` compiles C, so a cross-target `cargo check` from Linux needs
+the Windows SDK headers. `packaging/windows/build-msix.ps1` packages the
+release build as the MSIX the Microsoft Store takes, `render-assets.sh`
+redraws its images from `packaging/linux/zirbe.svg`, and `shots.ps1` takes the
+Store screenshots with the `screenshot` feature. `packaging/store-listing.toml`
+and `packaging/release-notes.toml` are what the Store shows, pushed by
+`ship-winstore` on each release. `~/notes/desktop_app_from_the_start.md` lists
+what a macOS lane would still need.
 
 ## Commands
 
