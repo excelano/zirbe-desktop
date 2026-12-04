@@ -33,6 +33,8 @@ mod system;
 mod transcribe;
 mod voice;
 mod web_bubble;
+#[cfg(target_os = "windows")]
+mod win32;
 
 use eframe::egui::{self, CornerRadius, Stroke, Visuals};
 use zirbe_store::Store;
@@ -84,6 +86,13 @@ fn main() -> eframe::Result {
         .with_min_inner_size([680.0, 440.0]);
     #[cfg(target_os = "macos")]
     let viewport = viewport.with_icon(egui::IconData::default());
+    #[cfg(target_os = "windows")]
+    let viewport = viewport.with_icon(
+        eframe::icon_data::from_png_bytes(include_bytes!(
+            "../packaging/windows/assets/Square44x44Logo.targetsize-256_altform-unplated.png"
+        ))
+        .expect("the bundled icon is a PNG"),
+    );
     #[cfg(feature = "screenshot")]
     let viewport = match screenshot::Screenshot::size() {
         Some(size) => viewport.with_inner_size(size),
@@ -109,7 +118,7 @@ fn main() -> eframe::Result {
                     move || ctx.request_repaint(),
                 ))
             };
-            let instance = instance.map(|instance| instance.listen(&cc.egui_ctx));
+            let instance = instance.map(|instance| instance.listen(cc));
             #[allow(unused_mut)]
             let mut app = App::new(source, palette, clock, instance);
             #[cfg(feature = "screenshot")]

@@ -67,7 +67,12 @@ fn running(pid: u32) -> bool {
     Path::new("/proc").join(pid.to_string()).exists()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn running(pid: u32) -> bool {
+    crate::win32::running(pid)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn running(_pid: u32) -> bool {
     true
 }

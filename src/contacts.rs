@@ -5,14 +5,10 @@ use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
-use image::imageops::FilterType;
 use zirbe_store::Person;
 
 const STALE: Duration = Duration::from_secs(60);
-const FACE: u32 = 96;
 
 #[derive(Default)]
 pub struct Contacts {
@@ -36,13 +32,6 @@ struct Book {
     stamp: String,
     people: Vec<Person>,
     faces: Vec<(Vec<String>, ColorImage)>,
-}
-
-#[derive(Debug, Default, PartialEq)]
-struct Card {
-    name: Option<String>,
-    addresses: Vec<String>,
-    photo: Option<Vec<u8>>,
 }
 
 impl Contacts {
@@ -106,37 +95,6 @@ impl Contacts {
     }
 }
 
-impl Book {
-    fn new(stamp: String, cards: Vec<Card>) -> Book {
-        let mut people = Vec::new();
-        let mut faces = Vec::new();
-        for card in cards {
-            if let Some(image) = card.photo.as_deref().and_then(face) {
-                let addresses = card.addresses.iter().map(|a| a.to_lowercase()).collect();
-                faces.push((addresses, image));
-            }
-            people.extend(card.addresses.into_iter().map(|address| Person {
-                name: card.name.clone(),
-                address,
-            }));
-        }
-        Book {
-            stamp,
-            people,
-            faces,
-        }
-    }
-}
-
-fn face(bytes: &[u8]) -> Option<ColorImage> {
-    let image = image::load_from_memory(bytes)
-        .ok()?
-        .resize_to_fill(FACE, FACE, FilterType::Triangle)
-        .to_rgba8();
-    let size = [image.width() as usize, image.height() as usize];
-    Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
-}
-
 #[cfg(target_os = "linux")]
 fn load(stamp: &str) -> Option<Book> {
     eds::read(stamp).ok().flatten()
@@ -154,7 +112,8 @@ mod eds {
     use zbus::blocking::Connection;
     use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-    use super::{Book, Card};
+    use super::Book;
+    use super::vcard::{Card, card};
 
     const SOURCES: &str = "org.gnome.evolution.dataserver.Sources5";
     const SOURCE_MANAGER: &str = "/org/gnome/evolution/dataserver/SourceManager";
@@ -252,7 +211,7 @@ mod eds {
         let cards: Vec<String> = call(connection, book, BOOK, "GetContactList", &query)?
             .body()
             .deserialize()?;
-        Ok(cards.iter().map(|card| super::card(card)).collect())
+        Ok(cards.iter().map(|text| card(text)).collect())
     }
 
     fn call<B>(
@@ -275,118 +234,169 @@ mod eds {
     }
 }
 
-fn card(text: &str) -> Card {
-    let unfolded = text
-        .replace("\r\n", "\n")
-        .replace("\n ", "")
-        .replace("\n\t", "");
-    let mut card = Card::default();
-    for line in unfolded.lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let mut parts = key.split(';');
-        let property = parts.next().unwrap_or_default();
-        let property = property.rsplit('.').next().unwrap_or_default();
-        if property.eq_ignore_ascii_case("PHOTO") {
-            let inline = parts.any(|part| {
-                let part = part.to_ascii_uppercase();
-                part == "ENCODING=B" || part == "ENCODING=BASE64"
-            });
-            card.photo = photo(value, inline).or(card.photo);
-            continue;
-        }
-        let value = unescape(value);
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        if property.eq_ignore_ascii_case("FN") {
-            card.name = Some(value.to_string());
-        } else if property.eq_ignore_ascii_case("EMAIL") && value.contains('@') {
-            card.addresses.push(value.to_string());
-        }
-    }
-    card
-}
+#[cfg(target_os = "linux")]
+mod vcard {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use eframe::egui::ColorImage;
+    use image::imageops::FilterType;
+    use zirbe_store::Person;
 
-fn photo(value: &str, inline: bool) -> Option<Vec<u8>> {
-    let value = value.trim();
-    if inline {
-        return STANDARD.decode(value).ok();
-    }
-    if let Some((meta, data)) = value.split_once(',')
-        && meta.starts_with("data:")
-        && meta.ends_with(";base64")
-    {
-        return STANDARD.decode(data).ok();
-    }
-    let path = url::Url::parse(value)
-        .ok()
-        .filter(|url| url.scheme() == "file")?
-        .to_file_path()
-        .ok()?;
-    std::fs::read(path).ok()
-}
+    use super::Book;
 
-fn unescape(value: &str) -> String {
-    let mut text = String::with_capacity(value.len());
-    let mut characters = value.chars();
-    while let Some(character) = characters.next() {
-        if character != '\\' {
-            text.push(character);
-            continue;
-        }
-        match characters.next() {
-            Some('n' | 'N') => text.push(' '),
-            Some(escaped) => text.push(escaped),
-            None => {}
-        }
+    const FACE: u32 = 96;
+
+    #[derive(Debug, Default, PartialEq)]
+    pub(super) struct Card {
+        name: Option<String>,
+        addresses: Vec<String>,
+        photo: Option<Vec<u8>>,
     }
-    text
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_each_address_under_the_full_name() {
-        let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Pat Lee\\, PhD\r\nN:Lee;Pat;;;\r\n\
-            EMAIL;TYPE=WORK:pat@work.example\r\nitem1.EMAIL;TYPE=HOME:pat@ho\r\n me.example\r\n\
-            EMAIL:\r\nEND:VCARD\r\n";
-        assert_eq!(
-            card(text),
-            Card {
-                name: Some("Pat Lee, PhD".into()),
-                addresses: vec!["pat@work.example".into(), "pat@home.example".into()],
-                photo: None,
+    impl Book {
+        pub(super) fn new(stamp: String, cards: Vec<Card>) -> Book {
+            let mut people = Vec::new();
+            let mut faces = Vec::new();
+            for card in cards {
+                if let Some(image) = card.photo.as_deref().and_then(face) {
+                    let addresses = card.addresses.iter().map(|a| a.to_lowercase()).collect();
+                    faces.push((addresses, image));
+                }
+                people.extend(card.addresses.into_iter().map(|address| Person {
+                    name: card.name.clone(),
+                    address,
+                }));
             }
-        );
+            Book {
+                stamp,
+                people,
+                faces,
+            }
+        }
     }
 
-    #[test]
-    fn leaves_a_card_without_a_name_unnamed() {
-        let read = card("BEGIN:VCARD\nEMAIL:sam@example.com\nEND:VCARD\n");
-        assert_eq!(read.name, None);
-        assert_eq!(read.addresses, vec!["sam@example.com".to_string()]);
+    fn face(bytes: &[u8]) -> Option<ColorImage> {
+        let image = image::load_from_memory(bytes)
+            .ok()?
+            .resize_to_fill(FACE, FACE, FilterType::Triangle)
+            .to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        Some(ColorImage::from_rgba_unmultiplied(size, image.as_raw()))
     }
 
-    #[test]
-    fn reads_an_inline_photo_folded_over_lines() {
-        let text = "BEGIN:VCARD\r\nPHOTO;ENCODING=b;TYPE=PNG:aGVs\r\n bG8=\r\nEND:VCARD\r\n";
-        assert_eq!(card(text).photo, Some(b"hello".to_vec()));
+    pub(super) fn card(text: &str) -> Card {
+        let unfolded = text
+            .replace("\r\n", "\n")
+            .replace("\n ", "")
+            .replace("\n\t", "");
+        let mut card = Card::default();
+        for line in unfolded.lines() {
+            let Some((key, value)) = line.split_once(':') else {
+                continue;
+            };
+            let mut parts = key.split(';');
+            let property = parts.next().unwrap_or_default();
+            let property = property.rsplit('.').next().unwrap_or_default();
+            if property.eq_ignore_ascii_case("PHOTO") {
+                let inline = parts.any(|part| {
+                    let part = part.to_ascii_uppercase();
+                    part == "ENCODING=B" || part == "ENCODING=BASE64"
+                });
+                card.photo = photo(value, inline).or(card.photo);
+                continue;
+            }
+            let value = unescape(value);
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            if property.eq_ignore_ascii_case("FN") {
+                card.name = Some(value.to_string());
+            } else if property.eq_ignore_ascii_case("EMAIL") && value.contains('@') {
+                card.addresses.push(value.to_string());
+            }
+        }
+        card
     }
 
-    #[test]
-    fn reads_a_data_uri_photo() {
-        let text = "BEGIN:VCARD\nPHOTO:data:image/png;base64,aGVsbG8=\nEND:VCARD\n";
-        assert_eq!(card(text).photo, Some(b"hello".to_vec()));
+    fn photo(value: &str, inline: bool) -> Option<Vec<u8>> {
+        let value = value.trim();
+        if inline {
+            return STANDARD.decode(value).ok();
+        }
+        if let Some((meta, data)) = value.split_once(',')
+            && meta.starts_with("data:")
+            && meta.ends_with(";base64")
+        {
+            return STANDARD.decode(data).ok();
+        }
+        let path = url::Url::parse(value)
+            .ok()
+            .filter(|url| url.scheme() == "file")?
+            .to_file_path()
+            .ok()?;
+        std::fs::read(path).ok()
     }
 
-    #[test]
-    fn never_fetches_a_photo_from_the_network() {
-        let text = "BEGIN:VCARD\nPHOTO;VALUE=uri:https://example.com/pat.jpg\nEND:VCARD\n";
-        assert_eq!(card(text).photo, None);
+    fn unescape(value: &str) -> String {
+        let mut text = String::with_capacity(value.len());
+        let mut characters = value.chars();
+        while let Some(character) = characters.next() {
+            if character != '\\' {
+                text.push(character);
+                continue;
+            }
+            match characters.next() {
+                Some('n' | 'N') => text.push(' '),
+                Some(escaped) => text.push(escaped),
+                None => {}
+            }
+        }
+        text
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn reads_each_address_under_the_full_name() {
+            let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Pat Lee\\, PhD\r\nN:Lee;Pat;;;\r\n\
+                EMAIL;TYPE=WORK:pat@work.example\r\nitem1.EMAIL;TYPE=HOME:pat@ho\r\n me.example\r\n\
+                EMAIL:\r\nEND:VCARD\r\n";
+            assert_eq!(
+                card(text),
+                Card {
+                    name: Some("Pat Lee, PhD".into()),
+                    addresses: vec!["pat@work.example".into(), "pat@home.example".into()],
+                    photo: None,
+                }
+            );
+        }
+
+        #[test]
+        fn leaves_a_card_without_a_name_unnamed() {
+            let read = card("BEGIN:VCARD\nEMAIL:sam@example.com\nEND:VCARD\n");
+            assert_eq!(read.name, None);
+            assert_eq!(read.addresses, vec!["sam@example.com".to_string()]);
+        }
+
+        #[test]
+        fn reads_an_inline_photo_folded_over_lines() {
+            let text = "BEGIN:VCARD\r\nPHOTO;ENCODING=b;TYPE=PNG:aGVs\r\n bG8=\r\nEND:VCARD\r\n";
+            assert_eq!(card(text).photo, Some(b"hello".to_vec()));
+        }
+
+        #[test]
+        fn reads_a_data_uri_photo() {
+            let text = "BEGIN:VCARD\nPHOTO:data:image/png;base64,aGVsbG8=\nEND:VCARD\n";
+            assert_eq!(card(text).photo, Some(b"hello".to_vec()));
+        }
+
+        #[test]
+        fn never_fetches_a_photo_from_the_network() {
+            let text = "BEGIN:VCARD\nPHOTO;VALUE=uri:https://example.com/pat.jpg\nEND:VCARD\n";
+            assert_eq!(card(text).photo, None);
+        }
     }
 }

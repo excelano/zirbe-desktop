@@ -8,6 +8,23 @@ use zirbe_store::{Conversation, Reply};
 
 pub use zirbe_store::{is_audio, is_video};
 
+/// A helper program run without a console window, which Windows would
+/// otherwise open behind the application for each run.
+pub fn tool(program: &str) -> Command {
+    #[cfg_attr(
+        not(target_os = "windows"),
+        expect(unused_mut, reason = "flagged only on Windows")
+    )]
+    let mut command = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 pub fn poster(name: &str, bytes: Vec<u8>) -> Reply<Vec<u8>> {
     let (sender, receiver) = mpsc::channel();
     let extension = name
@@ -26,7 +43,7 @@ pub fn poster(name: &str, bytes: Vec<u8>) -> Reply<Vec<u8>> {
         let frame = std::fs::write(&source, &bytes)
             .map_err(|error| error.to_string())
             .and_then(|()| {
-                Command::new("ffmpeg")
+                tool("ffmpeg")
                     .args(["-loglevel", "error", "-i"])
                     .arg(&source)
                     .args([

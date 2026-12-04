@@ -2,15 +2,22 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::fs::{self, File, TryLockError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
-use eframe::egui;
-
 const LOCK: &str = "instance.lock";
+/// How a second launch reaches the running one. It sits beside the lock
+/// rather than in it, because a lock on Windows keeps every other process
+/// from reading the file.
+const RUNNING: &str = "instance.running";
 
 pub struct Instance {
-    lock: Option<File>,
+    _lock: Option<File>,
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "windows")),
+        expect(dead_code, reason = "recorded only where a launch can be raised")
+    )]
+    running: PathBuf,
     raises: Option<Receiver<Option<String>>>,
     #[cfg(target_os = "linux")]
     _bus: Option<zbus::blocking::Connection>,
@@ -18,25 +25,27 @@ pub struct Instance {
 
 pub fn claim(folder: &Path) -> Option<Instance> {
     let _ = fs::create_dir_all(folder);
-    let path = folder.join(LOCK);
     let lock = File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&path)
+        .open(folder.join(LOCK))
         .ok();
+    let running = folder.join(RUNNING);
     if let Some(file) = &lock
         && let Err(TryLockError::WouldBlock) = file.try_lock()
     {
-        let running = fs::read_to_string(&path).unwrap_or_default();
-        if !raise(running.trim()) {
+        let recorded = fs::read_to_string(&running).unwrap_or_default();
+        if !raise(recorded.trim()) {
             eprintln!("Zirbe is already running");
         }
         return None;
     }
+    let _ = fs::write(&running, "");
     Some(Instance {
-        lock,
+        _lock: lock,
+        running,
         raises: None,
         #[cfg(target_os = "linux")]
         _bus: None,
@@ -44,19 +53,31 @@ pub fn claim(folder: &Path) -> Option<Instance> {
 }
 
 impl Instance {
-    pub fn listen(mut self, ctx: &egui::Context) -> Instance {
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(unused_mut, reason = "set only on Linux")
+    )]
+    pub fn listen(mut self, cc: &eframe::CreationContext<'_>) -> Instance {
         #[cfg(target_os = "linux")]
-        if let Some((bus, raises)) = linux::listen(ctx.clone()) {
-            if let (Some(lock), Some(name)) = (&self.lock, bus.unique_name()) {
-                let _ = lock.set_len(0);
-                let _ = std::io::Write::write_all(&mut &*lock, name.as_bytes());
+        if let Some((bus, raises)) = linux::listen(cc.egui_ctx.clone()) {
+            if let Some(name) = bus.unique_name() {
+                self.record(name.as_str());
             }
             self._bus = Some(bus);
             self.raises = Some(raises);
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = ctx;
+        #[cfg(target_os = "windows")]
+        if let Some(window) = crate::win32::window(cc) {
+            self.record(&format!("{} {window}", std::process::id()));
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        let _ = cc;
         self
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    fn record(&self, running: &str) {
+        let _ = fs::write(&self.running, running);
     }
 
     pub fn raised(&self) -> Option<Option<String>> {
@@ -69,7 +90,18 @@ fn raise(running: &str) -> bool {
     !running.is_empty() && linux::raise(running).is_ok()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn raise(running: &str) -> bool {
+    let Some((process, window)) = running.split_once(' ') else {
+        return false;
+    };
+    match (process.parse(), window.parse()) {
+        (Ok(process), Ok(window)) => crate::win32::raise(process, window),
+        _ => false,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn raise(_running: &str) -> bool {
     false
 }

@@ -3515,18 +3515,24 @@ impl App {
                                     .size(11.0)
                                     .color(palette.secondary),
                             );
-                        } else {
+                        } else if let Some(install) = transcribe::INSTALL {
                             ui.label(
                                 RichText::new("Voice messages are sent without a transcript. To transcribe them on this computer, install the speech recognizer and its model:")
                                     .size(11.0)
                                     .color(palette.secondary),
                             );
                             ui.horizontal(|ui| {
-                                ui.code(transcribe::INSTALL);
+                                ui.code(install);
                                 if ui.small_button("Copy").clicked() {
-                                    ui.ctx().copy_text(transcribe::INSTALL.to_string());
+                                    ui.ctx().copy_text(install.to_string());
                                 }
                             });
+                        } else {
+                            ui.label(
+                                RichText::new("Voice messages are sent without a transcript.")
+                                    .size(11.0)
+                                    .color(palette.secondary),
+                            );
                         }
                         ui.add_space(8.0);
                         ui.separator();
@@ -3814,6 +3820,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         crate::activation::track(frame);
+        #[cfg(not(target_os = "linux"))]
+        let _ = frame;
         let ctx = ui.ctx().clone();
         #[cfg(feature = "screenshot")]
         if let Some(screenshot) = &mut self.screenshot {

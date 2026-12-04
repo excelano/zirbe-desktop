@@ -1,7 +1,6 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -10,7 +9,7 @@ use std::time::{Duration, Instant};
 use rodio::microphone::MicrophoneBuilder;
 use zirbe_store::Outgoing;
 
-use crate::transcribe;
+use crate::{media, transcribe};
 
 const RATE: u32 = 16_000;
 const QUIET: u16 = 330;
@@ -177,7 +176,7 @@ fn prepared(wav: &[u8], words: &[String]) -> Result<Prepared, String> {
         .filter(|_| audible(wav))
         .and_then(|setup| transcribe::transcribe(&setup, &source, words).ok())
         .unwrap_or_default();
-    let aac = Command::new("ffmpeg")
+    let aac = media::tool("ffmpeg")
         .args(["-loglevel", "error", "-y", "-i"])
         .arg(&source)
         .args([

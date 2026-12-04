@@ -2,10 +2,15 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 
-pub const INSTALL: &str = "sudo apt install whisper.cpp-tools whisper.cpp-model-small";
+use crate::media;
+
+pub const INSTALL: Option<&str> = if cfg!(target_os = "linux") {
+    Some("sudo apt install whisper.cpp-tools whisper.cpp-model-small")
+} else {
+    None
+};
 const MODEL: &str = "whisper.cpp/ggml-small.bin";
 const VAD: &str = "whisper.cpp/ggml-silero.bin";
 
@@ -14,7 +19,12 @@ pub struct Setup {
     vad: Option<PathBuf>,
 }
 
+/// Transcription is offered only on Linux, where whisper.cpp and its model
+/// install from the same apt repository as Zirbe.
 pub fn setup() -> Option<Setup> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
     let dirs = data_dirs(
         std::env::var_os("XDG_DATA_HOME"),
         std::env::var_os("XDG_DATA_DIRS"),
@@ -66,7 +76,7 @@ fn language(values: [Option<String>; 3]) -> String {
 
 pub fn transcribe(setup: &Setup, audio: &Path, words: &[String]) -> Result<String, String> {
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].map(|name| std::env::var(name).ok());
-    let mut command = Command::new("whisper-cli");
+    let mut command = media::tool("whisper-cli");
     command.arg("-m").arg(&setup.model).args([
         "-l",
         &language(locale),
@@ -116,7 +126,7 @@ fn heard(name: &str, bytes: &[u8], words: &[String]) -> Result<String, String> {
     let result = std::fs::write(&source, bytes)
         .map_err(|error| error.to_string())
         .and_then(|()| {
-            let converted = Command::new("ffmpeg")
+            let converted = media::tool("ffmpeg")
                 .args(["-loglevel", "error", "-y", "-i"])
                 .arg(&source)
                 .args(["-vn", "-ac", "1", "-ar", "16000"])
@@ -180,6 +190,7 @@ mod tests {
         assert_eq!(language([None, None, None]), "auto");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_users_data_directory_comes_before_the_system() {
         let dirs = data_dirs(
