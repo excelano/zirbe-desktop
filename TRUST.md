@@ -30,9 +30,9 @@ kept as that link's host.
 
 ## How trust is granted
 
-Trust comes only from the user's deliberate act, adding an entry or accepting a
-name, or from the address book. Replying to a sender, syncing, reading a message
-or opening a link adds nothing to these lists.
+Trust is granted only by the user's deliberate acts: adding a known sender,
+accepting a name, approving a site or adding a favorite. Replying to a sender,
+syncing, reading a message or opening a link adds nothing to these lists.
 
 ## Blocked senders
 

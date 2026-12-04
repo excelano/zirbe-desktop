@@ -7,9 +7,8 @@ app (cloned beside this repo at `../zirbe-ios`), follows it with the same model
 and principles. A conversation is an email thread named by its subject, defined
 for both apps in `CONVERSATIONS.md`; read it before changing threading,
 reactions or the kinds notification rules match, and change it with them. The
-trust rules both apps follow (known senders, approved sites, and from later
-phases how senders and links are shown) are in `TRUST.md`; read it before
-changing them, and change it with them. Only the email standards are implemented,
+trust rules both apps follow are in `TRUST.md`; read it before changing them,
+and change it with them. Only the email standards are implemented,
 and the only network destinations are the user's own mail servers, and a
 message's image sources once the user chooses Show Images for it.
 
@@ -62,7 +61,8 @@ conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages and 
 `web_bubble.rs` the newest HTML message drawn inside its bubble,
 `files.rs` opening, saving, picking and dropping files, `composer.rs` the
 new-conversation, forward and draft pane, `people.rs` recipient suggestions
-drawn from the synced mail and `contacts.rs` the desktop address book
+drawn from the synced mail, `people_and_sites.rs` the People and Sites window:
+known senders, favorites, approved sites and blocked senders, and `contacts.rs` the desktop address book
 (Evolution Data Server over the session bus: names and addresses for
 suggestions, photos for avatars from the card or a local file and never a URL,
 checked each minute and reread when a book's revision changes), `notify.rs` new-mail notifications
