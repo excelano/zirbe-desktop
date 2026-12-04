@@ -24,9 +24,8 @@ address. A domain entry holds no name.
 
 ## Sites
 
-An entry in Approved sites is a host. It matches itself and its subdomains, so
-`example.com` matches `www.example.com`. A site the user adds as a full link is
-kept as that link's host.
+An entry in Approved sites is a site's host. A site the user adds as a full link
+is kept as that link's host.
 
 ## How trust is granted
 

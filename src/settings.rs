@@ -114,7 +114,10 @@ impl Settings {
 
     pub fn know(&mut self, entry: &str) {
         let entry = normalized(entry);
-        if !entry.is_empty() && !self.known_senders.iter().any(|known| known.entry == entry) {
+        if !entry.is_empty()
+            && !entry.contains(char::is_whitespace)
+            && !self.known_senders.iter().any(|known| known.entry == entry)
+        {
             self.known_senders.push(KnownSender { entry, name: None });
             self.known_senders.sort_by(|a, b| a.entry.cmp(&b.entry));
         }
@@ -151,9 +154,8 @@ impl Settings {
     }
 
     pub fn disapprove(&mut self, site: &str) {
-        if let Some(host) = site_host(site) {
-            self.approved_sites.retain(|approved| *approved != host);
-        }
+        let site = site.trim().to_lowercase();
+        self.approved_sites.retain(|approved| *approved != site);
     }
 
     pub fn who(&self, kind: Kind) -> Who {
@@ -244,16 +246,18 @@ fn normalized(entry: &str) -> String {
 
 fn site_host(text: &str) -> Option<String> {
     let text = text.trim();
-    let host = if text.contains("://") {
-        url::Url::parse(text).ok()?.host_str()?.to_string()
+    if text.contains(' ') {
+        return None;
+    }
+    let url = if text.contains("://") {
+        url::Url::parse(text)
     } else {
-        text.split_once('/')
-            .map_or(text, |(host, _)| host)
-            .to_string()
-    };
-    let host = host.trim().to_lowercase();
+        url::Url::parse(&format!("https://{text}"))
+    }
+    .ok()?;
+    let host = url.host_str()?.to_lowercase();
     let host = host.strip_suffix('.').unwrap_or(&host);
-    (!host.is_empty() && !host.contains(' ')).then(|| host.to_string())
+    (!host.is_empty()).then(|| host.to_string())
 }
 
 fn add(entries: &mut Vec<String>, entry: &str) {
@@ -425,6 +429,8 @@ mod tests {
         settings.know("@Amazon.com");
         settings.know(" amazon.com ");
         settings.know("Laura@Example.com");
+        settings.know("not a sender");
+        settings.know(" laura@example.com\tbob@example.com ");
         assert_eq!(
             settings.known_senders,
             [
@@ -477,6 +483,30 @@ mod tests {
         settings.approve("https://");
         assert_eq!(settings.approved_sites, ["example.org", "www.amazon.com"]);
         settings.disapprove("WWW.amazon.com");
+        assert_eq!(settings.approved_sites, ["example.org"]);
+    }
+
+    #[test]
+    fn a_site_typed_without_a_scheme_is_kept_as_its_plain_host() {
+        let mut settings = Settings::default();
+        settings.approve("example.com:8080");
+        settings.approve("example.com?x=1");
+        settings.approve("Example.com#top");
+        settings.approve("amazon.com@evil.com");
+        settings.approve("bücher.de");
+        assert_eq!(
+            settings.approved_sites,
+            ["evil.com", "example.com", "xn--bcher-kva.de"]
+        );
+        settings.disapprove("xn--bcher-kva.de");
+        assert_eq!(settings.approved_sites, ["evil.com", "example.com"]);
+    }
+
+    #[test]
+    fn an_approved_site_is_removed_by_its_stored_text() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"approved_sites": ["odd entry", "example.org"]}"#).unwrap();
+        settings.disapprove("odd entry");
         assert_eq!(settings.approved_sites, ["example.org"]);
     }
 

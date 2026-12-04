@@ -61,8 +61,8 @@ conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages and 
 `web_bubble.rs` the newest HTML message drawn inside its bubble,
 `files.rs` opening, saving, picking and dropping files, `composer.rs` the
 new-conversation, forward and draft pane, `people.rs` recipient suggestions
-drawn from the synced mail, `people_and_sites.rs` the People and Sites window:
-known senders, favorites, approved sites and blocked senders, and `contacts.rs` the desktop address book
+drawn from the synced mail, `people_and_sites.rs` the People and Sites window
+(known senders, favorites, approved sites, blocked senders), and `contacts.rs` the desktop address book
 (Evolution Data Server over the session bus: names and addresses for
 suggestions, photos for avatars from the card or a local file and never a URL,
 checked each minute and reread when a book's revision changes), `notify.rs` new-mail notifications
@@ -117,7 +117,7 @@ what a macOS lane would still need.
 The `screenshot` feature lets a build photograph its own window:
 `ZIRBE_SCREENSHOT=<png>` saves one after `ZIRBE_SCREENSHOT_DELAY` seconds and
 closes, `ZIRBE_SCREENSHOT_SIZE=<w>x<h>` sizes the window, and
-`ZIRBE_SCREENSHOT_OPEN` opens a conversation by title, `new` or `settings`
+`ZIRBE_SCREENSHOT_OPEN` opens a conversation by title, `new`, `settings` or `people`
 first. To drive it with keys and clicks, run it on `Xvfb` with `DISPLAY`
 pointed there and `WAYLAND_DISPLAY` unset, or winit opens the window on the
 session's Wayland display and `xdotool` reaches nothing; with no window

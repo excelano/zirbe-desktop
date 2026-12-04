@@ -44,13 +44,17 @@ impl PeopleAndSites {
         if let Some(favorite) = unfavored {
             settings.unfavor(&favorite);
         }
-        if let Some(entry) = add_field(ui, &mut self.new_favorite, "Address or domain") {
-            settings.favor(&entry);
+        if add_field(ui, &mut self.new_favorite, "Address or domain") {
+            let before = settings.favorites.len();
+            settings.favor(&self.new_favorite);
+            if settings.favorites.len() > before {
+                self.new_favorite.clear();
+            }
         }
         note(
             ui,
             palette,
-            "Senders whose mail can notify you when a kind is set to Favorites.",
+            "Senders whose mail can notify you when a kind is set to Favorites. A domain also covers its subdomains.",
         );
         section_break(ui);
         heading(ui, palette, "Approved sites");
@@ -66,8 +70,12 @@ impl PeopleAndSites {
         if let Some(site) = disapproved {
             settings.disapprove(&site);
         }
-        if let Some(site) = add_field(ui, &mut self.new_site, "Site, such as example.com") {
-            settings.approve(&site);
+        if add_field(ui, &mut self.new_site, "Site, such as example.com") {
+            let before = settings.approved_sites.len();
+            settings.approve(&self.new_site);
+            if settings.approved_sites.len() > before {
+                self.new_site.clear();
+            }
         }
         note(ui, palette, "Sites you trust links to.");
         section_break(ui);
@@ -89,6 +97,7 @@ impl PeopleAndSites {
     fn known_senders(&mut self, ui: &mut Ui, palette: &Palette, settings: &mut Settings) {
         heading(ui, palette, "Known senders");
         let mut forgotten = None;
+        let mut naming_ended = false;
         let mut named = None;
         for (index, known) in settings.known_senders.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -103,7 +112,10 @@ impl PeopleAndSites {
                                 .desired_width(180.0),
                         );
                         if field.lost_focus() {
-                            named = Some((known.entry.clone(), name.clone()));
+                            naming_ended = true;
+                            if !ui.input(|input| input.key_pressed(Key::Escape)) {
+                                named = Some((known.entry.clone(), name.clone()));
+                            }
                         }
                     }
                     _ => {
@@ -121,16 +133,22 @@ impl PeopleAndSites {
                 }
             });
         }
+        if naming_ended {
+            self.naming = None;
+        }
         if let Some((address, name)) = named {
             settings.accept_name(&address, &name);
-            self.naming = None;
         }
         if let Some(entry) = forgotten {
             settings.forget(&entry);
             self.naming = None;
         }
-        if let Some(entry) = add_field(ui, &mut self.new_sender, "Address or domain") {
-            settings.know(&entry);
+        if add_field(ui, &mut self.new_sender, "Address or domain") {
+            let before = settings.known_senders.len();
+            settings.know(&self.new_sender);
+            if settings.known_senders.len() > before {
+                self.new_sender.clear();
+            }
         }
         note(
             ui,
@@ -161,7 +179,7 @@ fn remove_button(ui: &mut Ui, hover: &str) -> bool {
     ui.small_button("✕").on_hover_text(hover).clicked()
 }
 
-fn add_field(ui: &mut Ui, text: &mut String, hint: &str) -> Option<String> {
+fn add_field(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
     ui.horizontal(|ui| {
         let field = ui.add(
             TextEdit::singleline(text)
@@ -169,8 +187,7 @@ fn add_field(ui: &mut Ui, text: &mut String, hint: &str) -> Option<String> {
                 .desired_width(220.0),
         );
         let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        ((ui.button("Add").clicked() || entered) && !text.trim().is_empty())
-            .then(|| std::mem::take(text))
+        (ui.button("Add").clicked() || entered) && !text.trim().is_empty()
     })
     .inner
 }
