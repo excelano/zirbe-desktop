@@ -11,11 +11,12 @@
 # privacy policy, and its support details are the account's. The URLs below
 # are the ones those pages are filled in with.
 #
-# The test mailbox's address and password are never here, because this
-# repository is public.
+# The demo mailbox's address and password are never here, because this
+# repository is public: they go in the submission's Credentials, on Partner
+# Center's Submission options page, which the notes below point to.
 
 microsoft-review-notes = """
-Zirbe is an email client for any IMAP and SMTP account. It has no server and no account of its own, so testing it needs an ordinary mailbox: sign in with the address and password given at the end of these notes, or any account that accepts a password or app password over IMAP and SMTP. For a mailbox that is not a known provider, open Servers on the sign-in form and enter its IMAP and SMTP hosts and ports.
+Zirbe is an email client for any IMAP and SMTP account. It has no server and no account of its own, so testing it needs an ordinary mailbox: the demo mailbox in this submission's Credentials. It is on a private server, so its servers are entered by hand: on the sign-in form, type the email address and password, open Servers, enter the IMAP host and port and the SMTP host and port from the Credentials, then choose Sign In.
 
 Once signed in, the window lists conversations, each one an email thread shown as chat bubbles under its subject. Open one, reply, react from a message's right-click menu, or start a new conversation with the pencil button. New mail posts a Windows notification while Zirbe is open but not in front, and the taskbar button shows the unread count.
 
