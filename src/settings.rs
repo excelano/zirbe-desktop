@@ -47,6 +47,12 @@ impl HtmlOpens {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownSender {
+    pub entry: String,
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     #[serde(alias = "open_html", deserialize_with = "html_opens")]
@@ -56,6 +62,8 @@ pub struct Settings {
     #[serde(deserialize_with = "known_kinds")]
     pub notify_kinds: BTreeMap<Kind, Who>,
     pub favorites: Vec<String>,
+    pub known_senders: Vec<KnownSender>,
+    pub approved_sites: Vec<String>,
     pub preview: u8,
     pub trusted_images: Vec<String>,
     pub undo_seconds: u8,
@@ -69,6 +77,8 @@ impl Default for Settings {
             notify: true,
             notify_kinds: BTreeMap::new(),
             favorites: Vec::new(),
+            known_senders: Vec::new(),
+            approved_sites: Vec::new(),
             preview: 2,
             trusted_images: Vec::new(),
             undo_seconds: 0,
@@ -100,6 +110,50 @@ impl Settings {
     pub fn unfavor(&mut self, entry: &str) {
         let entry = normalized(entry);
         self.favorites.retain(|favorite| *favorite != entry);
+    }
+
+    pub fn know(&mut self, entry: &str) {
+        let entry = normalized(entry);
+        if !entry.is_empty() && !self.known_senders.iter().any(|known| known.entry == entry) {
+            self.known_senders.push(KnownSender { entry, name: None });
+            self.known_senders.sort_by(|a, b| a.entry.cmp(&b.entry));
+        }
+    }
+
+    pub fn forget(&mut self, entry: &str) {
+        let entry = normalized(entry);
+        self.known_senders.retain(|known| known.entry != entry);
+    }
+
+    pub fn accept_name(&mut self, address: &str, name: &str) {
+        let address = normalized(address);
+        if !address.contains('@') {
+            return;
+        }
+        self.know(&address);
+        if let Some(known) = self
+            .known_senders
+            .iter_mut()
+            .find(|known| known.entry == address)
+        {
+            let name = name.trim();
+            known.name = (!name.is_empty()).then(|| name.to_string());
+        }
+    }
+
+    pub fn approve(&mut self, site: &str) {
+        if let Some(host) = site_host(site)
+            && !self.approved_sites.contains(&host)
+        {
+            self.approved_sites.push(host);
+            self.approved_sites.sort();
+        }
+    }
+
+    pub fn disapprove(&mut self, site: &str) {
+        if let Some(host) = site_host(site) {
+            self.approved_sites.retain(|approved| *approved != host);
+        }
     }
 
     pub fn who(&self, kind: Kind) -> Who {
@@ -188,6 +242,20 @@ fn normalized(entry: &str) -> String {
     entry.strip_prefix('@').unwrap_or(entry).to_lowercase()
 }
 
+fn site_host(text: &str) -> Option<String> {
+    let text = text.trim();
+    let host = if text.contains("://") {
+        url::Url::parse(text).ok()?.host_str()?.to_string()
+    } else {
+        text.split_once('/')
+            .map_or(text, |(host, _)| host)
+            .to_string()
+    };
+    let host = host.trim().to_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    (!host.is_empty() && !host.contains(' ')).then(|| host.to_string())
+}
+
 fn add(entries: &mut Vec<String>, entry: &str) {
     let entry = normalized(entry);
     if !entry.is_empty() && !entries.contains(&entry) {
@@ -200,7 +268,7 @@ fn add(entries: &mut Vec<String>, entry: &str) {
 mod tests {
     use zirbe_store::{Alert, Kind};
 
-    use super::{HtmlOpens, Settings, Who};
+    use super::{HtmlOpens, KnownSender, Settings, Who};
 
     #[test]
     fn settings_saved_with_web_view_on_open_in_web_view() {
@@ -349,5 +417,78 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"notify": true}"#).unwrap();
         assert!(settings.notify_kinds.is_empty());
         assert!(settings.favorites.is_empty());
+    }
+
+    #[test]
+    fn a_known_sender_is_kept_once_however_it_is_typed() {
+        let mut settings = Settings::default();
+        settings.know("@Amazon.com");
+        settings.know(" amazon.com ");
+        settings.know("Laura@Example.com");
+        assert_eq!(
+            settings.known_senders,
+            [
+                KnownSender {
+                    entry: "amazon.com".into(),
+                    name: None
+                },
+                KnownSender {
+                    entry: "laura@example.com".into(),
+                    name: None
+                },
+            ]
+        );
+        settings.forget("@AMAZON.COM");
+        assert_eq!(settings.known_senders.len(), 1);
+    }
+
+    #[test]
+    fn a_name_is_accepted_for_an_address_and_never_for_a_domain() {
+        let mut settings = Settings::default();
+        settings.accept_name("Laura@Example.com", "  Laura Anderson ");
+        settings.accept_name("laura@example.com", "Laura A.");
+        settings.know("amazon.com");
+        settings.accept_name("amazon.com", "Amazon");
+        assert_eq!(
+            settings.known_senders,
+            [
+                KnownSender {
+                    entry: "amazon.com".into(),
+                    name: None
+                },
+                KnownSender {
+                    entry: "laura@example.com".into(),
+                    name: Some("Laura A.".into())
+                },
+            ]
+        );
+        settings.accept_name("laura@example.com", "   ");
+        assert_eq!(settings.known_senders[1].name, None);
+    }
+
+    #[test]
+    fn a_site_is_kept_as_its_host() {
+        let mut settings = Settings::default();
+        settings.approve("https://www.Amazon.com/gp/orders?x=1");
+        settings.approve("Example.org/path");
+        settings.approve("example.org.");
+        settings.approve("not a site");
+        settings.approve("");
+        settings.approve("https://");
+        assert_eq!(settings.approved_sites, ["example.org", "www.amazon.com"]);
+        settings.disapprove("WWW.amazon.com");
+        assert_eq!(settings.approved_sites, ["example.org"]);
+    }
+
+    #[test]
+    fn the_trust_lists_round_trip_and_old_files_load_without_them() {
+        let mut settings = Settings::default();
+        settings.accept_name("laura@example.com", "Laura Anderson");
+        settings.approve("example.org");
+        let text = serde_json::to_string(&settings).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), settings);
+        let old: Settings = serde_json::from_str(r#"{"favorites": ["family.example"]}"#).unwrap();
+        assert!(old.known_senders.is_empty());
+        assert!(old.approved_sites.is_empty());
     }
 }

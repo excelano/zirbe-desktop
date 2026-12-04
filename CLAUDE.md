@@ -6,7 +6,10 @@ apps follow, is settled here first, and excelano/zirbe-ios, the iPhone and iPad
 app (cloned beside this repo at `../zirbe-ios`), follows it with the same model
 and principles. A conversation is an email thread named by its subject, defined
 for both apps in `CONVERSATIONS.md`; read it before changing threading,
-reactions or the kinds notification rules match, and change it with them. Only the email standards are implemented,
+reactions or the kinds notification rules match, and change it with them. The
+trust rules both apps follow (known senders, approved sites, and from later
+phases how senders and links are shown) are in `TRUST.md`; read it before
+changing them, and change it with them. Only the email standards are implemented,
 and the only network destinations are the user's own mail servers, and a
 message's image sources once the user chooses Show Images for it.
 
