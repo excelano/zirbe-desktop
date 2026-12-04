@@ -1,3 +1,11 @@
+zirbe (0.21.5) unstable; urgency=medium
+
+  * Draw a designed email at its full length in its bubble
+  * Keep one connection per account for downloads
+  * Secure mail and image connections with aws-lc-rs, offering post-quantum key exchange
+
+ -- David M. Anderson <david.anderson@excelano.com>  Thu, 03 Dec 2026 18:40:37 -0600
+
 zirbe (0.21.4) unstable; urgency=medium
 
   * Fetch the newest designed emails of the list ahead of time
