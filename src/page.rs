@@ -881,13 +881,23 @@ fn data_url(url: &str) -> Vec<u8> {
     }
 }
 
-fn fetch_image(url: &str) -> Option<Vec<u8>> {
-    let agent = ureq::Agent::config_builder()
+fn image_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
         .timeout_global(Some(IMAGE_TIMEOUT))
         .max_redirects(5)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(Arc::new(
+                    rustls::crypto::aws_lc_rs::default_provider(),
+                ))
+                .build(),
+        )
         .build()
-        .new_agent();
-    let mut response = agent
+        .new_agent()
+}
+
+fn fetch_image(url: &str) -> Option<Vec<u8>> {
+    let mut response = image_agent()
         .get(url)
         .header("User-Agent", "Mozilla/5.0")
         .call()
@@ -913,14 +923,29 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Answers, Command, FLUID, PROBE, Page, Renderer, Sizing, data_url, fit, image_sources,
-        remote,
+        Answers, Command, FLUID, PROBE, Page, Renderer, Sizing, data_url, fit, image_agent,
+        image_sources, remote,
     };
     use blitz_dom::{DocumentConfig, local_name};
     use blitz_html::HtmlDocument;
     use eframe::egui;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn an_image_is_fetched_offering_post_quantum_key_exchange_first() {
+        let agent = image_agent();
+        let provider = agent
+            .config()
+            .tls_config()
+            .unversioned_rustls_crypto_provider()
+            .clone()
+            .unwrap();
+        assert_eq!(
+            provider.kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+    }
 
     fn link_finder(body: &str) -> Renderer {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");

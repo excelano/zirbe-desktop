@@ -45,7 +45,7 @@ pub(crate) fn tls() -> Result<Arc<ClientConfig>, String> {
     if roots.is_empty() {
         return Err("no trusted certificates were found on this computer".into());
     }
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| error.to_string())?
@@ -671,7 +671,8 @@ fn seen(fetch: &Fetch) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Listing, still_held, unchanged};
+    use super::{Listing, still_held, tls, unchanged};
+    use tokio_rustls::rustls::NamedGroup;
 
     fn listing(exists: u32, uid_next: u32, modseq: Option<u64>, at: i64) -> Listing {
         Listing {
@@ -680,6 +681,15 @@ mod tests {
             modseq,
             at,
         }
+    }
+
+    #[test]
+    fn a_secure_connection_offers_post_quantum_key_exchange_first() {
+        let config = tls().unwrap();
+        assert_eq!(
+            config.crypto_provider().kx_groups[0].name(),
+            NamedGroup::X25519MLKEM768
+        );
     }
 
     #[test]

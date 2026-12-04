@@ -81,7 +81,7 @@ behind `cfg(target_os)` so the macOS and Windows lanes can be added without
 restructuring: the keyring store in `store/src/secrets.rs`, the desktop settings
 read over the XDG portal in `src/system.rs`, the empty window icon on macOS in
 `src/main.rs`, and the Windows manifest that `build.rs` embeds. Paths come from
-`dirs`. `ring` compiles C, so a cross-target `cargo check` from Linux needs that
+`dirs`. `aws-lc-rs`, the TLS crypto provider, compiles C, so a cross-target `cargo check` from Linux needs that
 platform's SDK headers; check those arms on the Mac and on winwork.
 `~/notes/desktop_app_from_the_start.md` lists what each store lane still needs.
 
