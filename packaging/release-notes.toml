@@ -4,9 +4,9 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.22.0"
+version = "0.23.0"
 
 [locales."en-us"]
 whats-new = """
-Zirbe comes to Windows: every email thread as a conversation, Windows notifications for new mail, and the unread count on the taskbar.
+The conversation list can be filtered to show only text messages.
 """
