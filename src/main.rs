@@ -25,6 +25,7 @@ mod page;
 mod palette;
 mod paths;
 mod people;
+mod people_and_sites;
 #[cfg(feature = "screenshot")]
 mod screenshot;
 mod settings;

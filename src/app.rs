@@ -33,6 +33,7 @@ use crate::notify::Notifier;
 use crate::page::Page;
 use crate::palette::{self, Palette};
 use crate::people;
+use crate::people_and_sites::{Blocked, PeopleAndSites};
 use crate::settings::{HtmlOpens, Settings, Who};
 use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
@@ -296,6 +297,8 @@ pub struct App {
     scope: Scope,
     settings: Settings,
     settings_open: bool,
+    people: PeopleAndSites,
+    people_open: bool,
     picked: BTreeSet<String>,
     anchor: Option<String>,
     shown: Vec<String>,
@@ -335,7 +338,6 @@ pub struct App {
     web: Option<std::cell::RefCell<WebBubble>>,
     prefetched: HashSet<(String, String)>,
     adding_account: bool,
-    new_favorite: String,
     sign_in: SignIn,
     marked: (String, HashSet<(String, u32)>),
     #[cfg(feature = "screenshot")]
@@ -362,6 +364,8 @@ impl App {
             scope: Scope::AllInboxes,
             settings: Settings::load(),
             settings_open: false,
+            people: PeopleAndSites::default(),
+            people_open: false,
             picked: BTreeSet::new(),
             anchor: None,
             shown: Vec::new(),
@@ -401,7 +405,6 @@ impl App {
             web: None,
             prefetched: HashSet::new(),
             adding_account: false,
-            new_favorite: String::new(),
             sign_in: SignIn::default(),
             marked: (String::new(), HashSet::new()),
             #[cfg(feature = "screenshot")]
@@ -416,6 +419,7 @@ impl App {
         match opening {
             "new" => self.start_new(),
             "settings" => self.settings_open = true,
+            "people" => self.people_open = true,
             title => {
                 self.selected = self
                     .source
@@ -1570,6 +1574,7 @@ impl App {
         if ctx.egui_wants_keyboard_input()
             || !matches!(self.pane, Pane::Conversation)
             || self.settings_open
+            || self.people_open
             || self.confirm_delete.is_some()
             || self.confirm_block.is_some()
             || self.confirm_link.is_some()
@@ -3441,6 +3446,9 @@ impl App {
                     .min_scrolled_height(height)
                     .show(ui, |ui| {
                         ui.label(RichText::new("Reading").strong().color(palette.text));
+                        if ui.button("People and Sites…").clicked() {
+                            self.people_open = true;
+                        }
                         ui.horizontal_wrapped(|ui| {
                             ui.label("HTML email opens");
                             for choice in HtmlOpens::ALL {
@@ -3572,7 +3580,53 @@ impl App {
         self.settings_open = open;
     }
 
-    fn notify_rules(&mut self, ui: &mut Ui, settings: &mut Settings) {
+    fn people_window(&mut self, ctx: &egui::Context) {
+        if !self.people_open {
+            return;
+        }
+        let palette = self.palette;
+        let mut open = true;
+        let mut settings = self.settings.clone();
+        let mut blocked = Vec::new();
+        for account in self.source.mail().accounts() {
+            let key = account.key();
+            for address in self.source.mail().blocked(&key) {
+                blocked.push(Blocked {
+                    account: key.clone(),
+                    label: account.address.clone(),
+                    address,
+                });
+            }
+        }
+        let mut unblocking = None;
+        let height = ctx.content_rect().height() - SETTINGS_MARGIN;
+        egui::Window::new("People and Sites")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(460.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ScrollArea::vertical()
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .show(ui, |ui| {
+                        unblocking = self.people.show(ui, &palette, &mut settings, &blocked);
+                    });
+            });
+        if let Some(line) = unblocking {
+            self.source
+                .mail()
+                .block(&line.account, &line.address, false);
+        }
+        if settings != self.settings {
+            settings.save();
+            self.settings = settings;
+        }
+        self.people_open = open;
+    }
+
+    fn notify_rules(&self, ui: &mut Ui, settings: &mut Settings) {
         let palette = self.palette;
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -3599,40 +3653,8 @@ impl App {
                             }
                         }
                     });
-                ui.label("Favorites:");
-                let mut unfavored = None;
-                for favorite in &settings.favorites {
-                    ui.horizontal(|ui| {
-                        ui.add_space(12.0);
-                        ui.label(favorite);
-                        if ui
-                            .small_button("✕")
-                            .on_hover_text("Remove from Favorites")
-                            .clicked()
-                        {
-                            unfavored = Some(favorite.clone());
-                        }
-                    });
-                }
-                if let Some(favorite) = unfavored {
-                    settings.unfavor(&favorite);
-                }
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    let field = ui.add(
-                        TextEdit::singleline(&mut self.new_favorite)
-                            .hint_text("Address or domain")
-                            .desired_width(220.0),
-                    );
-                    let entered =
-                        field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-                    if (ui.button("Add").clicked() || entered) && !self.new_favorite.trim().is_empty() {
-                        settings.favor(&self.new_favorite);
-                        self.new_favorite.clear();
-                    }
-                });
                 ui.label(
-                    RichText::new("Mail still arrives; this only decides which messages notify. Favorites are addresses, or domains that match their subdomains too.")
+                    RichText::new("Favorites are kept in People and Sites.")
                         .size(11.0)
                         .color(palette.secondary),
                 );
@@ -3769,22 +3791,6 @@ impl App {
                 entry.1 = Some(store.sign_in_again(&key, entry.0.trim().to_string()));
             }
         }
-        let blocked = self.source.mail().blocked(&key);
-        if !blocked.is_empty() {
-            ui.label(
-                RichText::new("Blocked senders")
-                    .size(12.0)
-                    .color(palette.secondary),
-            );
-            for address in blocked {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&address).size(12.0));
-                    if ui.small_button("Unblock").clicked() {
-                        self.source.mail().block(&key, &address, false);
-                    }
-                });
-            }
-        }
     }
 
     fn welcome(&mut self, ui: &mut Ui) {
@@ -3875,6 +3881,7 @@ impl eframe::App for App {
             Pane::New(_) => self.new_pane(ui, &conversations),
         }
         self.settings_window(&ctx);
+        self.people_window(&ctx);
         self.confirm_window(&ctx);
         self.block_window(&ctx);
         self.link_window(&ctx);
