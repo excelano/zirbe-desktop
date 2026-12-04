@@ -2,10 +2,7 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use eframe::egui::containers::menu::MenuButton;
-use eframe::egui::{
-    self, Align, Color32, CursorIcon, Frame, Layout, Margin, Mesh, Rect, RichText, ScrollArea,
-    Sense, Ui, pos2,
-};
+use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui};
 use zirbe_store::{Conversation, Message, Reply};
 
 use crate::app::arrived;
@@ -14,7 +11,6 @@ use crate::page::{FLUID, Link, Page, Sizing};
 use crate::palette::Palette;
 use crate::settings::Settings;
 
-const FADE: f32 = 48.0;
 const HEADROOM: f32 = 40.0;
 
 pub enum Shown {
@@ -48,7 +44,6 @@ pub struct WebBubble {
 }
 
 pub struct Look<'a> {
-    pub fill: Color32,
     pub text: Color32,
     pub tone: Color32,
     pub mine: bool,
@@ -224,7 +219,6 @@ pub fn draw(
     ui: &mut Ui,
     bubble: &mut WebBubble,
     room: f32,
-    cap: f32,
     look: &Look<'_>,
 ) -> Option<egui::Response> {
     bubble.controls(ui, look, false);
@@ -235,9 +229,7 @@ pub fn draw(
     let Shown::Ready { page, .. } = &mut bubble.shown else {
         return None;
     };
-    let top = ui.cursor().top();
-    let cut = page.show_fitted(ui, Sizing::Bubble, room, Some(cap));
-    let shown = Rect::from_min_max(pos2(ui.min_rect().left(), top), ui.min_rect().max);
+    page.show_fitted(ui, Sizing::Bubble, room);
     let clicked = page.take_click();
     let ready = page.ready();
     let area = page.area().cloned();
@@ -248,29 +240,6 @@ pub fn draw(
         bubble.scrolled = true;
         let bubble_top = ui.min_rect().top() - HEADROOM;
         ui.scroll_to_rect(ui.min_rect().with_min_y(bubble_top), Some(Align::TOP));
-    }
-    if cut {
-        let fade = Rect::from_min_max(pos2(shown.left(), shown.bottom() - FADE), shown.max);
-        let mut mesh = Mesh::default();
-        let clear = look.fill.gamma_multiply(0.0);
-        for (at, color) in [
-            (fade.left_top(), clear),
-            (fade.right_top(), clear),
-            (fade.right_bottom(), look.fill),
-            (fade.left_bottom(), look.fill),
-        ] {
-            mesh.colored_vertex(at, color);
-        }
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(0, 2, 3);
-        ui.painter().add(mesh);
-        let more = ui
-            .interact(fade, ui.scope_id().with("fade"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Read the whole email on its own");
-        if more.clicked() {
-            bubble.events.push(Event::Maximize);
-        }
     }
     bubble.after_drawing(ui, ready);
     area
@@ -293,7 +262,7 @@ pub fn draw_maximized(ui: &mut Ui, bubble: &mut WebBubble, look: &Look<'_>) {
         .auto_shrink(false)
         .show(ui, |ui| {
             let room = ui.available_width();
-            page.show_fitted(ui, Sizing::Fill, room, None);
+            page.show_fitted(ui, Sizing::Fill, room);
         });
     let clicked = page.take_click();
     let ready = page.ready();
@@ -305,9 +274,63 @@ pub fn draw_maximized(ui: &mut Ui, bubble: &mut WebBubble, look: &Look<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::sender_to_trust;
+    use super::{Look, Shown, WebBubble, draw, sender_to_trust};
+    use crate::page::Page;
+    use crate::palette::LIGHT;
     use crate::settings::Settings;
+    use eframe::egui;
+    use std::time::{Duration, Instant};
     use zirbe_store::{Message, Person};
+
+    #[test]
+    fn a_long_email_is_drawn_at_its_full_length() {
+        let html = format!("<html><body>{}</body></html>", "<p>line</p>".repeat(200));
+        let ctx = egui::Context::default();
+        let mut bubble = WebBubble {
+            conversation: "c".into(),
+            account: "a".into(),
+            message: from("news@example.com"),
+            images: false,
+            shown: Shown::Ready {
+                page: Box::new(Page::new(html.clone(), false, ctx.clone())),
+                html,
+            },
+            maximized: false,
+            as_text: false,
+            chosen: false,
+            events: Vec::new(),
+            scrolled: false,
+        };
+        let settings = Settings::default();
+        let look = Look {
+            text: LIGHT.text,
+            tone: LIGHT.secondary,
+            mine: false,
+            palette: &LIGHT,
+            settings: &settings,
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut height = 0.0;
+        while Instant::now() < deadline {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                ..egui::RawInput::default()
+            };
+            ctx.run_ui(input, |ui| {
+                height = draw(ui, &mut bubble, 600.0, &look).map_or(0.0, |area| area.rect.height());
+            })
+            .textures_delta
+            .clear();
+            if height > 0.0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(height > 3000.0, "{height}");
+    }
 
     fn from(address: &str) -> Message {
         Message {

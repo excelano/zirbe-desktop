@@ -33,8 +33,6 @@ const CONTROLS: f32 = 20.0;
 const CONTROL_GAP: f32 = 12.0;
 pub const WEB_VIEW: &str = "🌐 Web View";
 const SEEN_HEIGHT: f32 = 48.0;
-const CAP_MARGIN: f32 = 80.0;
-const CAP_LEAST: f32 = 240.0;
 pub const SHOW_IMAGES: &str = "👁 Show Images";
 const SHOW_QUOTED: &str = "Show quoted text";
 const HIDE_QUOTED: &str = "Hide quoted text";
@@ -1098,7 +1096,6 @@ fn web_bubble_in(
         .images_for(message.from.as_ref().map(|from| from.address.as_str()));
     let full = ui.available_width();
     let room = (full - 2.0 * EDGE - AVATAR - 8.0 - 2.0 * PADDING.x).max(120.0);
-    let cap = (ui.clip_rect().height() - CAP_MARGIN).max(CAP_LEAST);
     let mut bubble = web.borrow_mut();
     let width = bubble.width(room);
     let origin = ui.cursor().min;
@@ -1121,7 +1118,6 @@ fn web_bubble_in(
         vec2(width, f32::MAX / 4.0),
     );
     let look = Look {
-        fill,
         text: if mine {
             palette.on_accent
         } else {
@@ -1138,7 +1134,7 @@ fn web_bubble_in(
             .layout(Layout::top_down(Align::Min)),
         |ui| {
             ui.set_width(width);
-            web_bubble::draw(ui, &mut bubble, room, cap, &look)
+            web_bubble::draw(ui, &mut bubble, room, &look)
         },
     );
     if let Some(page) = &drawn.inner {

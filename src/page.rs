@@ -173,16 +173,10 @@ impl Page {
 
     pub fn show(&mut self, ui: &mut Ui) {
         let room = ui.available_width().max(200.0);
-        self.show_fitted(ui, Sizing::Fill, room, None);
+        self.show_fitted(ui, Sizing::Fill, room);
     }
 
-    pub fn show_fitted(
-        &mut self,
-        ui: &mut Ui,
-        sizing: Sizing,
-        room: f32,
-        cap: Option<f32>,
-    ) -> bool {
+    pub fn show_fitted(&mut self, ui: &mut Ui, sizing: Sizing, room: f32) {
         self.area = None;
         let ctx = ui.ctx().clone();
         let mut newest = None;
@@ -242,19 +236,18 @@ impl Page {
         if self.tiles.is_empty() && self.ended {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| ui.label("This email could not be shown."));
-            return false;
+            return;
         }
         self.matched |= self.shown == Some(wanted);
         if !self.ready() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| ui.spinner());
-            return false;
+            return;
         }
 
         let (pixels, shown_scale) = self.shown.unwrap_or((wanted.0, scale));
         let per_pixel = fit.layout * fit.zoom / pixels.max(1) as f32;
-        let tall = self.height as f32 * per_pixel;
-        let height = cap.map_or(tall, |cap| tall.min(cap));
+        let height = self.height as f32 * per_pixel;
         let (rect, response) =
             ui.allocate_exact_size(vec2(pixels as f32 * per_pixel, height), Sense::click());
         let painter = ui.painter_at(rect);
@@ -296,7 +289,6 @@ impl Page {
             self.hovered = None;
         }
         self.area = Some(response);
-        tall > height
     }
 }
 
@@ -1264,7 +1256,7 @@ mod tests {
         let origin = std::cell::Cell::new(egui::Pos2::ZERO);
         let draw = |page: &mut Page, ui: &mut egui::Ui| {
             origin.set(ui.next_widget_position());
-            page.show_fitted(ui, Sizing::Bubble, 600.0, None);
+            page.show_fitted(ui, Sizing::Bubble, 600.0);
         };
         until(&mut || {
             frame(&ctx, Vec::new(), &mut |ui| draw(&mut page, ui));
@@ -1302,40 +1294,17 @@ mod tests {
         let ctx = egui::Context::default();
         let mut page = Page::new("<p>Hello</p>".into(), false, ctx.clone());
         frame(&ctx, Vec::new(), &mut |ui| {
-            page.show_fitted(ui, Sizing::Bubble, 600.0, None);
+            page.show_fitted(ui, Sizing::Bubble, 600.0);
         });
         assert!(page.area().is_none());
         until(&mut || {
             frame(&ctx, Vec::new(), &mut |ui| {
-                page.show_fitted(ui, Sizing::Bubble, 600.0, None);
+                page.show_fitted(ui, Sizing::Bubble, 600.0);
             });
             page.ready()
         });
         let area = page.area().expect("the page's area");
         assert!((area.rect.width() - 600.0).abs() < 1.0, "{:?}", area.rect);
-    }
-
-    #[test]
-    fn a_tall_page_is_cut_at_the_cap() {
-        let html = format!("<html><body>{}</body></html>", "<p>line</p>".repeat(200));
-        let ctx = egui::Context::default();
-        let mut page = Page::new(html, false, ctx.clone());
-        let mut cut = false;
-        let mut height = 0.0;
-        until(&mut || {
-            frame(&ctx, Vec::new(), &mut |ui| {
-                let top = ui.next_widget_position().y;
-                cut = page.show_fitted(ui, Sizing::Bubble, 600.0, Some(300.0));
-                height = ui.min_rect().bottom() - top;
-            });
-            page.ready()
-        });
-        assert!(cut);
-        assert!((height - 300.0).abs() < 1.0, "{height}");
-        frame(&ctx, Vec::new(), &mut |ui| {
-            cut = page.show_fitted(ui, Sizing::Bubble, 600.0, None)
-        });
-        assert!(!cut);
     }
 
     #[test]
@@ -1350,7 +1319,7 @@ mod tests {
         let mut draw = |page: &mut Page, room: f32| {
             frame(&ctx, Vec::new(), &mut |ui| {
                 let left = ui.next_widget_position().x;
-                page.show_fitted(ui, Sizing::Bubble, room, None);
+                page.show_fitted(ui, Sizing::Bubble, room);
                 width = ui.min_rect().right() - left;
             });
         };
@@ -1371,7 +1340,7 @@ mod tests {
         let mut widths = Vec::new();
         until(&mut || {
             frame(&ctx, Vec::new(), &mut |ui| {
-                page.show_fitted(ui, Sizing::Bubble, 600.0, None);
+                page.show_fitted(ui, Sizing::Bubble, 600.0);
             });
             if page.ready() {
                 widths.extend(page.shown.map(|(pixels, scale)| pixels as f32 / scale));
