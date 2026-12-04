@@ -2,7 +2,7 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use eframe::egui::{Button, RichText, Ui};
-use zirbe_store::{Conversation, Message};
+use zirbe_store::{Conversation, Kind, Message};
 
 use crate::media;
 use crate::palette::Palette;
@@ -38,8 +38,15 @@ pub struct Filter {
     pub sender: Sender,
     pub flagged: bool,
     pub attachments: bool,
+    pub text: bool,
     pub voice: bool,
     pub video: bool,
+}
+
+fn is_text_message(message: &Message) -> bool {
+    (message.kinds.contains(&Kind::PlainText) || message.kinds.contains(&Kind::FormattedText))
+        && !message.designed
+        && !message.list
 }
 
 impl Filter {
@@ -77,6 +84,7 @@ impl Filter {
             && sender
             && (!self.flagged || conversation.flagged)
             && (!self.attachments || any(|message| !message.shown_attachments().is_empty()))
+            && (!self.text || any(is_text_message))
             && (!self.voice || media::carries(conversation, media::is_audio))
             && (!self.video || media::carries(conversation, media::is_video))
     }
@@ -103,6 +111,9 @@ impl Filter {
         }
         if self.attachments {
             parts.push("with attachments");
+        }
+        if self.text {
+            parts.push("text messages");
         }
         if self.voice {
             parts.push("with voice messages");
@@ -139,6 +150,7 @@ impl Filter {
         ui.separator();
         ui.checkbox(&mut self.flagged, "Flagged");
         ui.checkbox(&mut self.attachments, "Has attachments");
+        ui.checkbox(&mut self.text, "Text messages");
         ui.checkbox(&mut self.voice, "Voice messages");
         ui.checkbox(&mut self.video, "Video messages");
         ui.separator();
@@ -156,7 +168,7 @@ impl Filter {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use zirbe_store::{Alert, Person};
+    use zirbe_store::{Alert, Kind, Person};
 
     fn message(from: &str, html: bool, list: bool) -> Message {
         Message {
@@ -311,5 +323,31 @@ mod tests {
             vec![message("a@example.com", false, false)],
             1
         )));
+    }
+
+    #[test]
+    fn text_messages_are_written_text_from_people() {
+        let text = Filter {
+            text: true,
+            ..Filter::default()
+        };
+        let mut note = message("ana@example.com", true, false);
+        note.kinds = vec![Kind::FormattedText];
+        let mut plain = message("bo@example.com", false, false);
+        plain.kinds = vec![Kind::PlainText, Kind::Audio];
+        let mut newsletter = message("news@example.com", true, true);
+        newsletter.kinds = vec![Kind::FormattedText];
+        let mut designed = message("shop@example.com", true, false);
+        designed.kinds = vec![Kind::FormattedText];
+        designed.designed = true;
+        let mut memo = message("cy@example.com", false, false);
+        memo.kinds = vec![Kind::Audio];
+        assert!(text.admits(&conversation(vec![note], 0)));
+        assert!(text.admits(&conversation(vec![plain], 0)));
+        assert!(!text.admits(&conversation(vec![newsletter], 0)));
+        assert!(!text.admits(&conversation(vec![designed], 0)));
+        assert!(!text.admits(&conversation(vec![memo], 0)));
+        assert!(text.active());
+        assert_eq!(text.summary(), "Showing text messages");
     }
 }
