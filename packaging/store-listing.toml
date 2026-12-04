@@ -1,0 +1,77 @@
+# The copy the Microsoft Store listing is filled in from. Every line is a claim
+# about the Windows build, so it lives here, is reviewed and committed like
+# anything else, and ship-winstore pushes it on every release. Edit here; do
+# not edit the listing in a browser.
+#
+# Limits, which ship-winstore checks before it submits, counted in characters:
+# description 10,000, microsoft.short-description 500, microsoft.features 20
+# of 200, microsoft.keywords 7 of 30, microsoft-review-notes 2,000.
+#
+# No URLs reach the Store from here: Partner Center's Properties page holds the
+# privacy policy, and its support details are the account's. The URLs below
+# are the ones those pages are filled in with.
+#
+# The test mailbox's address and password are never here, because this
+# repository is public.
+
+microsoft-review-notes = """
+Zirbe is an email client for any IMAP and SMTP account. It has no server and no account of its own, so testing it needs an ordinary mailbox: sign in with the address and password given at the end of these notes, or any account that accepts a password or app password over IMAP and SMTP. For a mailbox that is not a known provider, open Servers on the sign-in form and enter its IMAP and SMTP hosts and ports.
+
+Once signed in, the window lists conversations, each one an email thread shown as chat bubbles under its subject. Open one, reply, react from a message's right-click menu, or start a new conversation with the pencil button. New mail posts a Windows notification while Zirbe is open but not in front, and the taskbar button shows the unread count.
+
+Blocked executables (optional test): the CreateProcessW and cmd.exe references are the Rust standard library's process support. Zirbe uses it to run ffmpeg, only when the user has installed ffmpeg themselves, to encode a recorded voice message as M4A and to read the first frame of a received video. Nothing is downloaded or installed by the app. Zirbe never runs csi or reg; "csI" and "REG" match byte sequences inside the executable, not names it starts.
+
+The microphone is opened only while a voice message is recording. The only network connections are to the mail servers the user signs in to, and to an HTML message's image hosts after the user chooses Show Images for it. Privacy statement: https://excelano.com/legal/#zirbe-desktop. Source: https://github.com/excelano/zirbe-desktop.
+"""
+
+[locales."en-us"]
+website = "https://excelano.com/zirbe/"
+support = "https://excelano.com/support/?app=Zirbe&channel=Microsoft%20Store"
+privacy = "https://excelano.com/legal/#zirbe-desktop"
+description = """
+Zirbe is an email app that reads like a texting app while keeping real email underneath. A conversation in Zirbe is a mail thread, not a person: the subject is the title, the people on it are the members, and every message is a bubble in time order. The same person writing to you about five different things becomes five conversations, which is how email actually works. Starting a new conversation means naming it, and that name is the subject.
+
+The window lists your conversations beside the one that is open. The list starts on All Inboxes, every account's inbox together, and switches to any one account's folder. Archive, delete, move, flag, pin or mark a conversation read from the buttons above it, its right-click menu or the keyboard, and pick several at once with Shift and Ctrl. Filter the list to unread mail, mail from people or from mailing lists, flagged conversations, attachments, or voice and video messages. Search finds conversations by the words in their subject, people and messages, ignoring case and accents, and can ask the server for older matches.
+
+Reply in a bubble, react to a message with a standard email reaction that another Zirbe app shows as a badge and any other mail program shows as a readable line, or forward it with its attachments. Attach files with the paperclip or by dropping them on the window. Record a voice message with the microphone, listen to it, and send it. Pictures show under their message, audio plays in its bubble, and a video opens in your player. Save a draft to the server and finish it later, hold a sent message for a few seconds with Undo send, and keep writing offline: a message that cannot go out yet waits and goes at the next check for mail.
+
+A meeting invitation shows up as a meeting: a card with the time, the place and the organizer, a Join button for Teams, Meet, Zoom and Webex links, and Add to Calendar. Mailing lists read as one conversation named for the list, and Unsubscribe sends the list's own unsubscribe request after asking. Block a sender to move their mail to Junk now and at every check after. New mail shows within seconds, posts a Windows notification while Zirbe is in the background, and the taskbar button carries the unread count.
+
+Newsletters and receipts are drawn the way the sender laid them out, by Zirbe itself, which runs no script and loads nothing from the network. Pictures linked from the message stay blocked until you choose Show Images, so opening a message does not tell the sender you read it. A link opens only after a dialog shows the site it really goes to and warns when the text and the address disagree.
+
+Zirbe connects to your own IMAP and SMTP servers over an encrypted connection and to nothing else of its own. There is no Zirbe server, no account to create with us, no analytics and no telemetry. Your mail is cached on this computer so the inbox opens at once, and your password is kept in Windows Credential Manager. Sign in to any provider that supports IMAP and SMTP with a password or an app password; the servers of the large providers fill in from the address. Add as many accounts as you like, each with a label and a color.
+
+Zirbe is open source under the MIT license, so every one of these claims can be checked: github.com/excelano/zirbe-desktop.
+"""
+
+[locales."en-us".microsoft]
+name = "Zirbe"
+short-description = """
+Email that reads like a conversation. Each email thread is a chat named by its subject, with every message a bubble, while the mail underneath stays ordinary IMAP and SMTP that any other mail program reads.
+
+Zirbe connects only to your own mail servers. No Zirbe account, no server of ours, no analytics, and remote images stay blocked until you ask for them.
+"""
+features = [
+  "Every email thread as a conversation of bubbles, named by its subject.",
+  "All Inboxes, every account's inbox in one list, or any single folder.",
+  "Archive, delete, move, flag, pin and mark read from buttons, the right-click menu or the keyboard.",
+  "Filter to unread, people, mailing lists, flagged, attachments, or voice and video messages.",
+  "Search subjects, people and messages, and ask the server for older matches.",
+  "Reactions that travel as standard email, shown as badges between Zirbe apps.",
+  "Record and send voice messages; play audio and see pictures inside the conversation.",
+  "Meeting invitations as cards with Join and Add to Calendar.",
+  "Windows notifications for new mail and the unread count on the taskbar.",
+  "Drafts, Undo send, and a message that waits offline and goes when it can.",
+  "Newsletters drawn as designed, with remote images blocked until you choose to load them.",
+  "Several accounts, each with its own label and color.",
+  "No Zirbe account, no server, no analytics. Open source under the MIT license.",
+]
+keywords = [
+  "email",
+  "IMAP",
+  "mail client",
+  "conversations",
+  "chat",
+  "privacy",
+  "open source",
+]

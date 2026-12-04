@@ -1,0 +1,12 @@
+# What this release tells the Microsoft Store it changed. The version is
+# checked against the release being cut, so notes left from last time stop
+# the release rather than reaching the listing. The text covers every release
+# since the last one sent to the Store, since apt takes releases the Store
+# skips.
+
+version = "0.22.0"
+
+[locales."en-us"]
+whats-new = """
+Zirbe comes to Windows: every email thread as a conversation, Windows notifications for new mail, and the unread count on the taskbar.
+"""
