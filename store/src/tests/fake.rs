@@ -71,6 +71,7 @@ pub(crate) struct State {
     pub keyring: BTreeMap<String, String>,
     pub without_move: bool,
     pub logins: usize,
+    pub generation: usize,
 }
 
 impl State {
@@ -129,6 +130,10 @@ impl Fake {
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("fake server lock")
+    }
+
+    pub(crate) fn drop_connections(&self) {
+        self.state().generation += 1;
     }
 
     pub(crate) fn deliver(&self, folder: &str, raw: &str) -> u32 {
@@ -243,7 +248,11 @@ impl Server for Fake {
         }
         self.state().logins += 1;
         self.check(account, password)?;
-        Ok(FakeSession { fake: self.clone() })
+        let generation = self.state().generation;
+        Ok(FakeSession {
+            fake: self.clone(),
+            generation,
+        })
     }
 
     async fn check_smtp(&self, account: &Account, password: &str) -> Result<(), String> {
@@ -285,11 +294,19 @@ impl Server for Fake {
 
 pub(crate) struct FakeSession {
     fake: Fake,
+    generation: usize,
 }
 
 impl FakeSession {
     fn state(&self) -> MutexGuard<'_, State> {
         self.fake.state()
+    }
+
+    fn alive(&self) -> Result<(), String> {
+        if self.generation < self.state().generation {
+            return Err("the fake server dropped the connection".into());
+        }
+        Ok(())
     }
 }
 
@@ -308,6 +325,11 @@ fn parse(name: &str, uid: u32, stored: &Stored) -> Option<crate::model::Message>
 
 impl Session for FakeSession {
     async fn close(self) {}
+
+    async fn noop(&mut self, _host: &str) -> Result<(), String> {
+        self.state().attempt("noop", "noop".into())?;
+        self.alive()
+    }
 
     async fn folders(&mut self, _host: &str) -> Result<Vec<FolderInfo>, String> {
         self.fake.wait_while_paused().await;
@@ -400,6 +422,7 @@ impl Session for FakeSession {
     }
 
     async fn whole(&mut self, _host: &str, mailbox: &str, uid: u32) -> Result<Vec<u8>, String> {
+        self.alive()?;
         let mut state = self.state();
         state.attempt("whole", format!("whole {mailbox} {uid}"))?;
         state

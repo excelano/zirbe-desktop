@@ -195,6 +195,11 @@ const SENT_GRACE: i64 = 15;
 const SENT_GRACE: i64 = 0;
 const WATCH_RETRY_FIRST: Duration = Duration::from_secs(15);
 const WATCH_RETRY_MOST: Duration = Duration::from_secs(15 * 60);
+#[cfg(not(test))]
+const READING_IDLE: Duration = Duration::from_secs(3 * 60);
+#[cfg(test)]
+const READING_IDLE: Duration = Duration::from_millis(300);
+const READING_CHECK: Duration = Duration::from_secs(5);
 
 pub type Reply<T = ()> = reply::Receiver<Result<T, String>>;
 
@@ -404,6 +409,7 @@ impl Store {
             kept: Arc::default(),
             turns: HashMap::new(),
             ahead: HashMap::new(),
+            reading: HashMap::new(),
         };
         let worker = Worker {
             server,
@@ -750,6 +756,59 @@ struct Fetcher<S: Server> {
     kept: Arc<Mutex<email::Kept>>,
     turns: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     ahead: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    reading: HashMap<String, Reading<S::Session>>,
+}
+
+type Reading<T> = Arc<Mutex<Held<T>>>;
+
+struct Held<T> {
+    session: Option<T>,
+    uses: u64,
+}
+
+impl<T> Default for Held<T> {
+    fn default() -> Self {
+        Held {
+            session: None,
+            uses: 0,
+        }
+    }
+}
+
+async fn borrow<T: Session + 'static>(reading: &Reading<T>, host: &str) -> Option<T> {
+    let mut session = reading.lock().expect("reading lock").session.take()?;
+    if let Ok(Ok(())) = tokio::time::timeout(READING_CHECK, session.noop(host)).await {
+        return Some(session);
+    }
+    tokio::spawn(session.close());
+    None
+}
+
+fn give_back<T: Session + 'static>(reading: &Reading<T>, session: T) {
+    let mut held = reading.lock().expect("reading lock");
+    if held.session.is_some() {
+        drop(held);
+        tokio::spawn(session.close());
+        return;
+    }
+    held.session = Some(session);
+    held.uses += 1;
+    let mark = held.uses;
+    let reading = Arc::clone(reading);
+    tokio::spawn(async move {
+        tokio::time::sleep(READING_IDLE).await;
+        let idle = {
+            let mut held = reading.lock().expect("reading lock");
+            if held.uses == mark {
+                held.session.take()
+            } else {
+                None
+            }
+        };
+        if let Some(session) = idle {
+            session.close().await;
+        }
+    });
 }
 
 impl<S: Server> Fetcher<S> {
@@ -813,7 +872,7 @@ impl<S: Server> Fetcher<S> {
     }
 
     fn email(
-        &self,
+        &mut self,
         account: String,
         at: Located,
         lane: Arc<tokio::sync::Mutex<()>>,
@@ -845,7 +904,7 @@ impl<S: Server> Fetcher<S> {
     }
 
     fn whole(
-        &self,
+        &mut self,
         account: &str,
         at: &Located,
     ) -> impl Future<Output = Result<Vec<u8>, String>> + Send + use<S> {
@@ -859,26 +918,33 @@ impl<S: Server> Fetcher<S> {
             .find(|known| known.key() == account)
             .cloned();
         let server = Arc::clone(&self.server);
+        let reading = Arc::clone(self.reading.entry(account.to_string()).or_default());
         let mailbox = at.mailbox.clone();
         let uid = at.uid;
         async move {
             let known = known.ok_or("that account is no longer signed in")?;
-            whole(&*server, &known, &mailbox, uid).await
+            whole(&*server, &reading, &known, &mailbox, uid).await
         }
     }
 }
 
 async fn whole<S: Server>(
     server: &S,
+    reading: &Reading<S::Session>,
     account: &Account,
     mailbox: &str,
     uid: u32,
 ) -> Result<Vec<u8>, String> {
-    let password = server.password(&account.key()).await?;
     let host = account.imap_host.trim().to_string();
-    let mut connection = server.connect(account, &password).await?;
-    let raw = connection.whole(&host, mailbox, uid).await;
-    connection.close().await;
+    let mut session = match borrow(reading, &host).await {
+        Some(session) => session,
+        None => {
+            let password = server.password(&account.key()).await?;
+            server.connect(account, &password).await?
+        }
+    };
+    let raw = session.whole(&host, mailbox, uid).await;
+    give_back(reading, session);
     raw
 }
 
@@ -2007,18 +2073,14 @@ impl<S: Server> Worker<S> {
         let known = self
             .account(account)
             .ok_or("that account is no longer signed in")?;
-        if at.uid == 0 {
-            return self
-                .data
-                .get(&known.key())
-                .and_then(|data| {
-                    data.unsent
-                        .iter()
-                        .find(|copy| Some(&copy.message_id) == at.message_id.as_ref())
-                })
-                .and_then(|copy| STANDARD.decode(&copy.raw).ok())
-                .ok_or_else(|| "this message is not on the server yet".into());
-        }
-        whole(&*self.server, &known, &at.mailbox, at.uid).await
+        self.data
+            .get(&known.key())
+            .and_then(|data| {
+                data.unsent
+                    .iter()
+                    .find(|copy| Some(&copy.message_id) == at.message_id.as_ref())
+            })
+            .and_then(|copy| STANDARD.decode(&copy.raw).ok())
+            .ok_or_else(|| "this message is not on the server yet".into())
     }
 }

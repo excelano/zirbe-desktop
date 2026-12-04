@@ -273,6 +273,10 @@ impl Session for Connection {
         let _ = tokio::time::timeout(Duration::from_secs(5), self.session.logout()).await;
     }
 
+    async fn noop(&mut self, host: &str) -> Result<(), String> {
+        self.session.noop().await.map_err(failed(host))
+    }
+
     async fn folders(&mut self, host: &str) -> Result<Vec<FolderInfo>, String> {
         let names: Vec<_> = self
             .session

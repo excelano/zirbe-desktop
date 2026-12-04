@@ -50,7 +50,9 @@ the sync, one at a time per account, and the emails built from them are kept in
 memory for the session. The window asks for the newest designed email of the
 first five conversations it lists ahead of time, unless HTML opens as text;
 those downloads take a lane of their own per account, so they never hold up one
-the user asked for. A sent message's raw text stays
+the user asked for. Each account keeps one connection for downloads, checked
+with NOOP before it is used again and closed after three idle minutes; a
+download that finds it busy opens its own and closes it after. A sent message's raw text stays
 in the cache until its copy is seen in the Sent folder, and every sync retries
 saving it there. The app crate is the window: `app.rs` lays it out, `list.rs` draws the
 conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages and their attachment chips,

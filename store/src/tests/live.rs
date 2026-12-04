@@ -300,6 +300,32 @@ fn live_reading_marks_the_message_seen_on_the_server() {
 
 #[test]
 #[ignore = "needs the live test account"]
+fn live_a_message_downloads_again_over_the_kept_connection() {
+    let live = Live::new();
+    live.seed(INBOX, &["download-me"]);
+    live.harness.store.refresh();
+    live.harness.settle();
+    let message = live
+        .harness
+        .held(&Scope::AllInboxes)
+        .into_iter()
+        .find(|c| c.title.contains(&live.tag))
+        .and_then(|conversation| conversation.messages.into_iter().next())
+        .expect("the seeded message");
+    for _ in 0..2 {
+        let original = live
+            .harness
+            .store
+            .original(&live.harness.key(), &message)
+            .recv_timeout(super::harness::WAIT)
+            .expect("a reply")
+            .expect("the original");
+        assert!(original.text.contains("A live test message."));
+    }
+}
+
+#[test]
+#[ignore = "needs the live test account"]
 fn live_a_message_sent_to_yourself_lands_in_sent_and_the_inbox() {
     let live = Live::new();
     let draft = Draft {

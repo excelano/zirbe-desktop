@@ -44,6 +44,7 @@ pub(crate) trait Server: Send + Sync + 'static {
 
 pub(crate) trait Session: Sized + Send {
     fn close(self) -> impl Future<Output = ()> + Send;
+    fn noop(&mut self, host: &str) -> impl Future<Output = Result<(), String>> + Send;
     fn folders(
         &mut self,
         host: &str,

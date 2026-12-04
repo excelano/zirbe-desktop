@@ -1085,3 +1085,58 @@ fn an_email_fetched_ahead_opens_without_another_download() {
         "the email was downloaded again"
     );
 }
+
+fn open_original(harness: &Harness<Fake>, message: &crate::Message) {
+    harness
+        .store
+        .original(&harness.key(), message)
+        .recv_timeout(WAIT)
+        .expect("a reply")
+        .expect("the original");
+}
+
+fn reuses(harness: &Harness<Fake>) -> usize {
+    harness
+        .server
+        .take_log()
+        .iter()
+        .filter(|entry| *entry == "noop")
+        .count()
+}
+
+#[test]
+fn downloads_one_after_another_share_one_connection() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &html_mail("r1"));
+    });
+    let message = newest(&harness);
+    harness.server.take_log();
+    for _ in 0..3 {
+        open_original(&harness, &message);
+    }
+    assert_eq!(reuses(&harness), 2);
+}
+
+#[test]
+fn a_reading_connection_the_server_dropped_is_replaced() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &html_mail("r2"));
+    });
+    let message = newest(&harness);
+    open_original(&harness, &message);
+    harness.server.drop_connections();
+    open_original(&harness, &message);
+}
+
+#[test]
+fn a_reading_connection_closes_after_sitting_idle() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &html_mail("r3"));
+    });
+    let message = newest(&harness);
+    open_original(&harness, &message);
+    std::thread::sleep(crate::READING_IDLE * 3);
+    harness.server.take_log();
+    open_original(&harness, &message);
+    assert_eq!(reuses(&harness), 0);
+}
