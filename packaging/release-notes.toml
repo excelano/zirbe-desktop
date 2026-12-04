@@ -4,9 +4,10 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.23.0"
+version = "0.24.0"
 
 [locales."en-us"]
 whats-new = """
 The conversation list can be filtered to show only text messages.
+People and Sites, opened from Settings, keeps the senders you know, your favorites, the sites you trust and the senders you blocked, for every account in one place.
 """
