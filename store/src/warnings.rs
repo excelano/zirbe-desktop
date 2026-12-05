@@ -193,22 +193,7 @@ fn message_warnings(
         .unwrap_or("");
     let sender = judge.domain(&from.address);
     let domain = &sender.registrable;
-    let mut found = Vec::new();
-    if let Some(brand) = claimed_brand(claimed, domain) {
-        found.push(Warning::Brand {
-            brand: brand.to_string(),
-            domain: domain.clone(),
-        });
-    }
-    if invisible(claimed) || invisible(&from.address) {
-        found.push(Warning::Invisible);
-    }
-    if let Some(other) = addresses_in(claimed)
-        .map(address_domain)
-        .find(|other| other != domain)
-    {
-        found.push(Warning::AddressInName { domain: other });
-    }
+    let mut found = name_faults(claimed, domain, invisible(&from.address));
     if fake_reply(conversation, message, judge, answered) {
         found.push(Warning::FakeReply);
     }
@@ -222,6 +207,32 @@ fn message_warnings(
         found.push(Warning::MixedScript {
             domain: domain.clone(),
         });
+    }
+    found
+}
+
+pub fn name_warnings(name: &str, address: &str) -> Vec<Warning> {
+    let host = host_of(address);
+    let domain = registrable(&host).unwrap_or(host);
+    name_faults(name, &domain, false)
+}
+
+fn name_faults(claimed: &str, domain: &str, hidden_address: bool) -> Vec<Warning> {
+    let mut found = Vec::new();
+    if let Some(brand) = claimed_brand(claimed, domain) {
+        found.push(Warning::Brand {
+            brand: brand.to_string(),
+            domain: domain.to_string(),
+        });
+    }
+    if invisible(claimed) || hidden_address {
+        found.push(Warning::Invisible);
+    }
+    if let Some(other) = addresses_in(claimed)
+        .map(address_domain)
+        .find(|other| other != domain)
+    {
+        found.push(Warning::AddressInName { domain: other });
     }
     found
 }
@@ -414,6 +425,27 @@ mod tests {
             brand: brand.into(),
             domain: domain.into(),
         }
+    }
+
+    #[test]
+    fn a_name_is_judged_on_its_own_whoever_sends_it() {
+        assert_eq!(
+            name_warnings("DocuSign", "docs.signing@gmail.com"),
+            [brand("DocuSign", "gmail.com")]
+        );
+        assert_eq!(
+            name_warnings("Ana\u{200B} Lopez", "ana@example.com"),
+            [Warning::Invisible]
+        );
+        assert_eq!(
+            name_warnings("notices@glenmoor-pay.example", "mail@quillmoor.example"),
+            [Warning::AddressInName {
+                domain: "glenmoor-pay.example".into()
+            }]
+        );
+        assert!(name_warnings("Ana Lopez", "a\u{200B}na@example.com").is_empty());
+        assert!(name_warnings("Chase Lee", "chase@chase.com").is_empty());
+        assert!(name_warnings("Ana Lopez", "ana@example.com").is_empty());
     }
 
     #[test]

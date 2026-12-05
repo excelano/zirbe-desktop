@@ -183,7 +183,7 @@ pub use model::{
 pub use presets::{Preset, for_address};
 pub use search::Query;
 pub use subject::normalize as subject_of;
-pub use warnings::{Judge, Targets, Warning, invisible, visible, warnings};
+pub use warnings::{Judge, Targets, Warning, invisible, name_warnings, visible, warnings};
 pub use zone::Moment;
 
 use base64::Engine;

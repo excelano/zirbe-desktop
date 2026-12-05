@@ -54,13 +54,17 @@ message's HTML maximized in the reading pane, show the same address, warnings
 and notes above the page.
 
 Hovering over a sender's address opens a panel with the name the sender claims,
-its hidden characters written out, or "No name given", and each other address
-at which the user knows that name. It offers Accept Name, which stores the
-claimed name on a Known senders entry for that address and creates the entry,
-unless the message has a warning or the name holds format characters. It offers
+its hidden characters written out, or "No name given", each other address at
+which the user knows that name, and the message's warnings. It offers Accept
+Name, which stores the claimed name on a Known senders entry for that address
+and creates the entry, unless the message has a warning, the name is already
+the one shown for the address, or the name is itself a warning: it holds a
+brand the sender's domain is not one of, format characters, or an address at
+another domain. A known sender's name is judged that way too, since knowing a
+sender overrules its messages' warnings and not a fault in its name. It offers
 Add to Known senders when the sender is not known; when the message has
-warnings, the panel first lists the warnings this clears and adds the sender
-only when the user confirms. The panel changes nothing until the user clicks,
+warnings, the panel first says that this clears them and adds the sender only
+when the user confirms. The panel changes nothing until the user clicks,
 and Zirbe never prompts the user to accept a name.
 
 ## Sender warnings
