@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone, Utc};
 use zirbe_store::{
-    Account, Alert, Arrival, Change, Conversation, Copy, Draft, FolderInfo, MailSource, Message,
-    Person, Reply, Role, Scope, Status,
+    Account, Alert, Arrival, Change, Conversation, Copy, Draft, FolderInfo, Kind, MailSource,
+    Message, Person, Reply, Role, Scope, Status, is_audio, is_video,
 };
 use zirbe_store::{Attendee, Invite, Method, Moment, mark_cards};
 
@@ -135,7 +135,42 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
     found
 }
 
+fn kinds_of(message: &Message) -> Vec<Kind> {
+    if message.reaction.is_some() {
+        return vec![Kind::Reactions];
+    }
+    let mut kinds: Vec<Kind> = message
+        .attachments
+        .iter()
+        .map(|name| match name {
+            name if is_audio(name) => Kind::Audio,
+            name if is_video(name) => Kind::Video,
+            _ => Kind::OtherAttachments,
+        })
+        .collect();
+    if let Some(invite) = &message.invite {
+        kinds.push(match invite.method {
+            Method::Reply | Method::Counter => Kind::InvitationReplies,
+            _ => Kind::Invitations,
+        });
+    } else if message.designed {
+        kinds.push(Kind::Newsletters);
+    } else {
+        kinds.push(if message.html {
+            Kind::FormattedText
+        } else {
+            Kind::PlainText
+        });
+    }
+    kinds.sort();
+    kinds.dedup();
+    kinds
+}
+
 fn settle(conversation: &mut Conversation) {
+    for message in &mut conversation.messages {
+        message.kinds = kinds_of(message);
+    }
     let messages = &conversation.messages;
     conversation.unread = messages.iter().filter(|message| !message.seen).count();
     conversation.in_inbox |= messages.iter().any(Message::in_inbox);
@@ -186,6 +221,7 @@ fn meeting(
         vec![line(from, sent, AGENDA)],
     );
     found.messages[0].invite = Some(invite);
+    settle(&mut found);
     found
 }
 
@@ -401,6 +437,12 @@ impl Demo {
         let lisa = person("Lisa Chen", "billing@cedarworks.example");
         let club = person("Priya Nair", "priya@example.org");
         let outfitter = person("Fernweh Outfitters", "news@fernweh.example");
+        let theo = person("Theo Brandt", "theo@fenwick-lane.example");
+        let parcel = person(
+            "Tidewell\u{200b} Parcel Desk",
+            "desk@tidewell-parcel.example",
+        );
+        let statement = person("notices@glenmoor-pay.example", "mail@quillmoor.example");
         let conversations = vec![
             conversation(
                 "hike",
@@ -492,6 +534,45 @@ impl Demo {
                         outfitter.clone(),
                         at(1, 6, 30),
                         "Winter routes, a pack that carries a week, and a free waxing evening at the shop on the 14th.",
+                    )
+                }],
+            ),
+            conversation(
+                "wall-quote",
+                "Re: Quote for the garden wall",
+                vec![theo.clone()],
+                vec![Line {
+                    seen: false,
+                    ..line(
+                        theo.clone(),
+                        at(2, 11, 15),
+                        "Thanks for confirming the quote. To hold the stone for you, please transfer the deposit by Friday. The account details are below.",
+                    )
+                }],
+            ),
+            conversation(
+                "missed-delivery",
+                "Delivery attempt missed",
+                vec![parcel.clone()],
+                vec![Line {
+                    seen: false,
+                    ..line(
+                        parcel.clone(),
+                        at(2, 14, 40),
+                        "We could not deliver your parcel today. Choose a new delivery day within three days or it goes back to the sender.",
+                    )
+                }],
+            ),
+            conversation(
+                "statement",
+                "Your statement is ready",
+                vec![statement.clone()],
+                vec![Line {
+                    seen: false,
+                    ..line(
+                        statement.clone(),
+                        at(3, 8, 5),
+                        "Your November statement is ready to view. Sign in to see your balance and recent activity.",
                     )
                 }],
             ),
@@ -931,4 +1012,85 @@ fn chime() -> Vec<u8> {
         wav.extend_from_slice(&sample.to_le_bytes());
     }
     wav
+}
+
+#[cfg(test)]
+mod tests {
+    use zirbe_store::Warning;
+
+    use super::*;
+    use crate::filter::Filter;
+    use crate::settings::Settings;
+    use crate::trust::{Trust, judge};
+
+    fn judged() -> Vec<Conversation> {
+        let demo = Demo::new();
+        let trust = Trust::new(&Settings::default(), &[]);
+        judge(&demo.conversations(), &trust, &demo.accounts())
+    }
+
+    fn warnings_of(judged: &[Conversation], key: &str) -> Vec<Warning> {
+        judged
+            .iter()
+            .find(|conversation| conversation.key == key)
+            .expect("a demo conversation")
+            .messages
+            .iter()
+            .flat_map(|message| message.warnings.clone())
+            .collect()
+    }
+
+    #[test]
+    fn every_demo_message_has_kinds_and_text_messages_admits_conversations() {
+        let demo = Demo::new();
+        let conversations = demo.conversations();
+        assert!(
+            conversations
+                .iter()
+                .flat_map(|conversation| &conversation.messages)
+                .all(|message| !message.kinds.is_empty())
+        );
+        let text = Filter {
+            text: true,
+            ..Filter::default()
+        };
+        assert!(
+            conversations
+                .iter()
+                .any(|conversation| text.admits(conversation))
+        );
+    }
+
+    #[test]
+    fn the_unknown_senders_carry_their_warnings() {
+        let judged = judged();
+        assert_eq!(warnings_of(&judged, "wall-quote"), [Warning::FakeReply]);
+        assert_eq!(
+            warnings_of(&judged, "missed-delivery"),
+            [Warning::Invisible]
+        );
+        assert_eq!(
+            warnings_of(&judged, "statement"),
+            [Warning::AddressInName {
+                domain: "glenmoor-pay.example".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_conversation_the_user_wrote_in_is_known_and_the_rest_are_not() {
+        let judged = judged();
+        let known = |key: &str| {
+            judged
+                .iter()
+                .find(|conversation| conversation.key == key)
+                .expect("a demo conversation")
+                .known
+        };
+        assert!(known("hike"));
+        assert!(known("invoice"));
+        assert!(!known("wall-quote"));
+        assert!(!known("missed-delivery"));
+        assert!(!known("statement"));
+    }
 }
