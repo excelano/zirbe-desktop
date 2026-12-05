@@ -41,7 +41,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # Blitz's fontique must open fontconfig at run time, as eframe's does.
 fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
 url = "2"
-idna = "1"
 percent-encoding = "2"
 rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "mp3", "mp4", "vorbis", "wav", "flac"] }
 

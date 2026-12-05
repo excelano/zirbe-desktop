@@ -1,0 +1,624 @@
+// Author: David M. Anderson
+// Built with AI assistance (Claude, Anthropic)
+
+use url::{Host, Url};
+
+use crate::brands::{BRANDS, Brand};
+use crate::broad::{is_shared_host, listed, site_matches, too_broad_site};
+use crate::host::{registrable, shown_host};
+use crate::warnings::{Targets, holds_word, visible};
+
+const TRACKING_PARAMETERS: &[&str] = &[
+    "fbclid",
+    "gclid",
+    "dclid",
+    "gbraid",
+    "wbraid",
+    "msclkid",
+    "yclid",
+    "igshid",
+    "mc_cid",
+    "mc_eid",
+    "_hsenc",
+    "_hsmi",
+    "mkt_tok",
+    "oly_anon_id",
+    "oly_enc_id",
+    "vero_id",
+];
+
+pub const CLICK_TRACKERS: &[&str] = &[
+    "sendgrid.net",
+    "ct.sendgrid.net",
+    "list-manage.com",
+    "mailchi.mp",
+    "mandrillapp.com",
+    "mailgun.org",
+    "hubspotlinks.com",
+    "hs-email.click",
+    "exacttarget.com",
+    "mlsend.com",
+    "klclick.com",
+    "klclick1.com",
+    "rs6.net",
+    "cmail19.com",
+    "cmail20.com",
+    "createsend1.com",
+    "sparkpostmail.com",
+    "mjt.lu",
+    "awstrack.me",
+    "brevo.com",
+    "sendibt3.com",
+    "links.iterable.com",
+    "customeriomail.com",
+    "bnc.lt",
+    "app.link",
+];
+
+const WORDPRESS_FOLDERS: &[&str] = &["wp-admin", "wp-content", "wp-includes"];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sites {
+    pub approved: Vec<String>,
+    pub vouched: Option<String>,
+}
+
+impl Sites {
+    pub fn approves(&self, host: &str) -> bool {
+        if is_shared_host(host) {
+            return false;
+        }
+        self.approved.iter().any(|entry| site_matches(entry, host))
+            || self
+                .vouched
+                .as_deref()
+                .is_some_and(|vouched| registrable(host).as_deref() == Some(vouched))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkWarning {
+    Numeric,
+    Encoded { shown: String },
+    WordPress,
+    LookAlike { like: String },
+    OutsideBrand { brand: String, tracking: bool },
+    Shared,
+}
+
+impl LinkWarning {
+    pub fn text(&self, host: &str) -> String {
+        let shown = shown_host(host);
+        match self {
+            LinkWarning::Numeric => {
+                format!("This link goes to a numeric address, {shown}, not a named site.")
+            }
+            LinkWarning::Encoded { shown: reads } => format!(
+                "The site's name is written with international letters: it reads {reads} but is {}. Letters that look alike are a common trick.",
+                visible(host)
+            ),
+            LinkWarning::WordPress => "This link goes into a website's WordPress files, where a hacked site keeps a phishing page.".into(),
+            LinkWarning::LookAlike { like } => {
+                format!("{shown} looks like {}.", shown_host(like))
+            }
+            LinkWarning::OutsideBrand {
+                brand,
+                tracking: false,
+            } => format!(
+                "The sender calls itself {brand}, but this link leaves {brand}'s sites."
+            ),
+            LinkWarning::OutsideBrand {
+                brand,
+                tracking: true,
+            } => format!(
+                "The sender calls itself {brand}, but this link goes through {shown}, a click-tracking service, so where it ends up isn't known until it opens."
+            ),
+            LinkWarning::Shared => {
+                format!("Anyone can publish on {shown}, so who wrote this page is unknown.")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub address: String,
+    pub host: String,
+    pub written: Option<String>,
+    pub approved: bool,
+    pub approve: Option<String>,
+    pub warnings: Vec<LinkWarning>,
+    pub tracking: bool,
+    pub cleaned: Option<String>,
+}
+
+pub fn destination(href: &str, text: &str) -> Option<Url> {
+    let (linked, shown) = resolved(href, text)?;
+    Some(shown.unwrap_or(linked))
+}
+
+pub fn judge(
+    href: &str,
+    text: &str,
+    sites: &Sites,
+    claimed: Option<&str>,
+    targets: &Targets,
+) -> Option<Link> {
+    let (linked, shown) = resolved(href, text)?;
+    let written = shown.as_ref().and(linked.host_str()).map(str::to_string);
+    let to = shown.unwrap_or(linked);
+    let host = to.host_str()?.to_string();
+    let numeric = matches!(to.host(), Some(Host::Ipv4(_) | Host::Ipv6(_)));
+    let tracking = is_click_tracker(&host);
+    let site = registrable(&host).unwrap_or_else(|| host.clone());
+    let mut warnings = Vec::new();
+    if numeric {
+        warnings.push(LinkWarning::Numeric);
+    }
+    if host.split('.').any(|label| label.starts_with("xn--")) {
+        let (reads, _) = idna::domain_to_unicode(&host);
+        warnings.push(LinkWarning::Encoded {
+            shown: visible(&reads),
+        });
+    }
+    if to.path_segments().is_some_and(|mut segments| {
+        segments.any(|segment| {
+            WORDPRESS_FOLDERS
+                .iter()
+                .any(|folder| segment.eq_ignore_ascii_case(folder))
+        })
+    }) {
+        warnings.push(LinkWarning::WordPress);
+    }
+    if !numeric && let Some(like) = targets.look_alike(&site) {
+        warnings.push(LinkWarning::LookAlike {
+            like: like.to_string(),
+        });
+    }
+    if let Some(brand) = claimed.and_then(brand_named)
+        && !brand.domains.iter().any(|own| site_matches(own, &host))
+    {
+        warnings.push(LinkWarning::OutsideBrand {
+            brand: brand.names[0].to_string(),
+            tracking,
+        });
+    }
+    if is_shared_host(&host) {
+        warnings.push(LinkWarning::Shared);
+    }
+    let approve =
+        (!numeric && warnings.is_empty() && too_broad_site(&site).is_none()).then_some(site);
+    let address = to.to_string();
+    let cleaned = Some(String::from(untracked(&to))).filter(|cleaned| *cleaned != address);
+    Some(Link {
+        approved: sites.approves(&host),
+        address,
+        host,
+        written,
+        approve,
+        warnings,
+        tracking,
+        cleaned,
+    })
+}
+
+pub fn is_click_tracker(host: &str) -> bool {
+    listed(CLICK_TRACKERS, host)
+}
+
+pub fn brand_named(claimed: &str) -> Option<&'static Brand> {
+    BRANDS
+        .iter()
+        .find(|brand| brand.names.iter().any(|name| holds_word(claimed, name)))
+}
+
+fn resolved(href: &str, text: &str) -> Option<(Url, Option<Url>)> {
+    let linked = unwrapped(&Url::parse(href.trim()).ok()?);
+    let host = linked.host_str()?;
+    let shown = shown_url(text).filter(|shown| {
+        shown
+            .host_str()
+            .is_some_and(|named| !same_site(named, host))
+    });
+    Some((linked, shown))
+}
+
+fn shown_url(text: &str) -> Option<Url> {
+    let text = text.trim().trim_end_matches(['.', ',', ';', ':', ')']);
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let url = if text.contains("://") {
+        Url::parse(text).ok()?
+    } else {
+        Url::parse(&format!("https://{text}")).ok()?
+    };
+    if !matches!(url.scheme(), "https" | "http") {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.');
+    let (_, top) = host.rsplit_once('.')?;
+    (top.len() >= 2 && top.chars().all(|letter| letter.is_ascii_alphabetic())
+        || top.starts_with("xn--"))
+    .then_some(url)
+}
+
+fn same_site(named: &str, host: &str) -> bool {
+    let bare = |host: &str| {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        host.strip_prefix("www.")
+            .map(str::to_string)
+            .unwrap_or(host)
+    };
+    let (named, host) = (bare(named), bare(host));
+    host == named || host.ends_with(&format!(".{named}"))
+}
+
+fn unwrapped(url: &Url) -> Url {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let wrapped = if host.ends_with("safelinks.protection.outlook.com") {
+        parameter(url, "url")
+    } else if host == "www.google.com" && url.path() == "/url" {
+        parameter(url, "q").or_else(|| parameter(url, "url"))
+    } else {
+        None
+    };
+    match wrapped.and_then(|inner| Url::parse(&inner).ok()) {
+        Some(inner) if matches!(inner.scheme(), "https" | "http") => unwrapped(&inner),
+        _ => url.clone(),
+    }
+}
+
+fn untracked(url: &Url) -> Url {
+    let kept: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(name, _)| {
+            let name = name.to_ascii_lowercase();
+            !name.starts_with("utm_") && !TRACKING_PARAMETERS.contains(&name.as_str())
+        })
+        .map(|(name, value)| (name.into_owned(), value.into_owned()))
+        .collect();
+    let mut cleaned = url.clone();
+    if kept.is_empty() {
+        cleaned.set_query(None);
+    } else {
+        cleaned.query_pairs_mut().clear().extend_pairs(&kept);
+    }
+    cleaned
+}
+
+fn parameter(url: &Url, name: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broad::SHARED_HOSTS;
+    use crate::warnings::Targets;
+
+    fn sites(approved: &[&str], vouched: Option<&str>) -> Sites {
+        Sites {
+            approved: approved.iter().map(|s| s.to_string()).collect(),
+            vouched: vouched.map(str::to_string),
+        }
+    }
+
+    fn plain(href: &str, text: &str) -> Link {
+        judge(href, text, &Sites::default(), None, &Targets::default()).expect("a link")
+    }
+
+    #[test]
+    fn a_link_whose_text_is_an_address_elsewhere_opens_the_address_shown() {
+        let to = destination("https://evil.example/x", "www.paypal.com").unwrap();
+        assert_eq!(to.as_str(), "https://www.paypal.com/");
+        let same = destination("https://www.paypal.com/signin?x=1", "paypal.com").unwrap();
+        assert_eq!(same.as_str(), "https://www.paypal.com/signin?x=1");
+        let link = judge(
+            "https://evil.example/x",
+            "www.paypal.com",
+            &Sites::default(),
+            None,
+            &Targets::default(),
+        )
+        .unwrap();
+        assert_eq!(link.written.as_deref(), Some("evil.example"));
+        assert_eq!(link.host, "www.paypal.com");
+    }
+
+    #[test]
+    fn link_text_naming_its_own_site_or_no_site_keeps_the_link() {
+        let full = destination("https://login.example.net/", "https://www.mybank.com/login");
+        assert_eq!(
+            full.as_ref().map(Url::as_str),
+            Some("https://www.mybank.com/login")
+        );
+        let sub = plain("https://click.mybank.com/x", "mybank.com.");
+        assert_eq!(sub.written, None);
+        assert_eq!(sub.host, "click.mybank.com");
+        assert_eq!(plain("https://example.com/", "here.").written, None);
+        assert_eq!(
+            plain("https://example.com/", "Read the story").written,
+            None
+        );
+    }
+
+    #[test]
+    fn link_text_with_another_scheme_is_not_opened() {
+        let link = plain(
+            "https://example.com/",
+            "javascript://evil.example/%0Aalert(1)",
+        );
+        assert_eq!(link.written, None);
+        assert_eq!(link.address, "https://example.com/");
+    }
+
+    #[test]
+    fn a_link_without_a_host_is_not_judged() {
+        assert!(destination("javascript:alert(1)", "").is_none());
+        assert!(destination("not a link", "").is_none());
+        assert!(
+            judge(
+                "mailto:a@example.com",
+                "",
+                &Sites::default(),
+                None,
+                &Targets::default()
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn a_wrapped_link_is_judged_where_it_leads() {
+        let href = "https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.example.org%2Fa&data=x";
+        let link = judge(
+            href,
+            "Read more",
+            &sites(&["example.org"], None),
+            None,
+            &Targets::default(),
+        )
+        .unwrap();
+        assert!(link.approved);
+        assert_eq!(link.address, "https://www.example.org/a");
+        let google = plain(
+            "https://www.google.com/url?q=https://xn--pple-43d.com/login",
+            "Sign in",
+        );
+        assert_eq!(google.host, "xn--pple-43d.com");
+        assert!(matches!(google.warnings[..], [LinkWarning::Encoded { .. }]));
+    }
+
+    #[test]
+    fn a_known_senders_own_domain_approves_its_links_but_shared_hosts_never() {
+        let vouched = sites(&[], Some("amazon.com"));
+        assert!(vouched.approves("www.amazon.com"));
+        assert!(!vouched.approves("amazon.com.evil.example"));
+        assert!(!sites(&["docs.google.com"], None).approves("docs.google.com"));
+        assert!(!sites(&[], Some("google.com")).approves("docs.google.com"));
+        assert!(sites(&["example.org"], None).approves("Www.Example.org"));
+        assert!(!sites(&["example.org"], None).approves("badexample.org"));
+        assert!(!Sites::default().approves("example.org"));
+    }
+
+    #[test]
+    fn each_link_warning_fires_on_its_case() {
+        let targets = Targets::new(["paypal.com".to_string()]);
+        let none = Sites::default();
+        let w = |href: &str, claimed: Option<&str>| {
+            judge(href, "", &none, claimed, &targets).unwrap().warnings
+        };
+        assert_eq!(w("http://192.0.2.7/login", None), [LinkWarning::Numeric]);
+        assert!(matches!(
+            w("https://xn--pypal-4ve.com/", None)[..],
+            [LinkWarning::Encoded { .. }, ..]
+        ));
+        assert_eq!(
+            w("https://shop.example/wp-content/uploads/a.html", None),
+            [LinkWarning::WordPress]
+        );
+        assert_eq!(
+            w("https://shop.example/blog/WP-Admin/x", None),
+            [LinkWarning::WordPress]
+        );
+        assert!(w("https://shop.example/wp-contented/a", None).is_empty());
+        assert_eq!(
+            w("https://paypa1.com/", None),
+            [LinkWarning::LookAlike {
+                like: "paypal.com".into()
+            }]
+        );
+        assert!(w("https://www.paypal.com/", None).is_empty());
+        assert_eq!(
+            w("https://docs.google.com/forms/d/x", None),
+            [LinkWarning::Shared]
+        );
+        assert_eq!(
+            w("https://evil.example/", Some("Microsoft 365")),
+            [LinkWarning::OutsideBrand {
+                brand: "Microsoft".into(),
+                tracking: false
+            }]
+        );
+        assert_eq!(
+            w("https://evil.example/", Some("OneDrive Notice")),
+            [LinkWarning::OutsideBrand {
+                brand: "Microsoft".into(),
+                tracking: false
+            }]
+        );
+        assert!(w("https://login.microsoftonline.com/", Some("Microsoft 365")).is_empty());
+        assert!(w("https://evil.example/", Some("Microsofty")).is_empty());
+        assert_eq!(
+            w(
+                "https://u123.ct.sendgrid.net/ls/click?x",
+                Some("Microsoft 365")
+            ),
+            [LinkWarning::OutsideBrand {
+                brand: "Microsoft".into(),
+                tracking: true
+            }]
+        );
+        let tracked = judge(
+            "https://u123.ct.sendgrid.net/ls/click?x",
+            "",
+            &none,
+            None,
+            &targets,
+        )
+        .unwrap();
+        assert!(tracked.tracking && tracked.warnings.is_empty());
+    }
+
+    #[test]
+    fn approve_site_is_offered_only_for_a_clean_unshared_named_host() {
+        let none = Sites::default();
+        let t = Targets::default();
+        let approve = |href: &str| judge(href, "", &none, None, &t).unwrap().approve;
+        assert_eq!(
+            approve("https://shop.alice.github.io/x").as_deref(),
+            Some("alice.github.io")
+        );
+        assert_eq!(
+            approve("https://www.example.org/").as_deref(),
+            Some("example.org")
+        );
+        assert_eq!(approve("https://bit.ly/x"), None);
+        assert_eq!(approve("http://192.0.2.7/"), None);
+        assert_eq!(approve("https://xn--pple-43d.com/"), None);
+        assert_eq!(approve("https://shop.example/wp-admin/"), None);
+    }
+
+    #[test]
+    fn an_ordinary_link_has_no_warning() {
+        let link = plain("https://www.example.com/account", "example.com");
+        assert_eq!(link.host, "www.example.com");
+        assert_eq!(link.address, "https://www.example.com/account");
+        assert!(link.warnings.is_empty());
+        assert!(!link.approved && !link.tracking);
+        assert_eq!(link.cleaned, None);
+        assert_eq!(link.written, None);
+    }
+
+    #[test]
+    fn numeric_and_international_hosts_are_read_as_they_are() {
+        let numeric = plain("http://3232235777/login", "");
+        assert_eq!(numeric.host, "192.168.1.1");
+        assert_eq!(numeric.warnings, [LinkWarning::Numeric]);
+        let lookalike = plain("https://аpple.com/", "");
+        assert_eq!(lookalike.host, "xn--pple-43d.com");
+        assert_eq!(
+            lookalike.warnings,
+            [LinkWarning::Encoded {
+                shown: "аpple.com".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn tracking_is_cleaned_away() {
+        let tagged = plain(
+            "https://shop.example/item?id=7&utm_source=mail&fbclid=abc",
+            "",
+        );
+        assert_eq!(
+            tagged.cleaned.as_deref(),
+            Some("https://shop.example/item?id=7")
+        );
+        let wrapped = plain(
+            "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.org%2Fdoc%3Futm_medium%3Demail&data=x",
+            "",
+        );
+        assert_eq!(wrapped.address, "https://example.org/doc?utm_medium=email");
+        assert_eq!(wrapped.cleaned.as_deref(), Some("https://example.org/doc"));
+    }
+
+    #[test]
+    fn a_click_tracker_is_known_with_its_subdomains() {
+        assert!(is_click_tracker("u123.ct.sendgrid.net"));
+        assert!(is_click_tracker("Click.List-Manage.com"));
+        assert!(is_click_tracker("mailchi.mp"));
+        assert!(!is_click_tracker("notsendgrid.net"));
+        assert!(!is_click_tracker("example.com"));
+        for host in CLICK_TRACKERS.iter().chain(SHARED_HOSTS) {
+            assert_eq!(*host, host.to_lowercase(), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_brand_is_named_by_a_whole_word() {
+        assert_eq!(
+            brand_named("Microsoft 365").map(|brand| brand.names[0]),
+            Some("Microsoft")
+        );
+        assert_eq!(
+            brand_named("paypal support").map(|brand| brand.names[0]),
+            Some("PayPal")
+        );
+        assert!(brand_named("Microsofty").is_none());
+        assert!(brand_named("Ana Lopez").is_none());
+    }
+
+    #[test]
+    fn each_link_warning_reads_as_written() {
+        assert_eq!(
+            LinkWarning::Numeric.text("192.0.2.7"),
+            "This link goes to a numeric address, 192.0.2.7, not a named site."
+        );
+        assert_eq!(
+            LinkWarning::Encoded {
+                shown: "аpple.com".into()
+            }
+            .text("xn--pple-43d.com"),
+            "The site's name is written with international letters: it reads аpple.com but is xn--pple-43d.com. Letters that look alike are a common trick."
+        );
+        assert_eq!(
+            LinkWarning::Encoded {
+                shown: "пример.рф".into()
+            }
+            .text("xn--e1afmkfd.xn--p1ai"),
+            "The site's name is written with international letters: it reads пример.рф but is xn--e1afmkfd.xn--p1ai. Letters that look alike are a common trick."
+        );
+        assert_eq!(
+            LinkWarning::WordPress.text("shop.example"),
+            "This link goes into a website's WordPress files, where a hacked site keeps a phishing page."
+        );
+        assert_eq!(
+            LinkWarning::LookAlike {
+                like: "paypal.com".into()
+            }
+            .text("paypa1.com"),
+            "paypa1.com looks like paypal.com."
+        );
+        assert_eq!(
+            LinkWarning::OutsideBrand {
+                brand: "Microsoft".into(),
+                tracking: false
+            }
+            .text("evil.example"),
+            "The sender calls itself Microsoft, but this link leaves Microsoft's sites."
+        );
+        assert_eq!(
+            LinkWarning::OutsideBrand {
+                brand: "Microsoft".into(),
+                tracking: true
+            }
+            .text("u1.ct.sendgrid.net"),
+            "The sender calls itself Microsoft, but this link goes through u1.ct.sendgrid.net, a click-tracking service, so where it ends up isn't known until it opens."
+        );
+        assert_eq!(
+            LinkWarning::Shared.text("docs.google.com"),
+            "Anyone can publish on docs.google.com, so who wrote this page is unknown."
+        );
+        assert_eq!(
+            LinkWarning::LookAlike {
+                like: "paypal.com".into()
+            }
+            .text("xn--pypal-4ve.com"),
+            "xn--pypal-4ve.com looks like paypal.com."
+        );
+    }
+}

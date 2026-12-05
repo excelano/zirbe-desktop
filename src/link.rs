@@ -1,26 +1,8 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use url::{Host, Url};
-
-const TRACKING_PARAMETERS: &[&str] = &[
-    "fbclid",
-    "gclid",
-    "dclid",
-    "gbraid",
-    "wbraid",
-    "msclkid",
-    "yclid",
-    "igshid",
-    "mc_cid",
-    "mc_eid",
-    "_hsenc",
-    "_hsmi",
-    "mkt_tok",
-    "oly_anon_id",
-    "oly_enc_id",
-    "vero_id",
-];
+use url::Url;
+use zirbe_store::{LinkWarning, Sites, Targets, judge};
 
 pub struct Check {
     pub address: String,
@@ -29,101 +11,32 @@ pub struct Check {
     pub cleaned: Option<String>,
 }
 
-/// What the link dialog shows about a link before it opens. A Safe Link or a
-/// Google redirect is judged by the address it leads to, since that is the
-/// site Open Without Tracking goes to.
 pub fn check(href: &str, text: &str) -> Option<Check> {
     let url = Url::parse(href.trim()).ok()?;
-    let destination = unwrapped(&url);
-    let host = destination.host_str()?.to_string();
-    let mut warnings = Vec::new();
-    if matches!(destination.host(), Some(Host::Ipv4(_) | Host::Ipv6(_))) {
-        warnings.push(format!(
-            "This link goes to a numeric address, {host}, not a named site."
-        ));
-    }
-    if host.split('.').any(|label| label.starts_with("xn--")) {
-        let (shown, _) = idna::domain_to_unicode(&host);
-        warnings.push(format!(
-            "The site's name is written with international letters: it reads {shown} but is {host}. Letters that look alike are a common trick."
-        ));
-    }
-    if let Some(named) = named_host(text)
-        && !same_site(&named, &host)
+    let judged = |text: &str| judge(href, text, &Sites::default(), None, &Targets::default());
+    let linked = judged("")?;
+    let mut warnings: Vec<String> = linked
+        .warnings
+        .iter()
+        .filter(|warning| matches!(warning, LinkWarning::Numeric | LinkWarning::Encoded { .. }))
+        .map(|warning| warning.text(&linked.host))
+        .collect();
+    if let Some(read) = judged(text)
+        && read.written.is_some()
     {
-        warnings.push(format!("The link reads {named} but goes to {host}."));
+        warnings.push(format!(
+            "The link reads {} but goes to {}.",
+            read.host, linked.host
+        ));
     }
     let cleaned =
-        Some(String::from(untracked(&destination))).filter(|cleaned| cleaned != url.as_str());
+        Some(linked.cleaned.unwrap_or(linked.address)).filter(|cleaned| cleaned != url.as_str());
     Some(Check {
         address: url.to_string(),
-        host,
+        host: linked.host,
         warnings,
         cleaned,
     })
-}
-
-fn named_host(text: &str) -> Option<String> {
-    let text = text.trim().trim_end_matches(['.', ',', ';', ':', ')']);
-    if text.is_empty() || text.contains(char::is_whitespace) {
-        return None;
-    }
-    let url = if text.contains("://") {
-        Url::parse(text).ok()?
-    } else {
-        Url::parse(&format!("https://{text}")).ok()?
-    };
-    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
-    let (_, top) = host.rsplit_once('.')?;
-    (top.len() >= 2 && top.chars().all(|letter| letter.is_ascii_alphabetic())
-        || top.starts_with("xn--"))
-    .then_some(host)
-}
-
-fn same_site(named: &str, host: &str) -> bool {
-    let bare = |host: &str| {
-        let host = host.to_ascii_lowercase();
-        host.strip_prefix("www.")
-            .map(str::to_string)
-            .unwrap_or(host)
-    };
-    let (named, host) = (bare(named), bare(host));
-    host == named || host.ends_with(&format!(".{named}"))
-}
-
-/// The address a Safe Link or Google redirect wraps, followed through any
-/// further wrapping, or the link itself.
-fn unwrapped(url: &Url) -> Url {
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    let wrapped = if host.ends_with("safelinks.protection.outlook.com") {
-        parameter(url, "url")
-    } else if host == "www.google.com" && url.path() == "/url" {
-        parameter(url, "q").or_else(|| parameter(url, "url"))
-    } else {
-        None
-    };
-    match wrapped.and_then(|inner| Url::parse(&inner).ok()) {
-        Some(inner) if matches!(inner.scheme(), "https" | "http") => unwrapped(&inner),
-        _ => url.clone(),
-    }
-}
-
-fn untracked(url: &Url) -> Url {
-    let kept: Vec<(String, String)> = url
-        .query_pairs()
-        .filter(|(name, _)| {
-            let name = name.to_ascii_lowercase();
-            !name.starts_with("utm_") && !TRACKING_PARAMETERS.contains(&name.as_str())
-        })
-        .map(|(name, value)| (name.into_owned(), value.into_owned()))
-        .collect();
-    let mut cleaned = url.clone();
-    if kept.is_empty() {
-        cleaned.set_query(None);
-    } else {
-        cleaned.query_pairs_mut().clear().extend_pairs(&kept);
-    }
-    cleaned
 }
 
 fn parameter(url: &Url, name: &str) -> Option<String> {

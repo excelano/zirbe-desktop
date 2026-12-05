@@ -32,8 +32,10 @@ from another domain, invisible characters, another address in the name, and a
 reply sent to the user in a conversation the user never wrote in, a domain that
 imitates one the user knows, and a domain whose name mixes alphabets),
 `brands.rs` (the brands and their domains that the brand and look-alike
-warnings check), `search.rs` (word-start matching that ignores case and
-accents), `invite.rs` (the text/calendar reader behind invitation cards),
+warnings check), `links.rs` (where a link leads after unwrapping, whether its
+site is approved, and the link warnings), `search.rs` (word-start matching
+that ignores case and accents), `invite.rs` (the text/calendar reader behind
+invitation cards),
 `kinds.rs` (the kinds a message is, from its parts and headers, that
 notification rules match), `thread.rs` (the conversation rules, as connected
 components over the threading headers), `compose.rs` (reply recipients and the

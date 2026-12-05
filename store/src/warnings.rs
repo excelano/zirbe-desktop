@@ -116,6 +116,12 @@ impl Targets {
     }
 }
 
+impl Targets {
+    pub fn look_alike(&self, domain: &str) -> Option<&str> {
+        look_alike(domain, self)
+    }
+}
+
 pub struct Judge<'a> {
     known: &'a dyn Fn(&str) -> bool,
     own: &'a dyn Fn(&str) -> bool,
@@ -273,7 +279,7 @@ fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
         .find(|name| holds_word(claimed, name))
 }
 
-fn holds_word(text: &str, word: &str) -> bool {
+pub(crate) fn holds_word(text: &str, word: &str) -> bool {
     let text = text.to_lowercase();
     let word = word.to_lowercase();
     let part_of_word = char::is_alphanumeric;
@@ -763,6 +769,15 @@ mod tests {
             judge_one(from("Ana", "ana@gmai1.com")),
             [look_alike("gmai1.com", "gmail.com")]
         );
+    }
+
+    #[test]
+    fn targets_name_the_domain_another_looks_like() {
+        let targets = Targets::new(["paypal.com".to_string(), "ana@example.org".to_string()]);
+        assert_eq!(targets.look_alike("paypa1.com"), Some("paypal.com"));
+        assert_eq!(targets.look_alike("exampl.org"), Some("example.org"));
+        assert_eq!(targets.look_alike("paypal.com"), None);
+        assert_eq!(targets.look_alike("unrelated.com"), None);
     }
 
     #[test]

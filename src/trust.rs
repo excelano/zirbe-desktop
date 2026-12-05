@@ -15,7 +15,9 @@ pub struct Trust {
     known: Vec<String>,
     accepted: HashMap<String, String>,
     book: HashMap<String, Option<String>>,
+    approved: Vec<String>,
     warned: HashMap<String, Vec<Warning>>,
+    targets: Targets,
 }
 
 impl Trust {
@@ -36,7 +38,9 @@ impl Trust {
             known: settings.known_entries(),
             accepted,
             book: names,
+            approved: settings.approved_entries().map(str::to_string).collect(),
             warned: HashMap::new(),
+            targets: Targets::default(),
         }
     }
 
@@ -75,7 +79,11 @@ impl Trust {
         others
     }
 
-    fn targets(&self, accounts: &[Account]) -> Targets {
+    pub fn targets(&self) -> &Targets {
+        &self.targets
+    }
+
+    fn build_targets(&self, accounts: &[Account]) -> Targets {
         let own = accounts
             .iter()
             .flat_map(|account| std::iter::once(&account.address).chain(&account.aliases));
@@ -87,6 +95,7 @@ impl Trust {
                 .iter()
                 .chain(self.book.keys())
                 .chain(own)
+                .chain(&self.approved)
                 .cloned()
                 .chain(brands),
         )
@@ -118,10 +127,10 @@ pub fn judge(
     let drafted = |message: &Message| {
         message.in_drafts && message.from.as_ref().is_some_and(|from| own(&from.address))
     };
+    trust.targets = trust.build_targets(accounts);
     let known = |address: &str| trust.knows(address);
     let written_to = written_to(conversations, &mine);
-    let targets = trust.targets(accounts);
-    let judge = Judge::new(&known, &own, &mine, &written_to, &targets);
+    let judge = Judge::new(&known, &own, &mine, &written_to, trust.targets());
     let written = |message: &Message| mine(message) || drafted(message);
     let firsts = firsts(conversations, &written);
     let rename = |person: &mut Person| {
@@ -599,6 +608,26 @@ mod tests {
                 domain: "comtoso.example".into(),
                 like: "contoso.example".into(),
             }]
+        );
+    }
+
+    #[test]
+    fn a_domain_like_an_approved_site_is_warned() {
+        let mut settings = Settings::default();
+        settings.approve("northwind.example").unwrap();
+        let post = reply_from("billing@northwlnd.example", "Invoice", 1);
+        let mut trust = Trust::new(&settings, &[]);
+        let judged = judge(&[conversation(post)], &mut trust, &accounts());
+        assert_eq!(
+            judged[0].messages[0].warnings,
+            vec![Warning::LookAlike {
+                domain: "northwlnd.example".into(),
+                like: "northwind.example".into(),
+            }]
+        );
+        assert_eq!(
+            trust.targets().look_alike("northwlnd.example"),
+            Some("northwind.example")
         );
     }
 

@@ -120,7 +120,15 @@ pub fn too_broad_site(host: &str) -> Option<Broad> {
 }
 
 pub fn is_shared_host(host: &str) -> bool {
-    SHARED_HOSTS.iter().any(|shared| site_matches(shared, host))
+    listed(SHARED_HOSTS, host)
+}
+
+pub(crate) fn listed(table: &[&str], host: &str) -> bool {
+    let host = host.to_lowercase();
+    table.iter().any(|entry| {
+        host.strip_suffix(entry)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    })
 }
 
 pub fn site_matches(entry: &str, host: &str) -> bool {
@@ -193,6 +201,11 @@ mod tests {
         assert!(is_shared_host("bucket.s3.amazonaws.com"));
         assert!(!is_shared_host("www.google.com"));
         assert!(!is_shared_host("example.com"));
+    }
+
+    #[test]
+    fn a_shared_host_that_is_also_a_public_suffix_is_refused_as_shared() {
+        assert_eq!(too_broad_site("s3.amazonaws.com"), Some(Broad::SharedHost));
     }
 
     #[test]

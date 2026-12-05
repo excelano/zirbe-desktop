@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Key, RichText, TextEdit, Ui};
 
-use zirbe_store::{Broad, shown_address};
+use zirbe_store::{Broad, shown_address, too_broad_site};
 
 use crate::palette::Palette;
 use crate::settings::Settings;
@@ -68,6 +68,7 @@ impl PeopleAndSites {
                     disapproved = Some(site.clone());
                 }
             });
+            refusal(ui, palette, too_broad_site(site));
         }
         if let Some(site) = disapproved {
             settings.disapprove(&site);

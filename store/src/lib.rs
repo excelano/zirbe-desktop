@@ -17,6 +17,7 @@ mod host;
 mod imap;
 mod invite;
 mod kinds;
+mod links;
 mod mime;
 mod model;
 mod owed;
@@ -169,7 +170,7 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio::sync::mpsc;
 
-pub use brands::BRANDS;
+pub use brands::{BRANDS, Brand};
 pub use broad::{
     Broad, SHARED_HOSTS, is_shared_host, site_matches, too_broad_sender, too_broad_site,
 };
@@ -177,6 +178,9 @@ pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
 pub use host::{address_domain, registrable, shown_address, shown_host};
 pub use kinds::{Kind, is_audio, is_video};
+pub use links::{
+    CLICK_TRACKERS, Link, LinkWarning, Sites, brand_named, destination, is_click_tracker, judge,
+};
 pub use model::{
     Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,
     FolderInfo, INBOX, Invite, Message, Method, MyAnswer, Original, Outgoing, Person, Role, Scope,

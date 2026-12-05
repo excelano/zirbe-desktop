@@ -117,7 +117,7 @@ meaning it has neither `List-Id` nor `List-Unsubscribe`.
 
 A look-alike domain is warned when the sender's domain differs from, and
 imitates, the domain of a known sender, a favorite, an address in the address
-book, one of the account's own addresses or a brand. The two domains are
+book, one of the account's own addresses, an approved site or a brand. The two domains are
 compared only when they share a public suffix. They imitate each other when
 their first labels are one edit apart (one character added, removed or changed,
 or two neighbouring characters swapped), which counts only when both first
@@ -172,7 +172,48 @@ is kept as that link's host. An entry that is a public suffix, such as
 `github.io`, is refused when the user adds it, and so is a host where anyone can
 publish, such as a document-sharing service, a file host or a link shortener;
 those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A stored entry
-the rules refuse approves nothing.
+the rules refuse approves nothing, and People and Sites shows why under it.
+
+## Links
+
+A link is judged by where it leads. A Microsoft Safe Link or a Google redirect
+is followed to the address it wraps, through any further wrapping, when that
+address is a web address. When the link's text is itself a web address or a
+host, on a site other than the one the link leads to (a `www.` prefix and
+subdomains of the text's host count as the same site), the link leads to the
+address its text shows, written with `https://` when the text has no scheme,
+so what the user read is what opens. Text with a scheme other than `https` or
+`http` is never followed. A link that cannot be read as an address, or that
+names no host, is not judged.
+
+A link's site is approved when its host matches an entry in Approved sites, as
+the entry itself or a subdomain of it, ignoring case, or when the host's
+registrable domain is the domain of a known sender that vouches for the
+message. A host where anyone can publish is never approved, whatever the lists
+hold.
+
+A link is checked for six warnings, about the host it leads to. A numeric
+address warning is given when the host is an IPv4 or IPv6 address. An
+international letters warning is given when any label of the host is written
+in its encoded `xn--` form; it shows both the name as it reads and as it is. A
+WordPress warning is given when a segment of the path, ignoring case, is
+`wp-admin`, `wp-content` or `wp-includes`, where a hacked site keeps a
+phishing page. A look-alike warning is given when the host's registrable domain
+imitates a domain the sender look-alike warning compares against, by the same
+rules. An outside brand warning is given when the name the message's sender
+claims holds a brand's name as a whole word, ignoring case, and the host is
+neither one of that brand's domains nor a subdomain of one; when the host is a
+click-tracking service, the warning says that where the link ends up is not
+known until it opens. The click-tracking services are the `CLICK_TRACKERS`
+table in `store/src/links.rs`, matched as the entry itself or a subdomain of
+it. A shared host warning is given when the host is one where anyone can
+publish.
+
+Approving a link's site approves the registrable domain of its host, which on a
+platform that gives customers their own subdomains, such as `github.io`, is
+that customer's subdomain. It is not offered for a numeric address, a host
+where anyone can publish, a domain the rules refuse as too broad, or a link with
+any warning.
 
 ## How trust is granted
 
