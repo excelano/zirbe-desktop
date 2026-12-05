@@ -6,6 +6,14 @@ pub struct Brand {
     pub domains: &'static [&'static str],
 }
 
+impl Brand {
+    pub fn owns(&self, domain: &str) -> bool {
+        self.domains
+            .iter()
+            .any(|own| domain == *own || domain.ends_with(&format!(".{own}")))
+    }
+}
+
 pub const BRANDS: &[Brand] = &[
     Brand {
         names: &["DocuSign"],

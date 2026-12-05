@@ -36,17 +36,26 @@ fn shown_local(local: &str) -> String {
 
 fn main_scripts(text: &str) -> AugmentedScriptSet {
     let letters: Vec<AugmentedScriptSet> = text.chars().filter_map(scripts_of).collect();
-    letters
+    let mut ranked: Vec<(usize, AugmentedScriptSet)> = letters
         .iter()
-        .rev()
-        .max_by_key(|scripts| {
-            letters
+        .map(|scripts| {
+            let sharing = letters
                 .iter()
-                .filter(|other| shared(**scripts, **other))
-                .count()
+                .filter(|other| shared(*scripts, **other))
+                .count();
+            (sharing, *scripts)
         })
-        .copied()
-        .unwrap_or_default()
+        .collect();
+    ranked.sort_by_key(|(sharing, _)| std::cmp::Reverse(*sharing));
+    let mut main = AugmentedScriptSet::default();
+    for (_, scripts) in ranked {
+        let mut narrowed = main;
+        narrowed.intersect_with(scripts);
+        if !narrowed.is_empty() {
+            main = narrowed;
+        }
+    }
+    main
 }
 
 fn scripts_of(c: char) -> Option<AugmentedScriptSet> {
@@ -127,6 +136,10 @@ mod tests {
         assert_eq!(
             shown_address("\u{5C71}\u{7530}\u{305F}\u{308D}\u{3046}jo@example.com"),
             "\u{5C71}\u{7530}\u{305F}\u{308D}\u{3046}<U+006A><U+006F>@example.com"
+        );
+        assert_eq!(
+            shown_address("\u{5C71}\u{305F}\u{D55C}@example.com"),
+            "\u{5C71}\u{305F}<U+D55C>@example.com"
         );
     }
 

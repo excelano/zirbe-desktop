@@ -5,9 +5,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::calendar;
 use crate::host::{address_domain, shown_host};
+use crate::links::brand_named;
 use crate::model::{Account, Alert, Conversation, Copy, Invite, List, Message, Method, Person};
 use crate::subject;
-use crate::warnings::name_warnings;
+use crate::warnings::{Warning, name_warnings};
 
 const ORPHAN_WINDOW_DAYS: i64 = 30;
 
@@ -203,13 +204,17 @@ fn list_conversation(
     let held: Vec<&Message> = copies.iter().collect();
     let mut thread = without_duplicates(&held);
     thread.sort_by_key(|message| message.date);
-    let newest = held
+    let listed: Vec<&Message> = held
         .iter()
+        .copied()
         .filter(|message| message.mailing_list.is_some())
-        .max_by_key(|message| message.date);
-    let sender = newest
-        .and_then(|message| message.from.as_ref())
-        .map(|from| from.address.as_str());
+        .collect();
+    let newest = listed.iter().max_by_key(|message| message.date);
+    let deciding = listed
+        .iter()
+        .filter(|message| !sent_by(me, message, &held))
+        .max_by_key(|message| message.date)
+        .copied();
     let list = newest
         .and_then(|message| message.mailing_list.clone())
         .unwrap_or_else(|| List {
@@ -234,20 +239,54 @@ fn list_conversation(
     if let Some(post) = &list.post {
         found.members.retain(|member| !member.is(post));
     }
-    found.title = list_title(&list, sender);
+    found.title = list_title(&list, deciding, &listed);
     found.list = Some(list);
     found.flagged = held.iter().any(|message| message.flagged);
     found.copies = held.into_iter().map(Copy::of).collect();
     found
 }
 
-fn list_title(list: &List, sender: Option<&str>) -> String {
-    match sender {
-        Some(sender) if !name_warnings(&list.name, sender).is_empty() => {
-            shown_host(&address_domain(sender))
-        }
-        _ if list.name == list.id => shown_host(&list.id),
-        _ => list.name.clone(),
+fn sent_by(me: &Account, message: &Message, held: &[&Message]) -> bool {
+    message
+        .from
+        .as_ref()
+        .is_some_and(|from| me.owns(&from.address))
+        && message.message_id.is_some()
+        && held
+            .iter()
+            .any(|copy| copy.in_sent && copy.message_id == message.message_id)
+}
+
+fn list_title(list: &List, deciding: Option<&Message>, listed: &[&Message]) -> String {
+    if list.name == list.id {
+        return shown_host(&list.id);
+    }
+    let Some(deciding) = deciding else {
+        return list.name.clone();
+    };
+    let Some(sender) = deciding
+        .from
+        .as_ref()
+        .map(|from| from.address.as_str())
+        .filter(|address| address.contains('@'))
+    else {
+        return shown_host(&list.id);
+    };
+    let brand_posted = brand_named(&list.name).is_some_and(|brand| {
+        listed.iter().any(|message| {
+            message
+                .from
+                .as_ref()
+                .is_some_and(|from| brand.owns(&address_domain(&from.address)))
+        })
+    });
+    let claimed = name_warnings(&list.name, sender)
+        .iter()
+        .any(|warning| !(brand_posted && matches!(warning, Warning::Brand { .. })));
+    if claimed {
+        shown_host(&address_domain(sender))
+    } else {
+        list.name.clone()
     }
 }
 
@@ -1076,6 +1115,76 @@ pub(crate) mod tests {
             ),
             "news.b\u{FC}cher.example"
         );
+    }
+
+    fn posted(id: &str, from: &str, minute: u32, name: &str, list_id: &str) -> Message {
+        let mut message = message(id, &[], from, minute);
+        message.mailing_list = Some(List {
+            id: list_id.into(),
+            name: name.into(),
+            post: Some(format!("list@{list_id}")),
+        });
+        message
+    }
+
+    #[test]
+    fn a_brand_named_list_is_judged_by_its_newest_poster_other_than_the_user() {
+        let other = posted(
+            "a",
+            "ana@contoso.example",
+            1,
+            "Outlook Users",
+            "outlook.groups.example",
+        );
+        let mut sent = addressed(
+            message("b", &[], ME, 2),
+            &["list@outlook.groups.example"],
+            &[],
+        );
+        sent.mailbox = "INBOX.Sent".into();
+        sent.in_sent = true;
+        let delivered = Message {
+            mailbox: "INBOX".into(),
+            in_sent: false,
+            ..posted("b", ME, 2, "Outlook Users", "outlook.groups.example")
+        };
+        let found = conversations(&account(), &BTreeSet::new(), vec![other, sent, delivered]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "contoso.example");
+    }
+
+    #[test]
+    fn a_brand_named_list_keeps_its_name_once_the_brand_posted_to_it() {
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![
+                posted(
+                    "a",
+                    "news@microsoft.com",
+                    1,
+                    "Outlook Users",
+                    "outlook.groups.example",
+                ),
+                posted(
+                    "b",
+                    "ana@gmail.com",
+                    2,
+                    "Outlook Users",
+                    "outlook.groups.example",
+                ),
+            ],
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Outlook Users");
+    }
+
+    #[test]
+    fn a_named_list_whose_sender_is_unknown_is_titled_by_its_id() {
+        let mut message = posted("a", "x@evil.example", 1, "PayPal", "x.evil.example");
+        message.from = None;
+        let found = conversations(&account(), &BTreeSet::new(), vec![message]);
+        assert_eq!(found[0].title, "x.evil.example");
     }
 
     #[test]

@@ -274,12 +274,7 @@ fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
     let claimed = Folded::new(claimed);
     brand_names()
         .iter()
-        .filter(|(brand, _, _)| {
-            !brand
-                .domains
-                .iter()
-                .any(|own| domain == *own || domain.ends_with(&format!(".{own}")))
-        })
+        .filter(|(brand, _, _)| !brand.owns(domain))
         .find(|(_, _, name)| claimed.names(name))
         .map(|(_, name, _)| *name)
 }

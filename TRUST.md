@@ -142,10 +142,15 @@ A mixed script warning is given when the local part of the sender's address
 mixes alphabets, or when the first label of the sender's domain, read as
 Unicode, does.
 
-A mailing list's name is a claim as well. When the name a list gives itself
-would draw a brand, invisible characters or address in the name warning as the
-name of the sender of the list's newest message, the list's conversation is
-titled by that sender's domain instead, as `CONVERSATIONS.md` states.
+A mailing list's name is a claim as well. The list is judged by its deciding
+message: the newest message with `List-Id` that the user did not really send.
+When the name a list gives itself would draw a brand, invisible characters or
+address in the name warning as the name of that message's sender, the list's
+conversation is titled by that sender's domain instead, unless the only warning
+is the brand warning and a message with `List-Id` from one of that brand's
+domains is held. When the deciding message has no sender address, the list is
+titled by its identifier; when every message with `List-Id` is one the user
+really sent, the name stands. `CONVERSATIONS.md` states the title in full.
 
 A warning is shown as a banner above its message in the reading pane, and as a
 mark before its conversation's title in the list. Warnings follow the lists and
