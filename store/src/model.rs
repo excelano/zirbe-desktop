@@ -4,6 +4,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::host::shown_address;
 use crate::kinds::Kind;
 use crate::warnings::Warning;
 use crate::zone::Moment;
@@ -64,14 +65,16 @@ pub struct Person {
 }
 
 impl Person {
-    pub fn display(&self) -> &str {
-        self.name.as_deref().unwrap_or(&self.address)
+    pub fn display(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| shown_address(&self.address))
     }
 
-    pub fn short(&self) -> &str {
+    pub fn short(&self) -> String {
         match &self.name {
-            Some(name) => name.split_whitespace().next().unwrap_or(name),
-            None => &self.address,
+            Some(name) => name.split_whitespace().next().unwrap_or(name).to_string(),
+            None => shown_address(&self.address),
         }
     }
 
@@ -455,5 +458,16 @@ mod tests {
             claimed: None,
         };
         assert_eq!(person.short(), "docusign@selfiexmedia.com");
+    }
+
+    #[test]
+    fn a_person_without_a_name_shows_its_address_encoded_and_visible() {
+        let person = Person {
+            name: None,
+            address: "j\u{043E}\u{200B}e@\u{0430}pple.com".into(),
+            claimed: Some("Apple".into()),
+        };
+        assert_eq!(person.display(), "j\u{043E}<U+200B>e@xn--pple-43d.com");
+        assert_eq!(person.short(), "j\u{043E}<U+200B>e@xn--pple-43d.com");
     }
 }

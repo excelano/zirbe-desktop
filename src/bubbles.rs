@@ -13,7 +13,7 @@ use eframe::egui::{
 };
 use zirbe_store::{
     Account, CardState, Conversation, Message, Method, Moment, Person, Warning, address_domain,
-    shown_address, visible,
+    shown_address,
 };
 
 use crate::audio::{self, Sound};
@@ -237,7 +237,7 @@ pub fn show(
                             .members
                             .iter()
                             .find(|member| member.is(address))
-                            .map_or(address.as_str(), |member| member.short())
+                            .map_or_else(|| shown_address(address), Person::short)
                     })
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -289,7 +289,7 @@ pub fn show(
                     .from
                     .as_ref()
                     .filter(|from| group && from.name.is_some())
-                    .map(|from| from.short().to_string()),
+                    .map(|from| from.short()),
             };
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -412,14 +412,10 @@ pub fn show(
     action
 }
 
-fn shown(address: &str) -> String {
-    visible(&shown_address(address))
-}
-
 pub fn sender_line(ui: &mut Ui, palette: &Palette, from: &Person) -> Response {
     ui.add(
         egui::Label::new(
-            RichText::new(shown(&from.address))
+            RichText::new(shown_address(&from.address))
                 .size(11.5)
                 .color(palette.secondary),
         )
@@ -529,7 +525,7 @@ fn notes(message: &Message) -> Vec<String> {
         .reply_to
         .iter()
         .filter(|person| Some(address_domain(&person.address)) != sender)
-        .map(|person| shown(&person.address))
+        .map(|person| shown_address(&person.address))
         .collect();
     let mut notes = Vec::new();
     if !elsewhere.is_empty() {
@@ -840,9 +836,12 @@ fn answer_line(message: &Message, mine: bool) -> Option<String> {
         _ => "answered",
     };
     let who = if mine {
-        "You"
+        "You".to_string()
     } else {
-        attendee.name.as_deref().unwrap_or(&attendee.address)
+        attendee
+            .name
+            .clone()
+            .unwrap_or_else(|| shown_address(&attendee.address))
     };
     let title = message
         .card
@@ -1011,9 +1010,13 @@ fn invitation(
                     if let Some(organizer) = &invite.organizer {
                         let from = match relayed(message) {
                             Some((_, sender)) => {
-                                format!("{} via {}", organizer.display(), sender.address)
+                                format!(
+                                    "{} via {}",
+                                    organizer.display(),
+                                    shown_address(&sender.address)
+                                )
                             }
-                            None => organizer.display().to_string(),
+                            None => organizer.display(),
                         };
                         ui.label(
                             RichText::new(format!("From {from}"))
@@ -1497,8 +1500,7 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Alert, Conversation, Invite, Message, Person, Warning};
 
-    use super::{folds_more, judged_copy, notes, shown};
-    use crate::sender_panel;
+    use super::{folds_more, judged_copy, notes};
 
     fn invitation(text: &str) -> Message {
         Message {
@@ -1591,8 +1593,6 @@ mod tests {
         let (judged, banner) = judged_copy(&conversation, &stale).unwrap();
         assert!(banner.is_empty());
         assert_eq!(judged.warnings, vec![Warning::FakeReply]);
-        let from = judged.from.as_ref().unwrap();
-        assert!(sender_panel::add(from, &judged.warnings).is_none());
     }
 
     #[test]
@@ -1624,10 +1624,6 @@ mod tests {
 
     #[test]
     fn hidden_characters_in_an_address_are_shown() {
-        assert_eq!(
-            shown("d\u{200B}esk@xn--bcher-kva.example"),
-            "d<U+200B>esk@bücher.example"
-        );
         assert_eq!(
             notes(&replying_to("d\u{200B}esk@other.example")),
             vec!["Replies go to d<U+200B>esk@other.example"]

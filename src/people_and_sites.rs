@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Key, RichText, TextEdit, Ui};
 
-use zirbe_store::Broad;
+use zirbe_store::{Broad, shown_address};
 
 use crate::palette::Palette;
 use crate::settings::Settings;
@@ -22,6 +22,7 @@ pub struct PeopleAndSites {
     new_site: String,
     naming: Option<(usize, String)>,
     sender_refusal: Option<Broad>,
+    favorite_refusal: Option<Broad>,
     site_refusal: Option<Broad>,
 }
 
@@ -39,7 +40,7 @@ impl PeopleAndSites {
         let mut unfavored = None;
         for favorite in &settings.favorites {
             ui.horizontal(|ui| {
-                ui.label(favorite);
+                ui.label(shown_address(favorite));
                 if remove_button(ui, "Remove from Favorites") {
                     unfavored = Some(favorite.clone());
                 }
@@ -49,12 +50,9 @@ impl PeopleAndSites {
             settings.unfavor(&favorite);
         }
         if add_field(ui, &mut self.new_favorite, "Address or domain") {
-            let before = settings.favorites.len();
-            settings.favor(&self.new_favorite);
-            if settings.favorites.len() > before {
-                self.new_favorite.clear();
-            }
+            self.add_favorite(settings);
         }
+        refusal(ui, palette, self.favorite_refusal);
         note(
             ui,
             palette,
@@ -84,7 +82,7 @@ impl PeopleAndSites {
         let mut unblocking = None;
         for (index, line) in blocked.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(&line.address);
+                ui.label(shown_address(&line.address));
                 ui.label(RichText::new(&line.label).color(palette.secondary));
                 if ui.small_button("Unblock").clicked() {
                     unblocking = Some(index);
@@ -103,6 +101,14 @@ impl PeopleAndSites {
         }
     }
 
+    fn add_favorite(&mut self, settings: &mut Settings) {
+        let before = settings.favorites.len();
+        self.favorite_refusal = settings.favor(&self.new_favorite).err();
+        if settings.favorites.len() > before {
+            self.new_favorite.clear();
+        }
+    }
+
     fn add_site(&mut self, settings: &mut Settings) {
         let before = settings.approved_sites.len();
         self.site_refusal = settings.approve(&self.new_site).err();
@@ -118,7 +124,7 @@ impl PeopleAndSites {
         let mut named = None;
         for (index, known) in settings.known_senders.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(&known.entry);
+                ui.label(shown_address(&known.entry));
                 let id = egui::Id::unique(("known sender name", index));
                 match &mut self.naming {
                     Some((naming, name)) if *naming == index => {
@@ -246,14 +252,18 @@ mod tests {
         let mut settings = Settings::default();
         let mut people = PeopleAndSites {
             new_sender: "gmail.com".into(),
+            new_favorite: "co.uk".into(),
             new_site: "github.io".into(),
             ..Default::default()
         };
         people.add_sender(&mut settings);
+        people.add_favorite(&mut settings);
         people.add_site(&mut settings);
         assert_eq!(people.new_sender, "gmail.com");
+        assert_eq!(people.new_favorite, "co.uk");
         assert_eq!(people.new_site, "github.io");
         assert_eq!(people.sender_refusal, Some(Broad::FreeMail));
+        assert_eq!(people.favorite_refusal, Some(Broad::PublicSuffix));
         assert_eq!(people.site_refusal, Some(Broad::PublicSuffix));
     }
 

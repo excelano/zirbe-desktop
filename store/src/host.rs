@@ -3,6 +3,8 @@
 
 use unicode_security::MixedScript;
 
+use crate::warnings::visible;
+
 pub fn shown_host(host: &str) -> String {
     let (unicode, decoded) = idna::domain_to_unicode(host);
     if decoded.is_err() || !unicode.split('.').all(MixedScript::is_single_script) {
@@ -12,10 +14,10 @@ pub fn shown_host(host: &str) -> String {
 }
 
 pub fn shown_address(address: &str) -> String {
-    match address.rsplit_once('@') {
+    visible(&match address.rsplit_once('@') {
         Some((local, domain)) => format!("{local}@{}", shown_host(domain)),
-        None => address.to_string(),
-    }
+        None => shown_host(address),
+    })
 }
 
 pub fn registrable(host: &str) -> Option<String> {
@@ -102,5 +104,15 @@ mod tests {
             "xn--bcher-kva.xn--pple-43d.de"
         );
         assert_eq!(shown_address("x@\u{0430}pple.com"), "x@xn--pple-43d.com");
+    }
+
+    #[test]
+    fn an_address_shows_its_hidden_characters() {
+        assert_eq!(
+            shown_address("d\u{200B}esk@xn--bcher-kva.example"),
+            "d<U+200B>esk@bücher.example"
+        );
+        assert_eq!(shown_address("news.example"), "news.example");
+        assert_eq!(shown_address("xn--bcher-kva.de"), "bücher.de");
     }
 }

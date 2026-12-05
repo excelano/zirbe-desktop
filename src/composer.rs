@@ -76,7 +76,7 @@ impl Composer {
         let sender = message
             .from
             .as_ref()
-            .map_or("someone", |from| from.display());
+            .map_or("someone".into(), Person::display);
         Composer {
             from,
             subject: format!("Fwd: {subject}"),

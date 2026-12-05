@@ -104,11 +104,15 @@ impl Settings {
     }
 
     pub fn is_favorite(&self, sender: &str) -> bool {
-        matches(&self.favorites, sender)
+        matches(&narrow(&self.favorites), sender)
     }
 
-    pub fn favor(&mut self, entry: &str) {
+    pub fn favor(&mut self, entry: &str) -> Result<(), Broad> {
+        if let Some(broad) = too_broad_sender(&normalized(entry)) {
+            return Err(broad);
+        }
         add(&mut self.favorites, entry);
+        Ok(())
     }
 
     pub fn unfavor(&mut self, entry: &str) {
@@ -117,13 +121,12 @@ impl Settings {
     }
 
     pub fn known_entries(&self) -> Vec<String> {
-        self.known_senders
-            .iter()
-            .map(|known| &known.entry)
-            .chain(&self.favorites)
-            .filter(|entry| too_broad_sender(entry).is_none())
-            .cloned()
-            .collect()
+        narrow(
+            self.known_senders
+                .iter()
+                .map(|known| &known.entry)
+                .chain(&self.favorites),
+        )
     }
 
     pub fn know(&mut self, entry: &str) -> Result<(), Broad> {
@@ -270,6 +273,14 @@ pub fn matches(entries: &[String], sender: &str) -> bool {
     })
 }
 
+fn narrow<'a>(entries: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    entries
+        .into_iter()
+        .filter(|entry| too_broad_sender(entry).is_none())
+        .cloned()
+        .collect()
+}
+
 fn normalized(entry: &str) -> String {
     let entry = entry.trim();
     entry.strip_prefix('@').unwrap_or(entry).to_lowercase()
@@ -368,7 +379,7 @@ mod tests {
         settings
             .notify_kinds
             .insert(Kind::FormattedText, Who::Favorites);
-        settings.favor("family.example");
+        settings.favor("family.example").unwrap();
         let text = [Kind::PlainText];
         assert!(settings.notifies(&text, Some("mom@family.example"), Alert::Default, false));
         assert!(!settings.notifies(&text, Some("boss@work.example"), Alert::Default, false));
@@ -411,7 +422,7 @@ mod tests {
     #[test]
     fn mute_beats_a_favorite() {
         let mut settings = Settings::default();
-        settings.favor("mom@family.example");
+        settings.favor("mom@family.example").unwrap();
         assert!(!settings.notifies(
             &[Kind::PlainText],
             Some("mom@family.example"),
@@ -436,7 +447,7 @@ mod tests {
         settings
             .notify_kinds
             .insert(Kind::PlainText, Who::Favorites);
-        settings.favor("family.example");
+        settings.favor("family.example").unwrap();
         assert!(!settings.notifies(&[Kind::PlainText], None, Alert::Default, false));
     }
 
@@ -446,7 +457,7 @@ mod tests {
         assert_eq!(settings.who(Kind::Audio), Who::Everyone);
         settings.set_who(Kind::Audio, Who::Nobody);
         settings.set_who(Kind::Pictures, Who::Favorites);
-        settings.favor("Mom@Family.example");
+        settings.favor("Mom@Family.example").unwrap();
         let text = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), settings);
         settings.set_who(Kind::Audio, Who::Everyone);
@@ -458,7 +469,7 @@ mod tests {
     #[test]
     fn a_leading_at_sign_names_a_domain() {
         let mut settings = Settings::default();
-        settings.favor(" @Family.example");
+        settings.favor(" @Family.example").unwrap();
         settings.trust("@shop.example.org");
         assert_eq!(settings.favorites, ["family.example"]);
         assert!(settings.is_favorite("mom@family.example"));
@@ -608,6 +619,29 @@ mod tests {
         assert!(!matches(&known, "x@example.co.uk"));
         assert!(!matches(&known, "bob@gmail.com"));
         assert!(matches(&known, "Ana@gmail.com"));
+    }
+
+    #[test]
+    fn a_favorite_too_broad_to_trust_is_refused_with_its_reason() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.favor("gmail.com"), Err(Broad::FreeMail));
+        assert_eq!(settings.favor("@co.uk"), Err(Broad::PublicSuffix));
+        assert!(settings.favorites.is_empty());
+        assert_eq!(settings.favor("ana@gmail.com"), Ok(()));
+        assert_eq!(settings.favorites, ["ana@gmail.com"]);
+    }
+
+    #[test]
+    fn a_stored_favorite_that_is_too_broad_is_not_a_favorite() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"favorites":["gmail.com","com","family.example"]}"#).unwrap();
+        settings.set_who(Kind::PlainText, Who::Favorites);
+        assert!(!settings.is_favorite("bob@gmail.com"));
+        assert!(!settings.is_favorite("x@example.com"));
+        assert!(settings.is_favorite("mom@family.example"));
+        let text = [Kind::PlainText];
+        assert!(!settings.notifies(&text, Some("bob@gmail.com"), Alert::Default, false));
+        assert!(settings.notifies(&text, Some("mom@family.example"), Alert::Default, false));
     }
 
     #[test]

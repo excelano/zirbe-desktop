@@ -17,82 +17,84 @@ message's image sources once the user chooses Show Images for it.
 The store crate, `store/` (`zirbe-store`), is the mail engine behind
 `MailSource`: `imap.rs` (async-imap over tokio-rustls), `smtp.rs` (lettre),
 `mime.rs` and `content.rs` (mail-parser, html2text, quote folding), `email.rs`
-(a message's HTML for Web View, its embedded images inlined), `folders.rs`
-(the folder list: special-use roles, modified UTF-7 names, the order shown),
+(a message's HTML for Web View, its embedded images inlined), `folders.rs` (the
+folder list: special-use roles, modified UTF-7 names, the order shown),
 `actions.rs` (which copies of a conversation's messages a change touches),
 `owed.rs` (work owed to the server: changes and sends it has not yet accepted,
 saved with the account's cache, settled before every sync and applied to the
-synced view until then),
-`design.rs` (whether an HTML message was laid out as designed mail, a
-newsletter or a receipt, rather than written in a mail program),
-`broad.rs` (the free mail services and public suffixes that Known senders and Approved sites refuse to trust whole),
-`host.rs` (a host's registrable domain, public suffixes, and the readable or encoded form it is shown in),
-`warnings.rs` (the sender warnings: a name that claims a brand from another
-domain, invisible characters, another address in the name, and a reply sent to
-the user in a conversation the user never wrote in, a domain that imitates
-one the user knows, and a domain whose name mixes alphabets), `brands.rs` (the brands and their domains that the brand
-and look-alike warnings check),
-`search.rs` (word-start matching that ignores case and accents), `invite.rs`
-(the text/calendar reader behind invitation cards), `kinds.rs` (the kinds a message
-is, from its parts and headers, that notification rules match),
-`thread.rs` (the conversation rules, as connected components over the threading
-headers), `compose.rs` (reply
-recipients and the outgoing message), `secrets.rs` (keyring-core), `cache.rs`, and
-`server.rs`, the `Server` and `Session` traits every IMAP, SMTP and keyring
-call of the worker goes through, with `Live` as the real implementation. Its
-tests in `store/src/tests/` drive a `Store` through `MailSource` the way the
-window does: `worker.rs` against `fake.rs`, an in-memory server that logs each
-command it receives and can be told to fail one, and `live.rs`, ignored by
-default, against a real test account, seeding and removing its own tagged
-messages. Its worker thread
-runs tokio, syncs on a timer, and publishes snapshots the window reads without
-waiting. Every sync lists each account's folders and fetches INBOX and Sent;
-another folder is fetched only while it is the one open, and stays cached
-after. Besides the two-minute timer, a task per account holds INBOX in IMAP
-IDLE in 25-second rounds and asks for that account's sync when the server
-reports a change or the message count moves; new unread mail from others found
-by a sync is queued for the window as arrivals, only after the snapshot
-holding those messages is published, so an arrival's conversation is always in
-the list the window reads. Downloads of a message from the server (an email for Web View
-or a web bubble, an attachment, the quoted text) run on their own task beside
-the sync, one at a time per account, and the emails built from them are kept in
-memory for the session. The window asks for the newest designed email of the
-first five conversations it lists ahead of time, unless HTML opens as text;
-those downloads take a lane of their own per account, so they never hold up one
-the user asked for. Each account keeps one connection for downloads, checked
-with NOOP before it is used again and closed after three idle minutes; a
-download that finds it busy opens its own and closes it after. A sent
-message's raw text stays in the cache until its copy is seen in the Sent
+synced view until then), `design.rs` (whether an HTML message was laid out as
+designed mail, a newsletter or a receipt, rather than written in a mail
+program), `broad.rs` (the free mail services and public suffixes that Known
+senders, Favorites and Approved sites refuse to trust whole), `host.rs` (a
+host's registrable domain, public suffixes, and the readable or encoded form it
+is shown in), `warnings.rs` (the sender warnings: a name that claims a brand
+from another domain, invisible characters, another address in the name, and a
+reply sent to the user in a conversation the user never wrote in, a domain that
+imitates one the user knows, and a domain whose name mixes alphabets),
+`brands.rs` (the brands and their domains that the brand and look-alike
+warnings check), `search.rs` (word-start matching that ignores case and
+accents), `invite.rs` (the text/calendar reader behind invitation cards),
+`kinds.rs` (the kinds a message is, from its parts and headers, that
+notification rules match), `thread.rs` (the conversation rules, as connected
+components over the threading headers), `compose.rs` (reply recipients and the
+outgoing message), `secrets.rs` (keyring-core), `cache.rs`, and `server.rs`,
+the `Server` and `Session` traits every IMAP, SMTP and keyring call of the
+worker goes through, with `Live` as the real implementation. Its tests in
+`store/src/tests/` drive a `Store` through `MailSource` the way the window
+does: `worker.rs` against `fake.rs`, an in-memory server that logs each command
+it receives and can be told to fail one, and `live.rs`, ignored by default,
+against a real test account, seeding and removing its own tagged messages. Its
+worker thread runs tokio, syncs on a timer, and publishes snapshots the window
+reads without waiting. Every sync lists each account's folders and fetches
+INBOX and Sent; another folder is fetched only while it is the one open, and
+stays cached after. Besides the two-minute timer, a task per account holds
+INBOX in IMAP IDLE in 25-second rounds and asks for that account's sync when
+the server reports a change or the message count moves; new unread mail from
+others found by a sync is queued for the window as arrivals, only after the
+snapshot holding those messages is published, so an arrival's conversation is
+always in the list the window reads. Downloads of a message from the server (an
+email for Web View or a web bubble, an attachment, the quoted text) run on
+their own task beside the sync, one at a time per account, and the emails built
+from them are kept in memory for the session. The window asks for the newest
+designed email of the first five conversations it lists ahead of time, unless
+HTML opens as text; those downloads take a lane of their own per account, so
+they never hold up one the user asked for. Each account keeps one connection
+for downloads, checked with NOOP before it is used again and closed after three
+idle minutes; a download that finds it busy opens its own and closes it after.
+A sent message's raw text stays in the cache until its copy is seen in the Sent
 folder, and every sync retries saving it there. The app crate is the window:
 `app.rs` lays it out, `list.rs` draws the conversation rows, `filter.rs` the
-list's filter and its Known and Unknown views, `bubbles.rs` the messages,
-the address each came from with its warnings, and their attachment chips,
+list's filter and its Known and Unknown views, `bubbles.rs` the messages, the
+address each came from with its warnings, and their attachment chips,
 `sender_panel.rs` the panel hovering over that address opens (the name the
 sender gives, the message's warnings, Accept Name, and Add to Known senders
-with its confirmation), `web_bubble.rs` the newest HTML message drawn inside
-its bubble, `files.rs` opening, saving, picking and dropping files, `composer.rs` the
+with its confirmation listing every warning on mail from that address),
+`web_bubble.rs` the newest HTML message drawn inside its bubble, `files.rs`
+opening, saving, picking and dropping files, `composer.rs` the
 new-conversation, forward and draft pane, `people.rs` recipient suggestions
 drawn from the synced mail, `people_and_sites.rs` the People and Sites window
-(known senders, favorites, approved sites, blocked senders), and `contacts.rs` the desktop address book
-(Evolution Data Server over the session bus: names and addresses for
-suggestions, photos for avatars from the card or a local file and never a URL,
-checked each minute and reread when a book's revision changes), `trust.rs`
-the view of the conversation list every window read goes through, naming each
-person by the name the user accepted, else the address book's, else none so the
-address shows, rebuilt when the synced list, the settings or the address book
-change, `notify.rs` new-mail notifications
-and the unread count, `instance.rs` the one
-Zirbe per profile (a lock in the cache folder; a second launch raises the
-running window, over the session bus on Linux, and exits), `signin.rs` the account form,
-`audio.rs` the audio player in a bubble (rodio), `media.rs` which attachments
-are audio or video and a video's first frame through ffmpeg, `voice.rs`
-recording a voice message and preparing it to send, `transcribe.rs` running
-whisper-cli under the calling contract in excelano/whisper.cpp-model-small's
-README, `demo.rs` the sample conversations behind `--demo`, `link.rs` what a link's
-dialog shows before it opens (its real host, warnings, an address without tracking), and `page.rs` the Email
-View: Blitz (`blitz-html`, pinned to an exact beta) lays out and paints a
-message's HTML on its own thread into tiles the reading pane draws, and its
-`NetProvider` is the only way the page reaches anything outside the message.
+(known senders, favorites, approved sites, blocked senders), and `contacts.rs`
+the desktop address book (Evolution Data Server over the session bus: names and
+addresses for suggestions, photos for avatars from the card or a local file and
+never a URL, checked each minute and reread when a book's revision changes),
+`trust.rs` the view of the conversation list every window read goes through,
+naming each person by the name the user accepted, else the address book's, else
+none so the address shows, deciding each message's warnings and first-message
+note, which conversations are known, and the warnings on mail from each address
+and domain, rebuilt when the synced list, the settings or the address book
+change, `notify.rs` new-mail notifications and the unread count, `instance.rs`
+the one Zirbe per profile (a lock in the cache folder; a second launch raises
+the running window, over the session bus on Linux, and exits), `signin.rs` the
+account form, `audio.rs` the audio player in a bubble (rodio), `media.rs` which
+attachments are audio or video and a video's first frame through ffmpeg,
+`voice.rs` recording a voice message and preparing it to send, `transcribe.rs`
+running whisper-cli under the calling contract in
+excelano/whisper.cpp-model-small's README, `demo.rs` the sample conversations
+behind `--demo`, `link.rs` what a link's dialog shows before it opens (its real
+host, warnings, an address without tracking), and `page.rs` the Email View:
+Blitz (`blitz-html`, pinned to an exact beta) lays out and paints a message's
+HTML on its own thread into tiles the reading pane draws, and its `NetProvider`
+is the only way the page reaches anything outside the message.
 
 ## Platforms
 

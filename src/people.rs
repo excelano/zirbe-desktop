@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use eframe::egui::{self, Response, ScrollArea, TextEdit, Ui};
-use zirbe_store::{Account, Conversation, Person, Query};
+use zirbe_store::{Account, Conversation, Person, Query, shown_address};
 
 const SHOWN: usize = 6;
 
@@ -52,7 +52,7 @@ pub fn known(
     people.sort_by(|a, b| {
         b.2.cmp(&a.2)
             .then(b.1.cmp(&a.1))
-            .then_with(|| a.0.display().cmp(b.0.display()))
+            .then_with(|| a.0.display().cmp(&b.0.display()))
     });
     people.into_iter().map(|(person, _, _)| person).collect()
 }
@@ -118,10 +118,7 @@ pub fn field(
         .width(width)
         .show(|ui| {
             for person in &matches {
-                let label = match &person.name {
-                    Some(name) => format!("{name}  <{}>", person.address),
-                    None => person.address.clone(),
-                };
+                let label = label(person);
                 if ui.selectable_label(false, label).clicked() {
                     picked = Some((*person).clone());
                 }
@@ -187,10 +184,7 @@ pub fn picker(ui: &mut Ui, known: &[Person]) -> Option<(Person, Line)> {
                     ))
             });
             for person in matching {
-                let label = match &person.name {
-                    Some(name) => format!("{name}  <{}>", person.address),
-                    None => person.address.clone(),
-                };
+                let label = label(person);
                 let row = ui
                     .selectable_label(false, label)
                     .on_hover_text("Click to add to To, right-click for Cc or Bcc");
@@ -215,6 +209,13 @@ pub fn picker(ui: &mut Ui, known: &[Person]) -> Option<(Person, Line)> {
             .data_mut(|data| data.insert_temp(search_id, search));
     });
     picked
+}
+
+fn label(person: &Person) -> String {
+    match &person.name {
+        Some(name) => format!("{name}  <{}>", shown_address(&person.address)),
+        None => shown_address(&person.address),
+    }
 }
 
 #[cfg(test)]

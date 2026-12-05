@@ -53,26 +53,28 @@ fn panel(
                 RichText::new(format!(
                     "You know {} at {}",
                     visible(name),
-                    visible(&shown_address(&other))
+                    shown_address(&other)
                 ))
                 .color(palette.secondary),
             );
         }
     }
-    let warnings = weighed?;
+    let weighed = weighed?;
+    let clears = trust.warnings_for(&from.address);
     let (accepting, adding) = offers(
         from,
-        warnings,
+        clears,
         trust.knows(&from.address),
         trust.name(&from.address).as_deref(),
     );
     let asking = adding && clearing.asking(&from.address);
-    if !warnings.is_empty() {
+    let listed = if asking { clears } else { weighed };
+    if !listed.is_empty() {
         ui.add_space(4.0);
         if asking {
             ui.label(RichText::new("This clears:").color(palette.text));
         }
-        for warning in warnings {
+        for warning in listed {
             ui.label(RichText::new(warning.text()).color(palette.failure));
         }
     }
@@ -98,7 +100,7 @@ fn panel(
             act = Some(Act::Accept(from.address.clone(), name.to_string()));
         }
         if adding && ui.button("Add to Known senders").clicked() {
-            act = add(from, warnings);
+            act = add(from, clears);
             if act.is_none() {
                 let pause = ui
                     .ctx()
@@ -117,12 +119,7 @@ fn claimed(from: &Person) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-pub fn offers(
-    from: &Person,
-    warnings: &[Warning],
-    known: bool,
-    shown: Option<&str>,
-) -> (bool, bool) {
+fn offers(from: &Person, warnings: &[Warning], known: bool, shown: Option<&str>) -> (bool, bool) {
     let accept = warnings.is_empty()
         && claimed(from).is_some_and(|name| {
             Some(name) != shown.map(str::trim) && name_warnings(name, &from.address).is_empty()
@@ -130,12 +127,12 @@ pub fn offers(
     (accept, !known)
 }
 
-pub fn add(from: &Person, warnings: &[Warning]) -> Option<Act> {
+fn add(from: &Person, warnings: &[Warning]) -> Option<Act> {
     warnings.is_empty().then(|| Act::Know(from.address.clone()))
 }
 
 #[derive(Clone, Default)]
-pub struct Clearing {
+struct Clearing {
     asked: Option<Asked>,
     frame: u64,
 }
@@ -147,20 +144,20 @@ struct Asked {
 }
 
 impl Clearing {
-    pub fn press_add(&mut self, address: &str, now: f64, pause: f64) {
+    fn press_add(&mut self, address: &str, now: f64, pause: f64) {
         self.asked = Some(Asked {
             address: address.to_lowercase(),
             ready: now + pause,
         });
     }
 
-    pub fn asking(&self, address: &str) -> bool {
+    fn asking(&self, address: &str) -> bool {
         self.asked
             .as_ref()
             .is_some_and(|asked| asked.address == address.to_lowercase())
     }
 
-    pub fn press_confirm(&mut self, address: &str, now: f64) -> bool {
+    fn press_confirm(&mut self, address: &str, now: f64) -> bool {
         let confirmed =
             self.asking(address) && self.asked.as_ref().is_some_and(|asked| now >= asked.ready);
         if confirmed {
@@ -169,11 +166,11 @@ impl Clearing {
         confirmed
     }
 
-    pub fn close(&mut self) {
+    fn close(&mut self) {
         self.asked = None;
     }
 
-    pub fn drawn(&mut self, frame: u64) {
+    fn drawn(&mut self, frame: u64) {
         if frame > self.frame + 1 {
             self.close();
         }
@@ -183,9 +180,11 @@ impl Clearing {
 
 #[cfg(test)]
 mod tests {
-    use zirbe_store::{Person, Warning};
+    use zirbe_store::{Account, Alert, Conversation, Message, Person, Warning};
 
-    use super::{Clearing, offers};
+    use super::{Act, Clearing, add, offers};
+    use crate::settings::Settings;
+    use crate::trust::{Trust, judge};
 
     const PAUSE: f64 = 0.3;
 
@@ -305,5 +304,99 @@ mod tests {
         assert!(clearing.asking("ana@vendor.example"));
         clearing.drawn(8);
         assert!(!clearing.asking("ana@vendor.example"));
+    }
+
+    fn held(key: &str, claimed: &str, subject: &str) -> Conversation {
+        let from = Person {
+            name: Some(claimed.into()),
+            address: "ana@vendor.example".into(),
+            claimed: None,
+        };
+        let me = Person {
+            name: None,
+            address: "me@example.com".into(),
+            claimed: None,
+        };
+        let message = Message {
+            mailbox: "INBOX".into(),
+            uid: 1,
+            message_id: Some(format!("<{key}>")),
+            in_reply_to: None,
+            references: Vec::new(),
+            from: Some(from.clone()),
+            to: vec![me],
+            cc: Vec::new(),
+            reply_to: Vec::new(),
+            subject: subject.into(),
+            date: chrono::Utc::now(),
+            text: String::new(),
+            quoted: false,
+            transcript: None,
+            attachments: Vec::new(),
+            calendar_files: Vec::new(),
+            seen: false,
+            partial: false,
+            html: false,
+            designed: false,
+            list: false,
+            mailing_list: None,
+            flagged: false,
+            reaction: None,
+            invite: None,
+            waiting: false,
+            card: None,
+            in_drafts: false,
+            in_sent: false,
+            warnings: Vec::new(),
+            first_from: false,
+            kinds: Vec::new(),
+        };
+        Conversation {
+            key: key.into(),
+            account: "me@example.com".into(),
+            title: subject.into(),
+            list: None,
+            members: vec![from],
+            messages: vec![message],
+            starts_with_context: false,
+            unread: 1,
+            in_inbox: true,
+            flagged: false,
+            pinned: false,
+            alert: Alert::Default,
+            known: false,
+            copies: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_clean_message_from_a_warned_address_offers_no_name_and_asks_before_adding() {
+        let accounts = [Account {
+            address: "me@example.com".into(),
+            ..Account::default()
+        }];
+        let mut trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(
+            &[
+                held("a@x", "DocuSign", "Sign this"),
+                held("b@x", "Ana", "Hello"),
+            ],
+            &mut trust,
+            &accounts,
+        );
+        let greeting = &judged[1].messages[0];
+        assert!(greeting.warnings.is_empty());
+        let from = greeting.from.as_ref().unwrap();
+        let clears = trust.warnings_for(&from.address);
+        assert_eq!(
+            clears,
+            [Warning::Brand {
+                brand: "DocuSign".into(),
+                domain: "vendor.example".into(),
+            }]
+        );
+        assert_eq!(offers(from, clears, false, None), (false, true));
+        assert!(add(from, clears).is_none());
+        assert!(matches!(add(from, &[]), Some(Act::Know(_))));
     }
 }

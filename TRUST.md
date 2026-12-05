@@ -24,12 +24,15 @@ address. A domain entry holds no name.
 
 An entry that would trust everyone at a public suffix, such as `com`, `co.uk` or
 `github.io`, or everyone with an account at a free mail service, such as
-`gmail.com`, is refused when the user adds it; the user adds the address
-instead. An entry of that kind already stored, in Known senders or Favorites, is
-ignored when matching.
+`gmail.com`, is refused when the user adds it to Known senders or Favorites, and
+People and Sites says which of the two it is; the user adds the address instead.
+An entry of that kind already stored, in either list, is ignored when matching,
+for knowing a sender and for notifications limited to Favorites. The free mail
+services are listed in `store/src/broad.rs`; public suffixes come from the
+Public Suffix List.
 
-An address in the device's address book is a known sender, as an entry in
-Known senders is.
+An address in the device's address book is a known sender, as an entry in Known
+senders is.
 
 ## Who a sender is
 
@@ -39,31 +42,35 @@ show the name configured for the account. The name a sender writes in its own
 headers is kept as the name it claims and is never shown as the sender's name.
 This holds wherever a person is named: list rows, conversation titles and
 headers, bubble labels, reply recipients, notifications, menus and dialogs,
-composer suggestions, and invitation cards. Search finds a sender by the name it
-claims as well as by the name shown and its address. Recipients of a reply are
-written with the names shown, never the names claimed.
+composer suggestions, and invitation cards. Wherever an address is shown, in
+those places and in the lists of People and Sites, its hidden characters are
+written out as their code points, and a domain whose labels mix alphabets is
+shown in its encoded `xn--` form; any other domain is shown readable. Search
+finds a sender by the name it claims as well as by the name shown and its
+address. Recipients of a reply are written with the names shown, never the names
+claimed.
 
 The reading pane shows the full address of messages from someone else without
 hovering, in one-to-one conversations too: above each run of messages from one
-address, and again above any message with a warning or a note. Hidden
-characters in an address are written out as their code points. Below the
-address, two facts are noted without alarm: where replies go, when the
-message's Reply-To is at another registrable domain than the sender's, and that
-it is the first message from that address Zirbe holds. Email View, and a
-message's HTML maximized in the reading pane, show the same address, warnings
-and notes above the page.
+address, and again above any message with a warning or a note. Below the
+address, two facts are noted without alarm: where replies go, when the message's
+Reply-To is at another registrable domain than the sender's, and that it is the
+first message from that address Zirbe holds, which is never noted on the user's
+own mail. Email View, and a message's HTML maximized in the reading pane, show
+the same address, warnings and notes above the page.
 
 Hovering over a sender's address opens a panel with the name the sender claims,
 its hidden characters written out, or "No name given", each other address at
 which the user knows that name, and the message's warnings. It offers Accept
 Name, which stores the claimed name on a Known senders entry for that address
-and creates the entry, unless the message has a warning, the name is already
-the one shown for the address, or the name is itself a warning: it holds a
-brand the sender's domain is not one of, format characters, or an address at
-another domain. A known sender's name is judged that way too, since knowing a
-sender overrules its messages' warnings and not a fault in its name. It offers
-Add to Known senders when the sender is not known; when the message has
-warnings, the panel first says that this clears them and adds the sender only
+and creates the entry, unless any message Zirbe holds from that address has a
+warning, the name is already the one shown for the address, or the name is
+itself a warning: it holds a brand the sender's domain is not one of, format
+characters, or an address at another domain. A known sender's name is judged
+that way too, since knowing a sender overrules its messages' warnings and not a
+fault in its name. It offers Add to Known senders when the sender is not known;
+when any message from that address has warnings, the panel first lists every
+warning on mail from that address under "This clears:" and adds the sender only
 when the user confirms. On the post that a private reply answers, the panel
 lists that post's warnings, though its banner is hidden there. For a message
 Zirbe has not judged, such as one Email View still shows after it has left its
@@ -82,47 +89,76 @@ outside Sent, is judged like anyone else's and drawn on the other side of the
 conversation, with its address above it.
 
 A message from an address that is not a known sender, and not from the user, is
-checked for six warnings, unless it is a reaction. A brand warning is given when
-the name the sender claims holds the name of a brand Zirbe ships a list for, and
-the sender's domain is not one of that brand's domains. An invisible characters
-warning is given when the claimed name or the address holds format characters,
-such as zero-width spaces or direction overrides. An address in the name is
-warned when the claimed name holds an email address at another domain than the
-sender's. A fake reply is warned when the message is addressed to the user with
-a reply prefix on its subject, its conversation holds no message from the user
-(the user's own post that a private reply answers counts), none of the
-conversation's members is a known sender or someone the user has written to, and
-it is not mailing list mail. A look-alike domain is warned when the sender's
-domain is one edit away from, or drawn with characters confusable with, the
-domain of a known sender, a favorite, an address in the address book, one of the
-account's own addresses or a brand. A domain whose name mixes alphabets is
-warned on its own.
+checked for six warnings, unless it is a reaction. The sender's domain in these
+rules is the registrable domain of its address.
+
+A brand warning is given when the name the sender claims holds the name of a
+brand as a whole word, ignoring case, and the sender's domain is neither one of
+that brand's domains nor a subdomain of one. The brands, their names and their
+domains are listed in `store/src/brands.rs`, and no brand's domains include a
+free mail service.
+
+An invisible characters warning is given when the claimed name or the address
+holds format characters, such as zero-width spaces or direction overrides.
+
+An address in the name is warned when the claimed name holds an email address at
+another domain than the sender's.
+
+A fake reply is warned when the message's subject starts with a reply prefix,
+such as `Re:`, `AW:` or `SV:`; the user's address is in its To or Cc; its
+conversation holds no message the user really sent (the user's own post that a
+private reply answers counts); none of the conversation's members is a known
+sender or someone the user has written to; and it is not mailing list mail,
+meaning it has neither `List-Id` nor `List-Unsubscribe`.
+
+A look-alike domain is warned when the sender's domain differs from, and
+imitates, the domain of a known sender, a favorite, an address in the address
+book, one of the account's own addresses or a brand. The two domains are
+compared only when they share a public suffix. They imitate each other when
+their first labels are one edit apart (one character added, removed or changed,
+or two neighbouring characters swapped), which counts only when both first
+labels have at least five characters, or when the two domains have the same
+confusable skeleton (Unicode TR39), at any length. Two free mail domains are
+never compared with each other.
+
+A mixed script warning is given when the first label of the sender's domain,
+read as Unicode, mixes alphabets.
 
 A warning is shown as a banner above its message in the reading pane, and as a
 mark before its conversation's title in the list. Warnings follow the lists and
 the address book at once, without waiting for a sync. Adding a sender to Known
-senders overrules every warning about its messages. Someone the user has written
-to is any address on To or Cc of a message from the user that Zirbe holds; it
-only keeps the fake reply warning away, and grants no name, no trust and no
-place in the Known view.
+senders or Favorites overrules every warning about its messages, so each offer
+Zirbe makes to add a sender with warnings either asks first or is unavailable,
+as the sender panel and the list's rows below describe; an entry the user types
+in People and Sites is added as typed. Someone the user has written to is any
+address on To or Cc of a message from the user that Zirbe holds; it only keeps
+the fake reply warning away, and grants no name, no trust and no place in the
+Known view.
 
 A conversation is known when one of its own messages is from a known sender or
-from the user, and none of its own messages has a warning. The post that a
-private reply answers, shown at the top of its conversation, is not one of the
-conversation's own messages. Replying in an unknown conversation makes that
-conversation known unless one of its own messages has a warning, and makes
-neither the sender nor the sender's next conversation known.
+from the user, and none of its own messages has a warning. A copy in the Drafts
+folder from one of the account's own addresses counts as from the user for this
+rule alone, since the user started that conversation; it does not make its
+recipients people the user has written to, and its bubble is drawn as anyone
+else's. The post that a private reply answers, shown at the top of its
+conversation, is not one of the conversation's own messages. Replying in an
+unknown conversation makes that conversation known unless one of its own
+messages has a warning, and makes neither the sender nor the sender's next
+conversation known.
 
 The conversation list shows known conversations. A choice at its top, in All
 Inboxes and in each folder, switches it between Known and Unknown, and the
 Unknown choice shows how many unread messages the unknown conversations that
-pass the list's filter hold there. A search finds conversations in both, and
-the setting Show all senders together lists them in one list without the
-choice. The views change only what the list shows: nothing moves on the server.
-A row of an unknown conversation offers to add its sender to Known senders, by
-address or by its domain when the domain is not one that would be refused, and
-to block the sender. Adding is unavailable while the conversation has a
-warning; the sender panel adds a warned sender after the user confirms.
+pass the list's filter hold there. A search finds conversations in both, and the
+setting Show all senders together lists them in one list without the choice. The
+views change only what the list shows: nothing moves on the server. A row of an
+unknown conversation offers to add its sender to Known senders, by address or by
+its domain when the domain is not one that would be refused, and to block the
+sender. Adding the address is unavailable while any message from it has a
+warning, and adding the domain while any message from an address at that domain
+has one. The Favorites menu, on a row and in the conversation's header, cannot
+add a sender with a warning on any of its messages; its hover text points to the
+sender panel, which adds a warned sender after the user confirms.
 
 ## Sites
 
@@ -135,10 +171,10 @@ ignored.
 
 Trust is granted only by the user's deliberate acts: adding a known sender,
 accepting a name, approving a site, adding a favorite or adding someone to the
-address book. Replying to a sender,
-syncing, reading a message or opening a link adds nothing to these lists.
+address book. Replying to a sender, syncing, reading a message or opening a link
+adds nothing to these lists.
 
 ## Blocked senders
 
-Blocked senders are kept per account, by address. When an account syncs, mail
-in its inbox from a blocked address moves to its junk folder.
+Blocked senders are kept per account, by address. When an account syncs, mail in
+its inbox from a blocked address moves to its junk folder.

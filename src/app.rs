@@ -15,7 +15,7 @@ use eframe::egui::{
 use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind,
     MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store,
-    address_domain, too_broad_sender, visible,
+    address_domain, shown_address, too_broad_sender,
 };
 
 use crate::audio::{self, Audio};
@@ -270,6 +270,33 @@ fn offers(sender: &Person) -> Vec<String> {
     entries
 }
 
+const WARNED_SENDER: &str =
+    "This sender has warnings. Hover over its address in the conversation to see them.";
+
+fn known_refusal(trust: &Trust, entry: &str) -> Option<&'static str> {
+    if trust.warnings_for(entry).is_empty() {
+        None
+    } else if entry.contains('@') {
+        Some(WARNED_SENDER)
+    } else {
+        Some(
+            "Someone at this domain has warnings. Hover over their address in a conversation to see them.",
+        )
+    }
+}
+
+fn favorite_refusal(settings: &Settings, trust: &Trust, address: &str) -> Option<&'static str> {
+    if !trust.warnings_for(address).is_empty() {
+        Some(WARNED_SENDER)
+    } else if settings.is_favorite(address)
+        && !settings.favorites.iter().any(|entry| entry == address)
+    {
+        Some("In Favorites by its domain")
+    } else {
+        None
+    }
+}
+
 fn view_choice(ui: &mut Ui, view: View, unread: usize, searching: bool) -> Option<View> {
     let unknown = match unread {
         0 => "Unknown".to_string(),
@@ -506,8 +533,8 @@ impl App {
             .as_ref()
             .is_some_and(|judged| Arc::ptr_eq(&judged.source, &source));
         if self.rejudge || !current {
-            let trust = Trust::new(&self.settings, self.contacts.people());
-            let view = trust::judge(&source, &trust, &self.source.mail().accounts());
+            let mut trust = Trust::new(&self.settings, self.contacts.people());
+            let view = trust::judge(&source, &mut trust, &self.source.mail().accounts());
             self.judged = Some(Judged {
                 source,
                 trust: Arc::new(trust),
@@ -1063,6 +1090,7 @@ impl App {
                 let mut pending = None;
                 let mut favorite = None;
                 let mut sender_action = None;
+                let trust = self.trust();
                 let accounts = self.source.mail().accounts();
                 let colours: HashMap<String, egui::Color32> = accounts
                     .iter()
@@ -1133,12 +1161,15 @@ impl App {
                                     if let Some(change) = alert_menu(ui, conversation.alert) {
                                         pending = Some((targets.clone(), change));
                                     }
-                                    if let Some(address) = self.favorites_menu(ui, conversation) {
+                                    if let Some(address) =
+                                        self.favorites_menu(ui, conversation, &trust)
+                                    {
                                         favorite = Some(address);
                                     }
                                     ui.separator();
                                     if !conversation.known
-                                        && let Some(action) = self.stranger_menu(ui, conversation)
+                                        && let Some(action) =
+                                            self.stranger_menu(ui, conversation, &trust)
                                     {
                                         sender_action = Some(action);
                                     }
@@ -1180,21 +1211,22 @@ impl App {
         self.view = view;
     }
 
-    fn stranger_menu(&self, ui: &mut Ui, conversation: &Conversation) -> Option<SenderAction> {
+    fn stranger_menu(
+        &self,
+        ui: &mut Ui,
+        conversation: &Conversation,
+        trust: &Trust,
+    ) -> Option<SenderAction> {
         let account = self.account(&conversation.account);
         let sender = stranger(conversation, account.as_ref())?;
-        let warned = conversation
-            .own_messages()
-            .iter()
-            .any(|message| !message.warnings.is_empty());
         let mut chosen = None;
         for entry in offers(sender) {
-            let button = egui::Button::new(format!("Add {} to Known senders", visible(&entry)));
+            let refusal = known_refusal(trust, &entry);
+            let button =
+                egui::Button::new(format!("Add {} to Known senders", shown_address(&entry)));
             if ui
-                .add_enabled(!warned, button)
-                .on_disabled_hover_text(
-                    "This conversation has warnings. Hover over the sender in the conversation to see them.",
-                )
+                .add_enabled(refusal.is_none(), button)
+                .on_disabled_hover_text(refusal.unwrap_or_default())
                 .clicked()
             {
                 chosen = Some(SenderAction::Know(entry));
@@ -1599,7 +1631,12 @@ impl App {
         })
     }
 
-    fn favorites_menu(&self, ui: &mut Ui, conversation: &Conversation) -> Option<String> {
+    fn favorites_menu(
+        &self,
+        ui: &mut Ui,
+        conversation: &Conversation,
+        trust: &Trust,
+    ) -> Option<String> {
         let account = self.account(&conversation.account);
         let people: Vec<&Person> = conversation
             .members
@@ -1616,14 +1653,14 @@ impl App {
                 for person in people {
                     let address = person.address.trim().to_lowercase();
                     let mut favored = self.settings.is_favorite(&address);
-                    let listed = self.settings.favorites.contains(&address);
+                    let refusal = favorite_refusal(&self.settings, trust, &address);
                     let label = match &person.name {
-                        Some(name) => format!("{name} ({address})"),
-                        None => address.clone(),
+                        Some(name) => format!("{name} ({})", shown_address(&address)),
+                        None => shown_address(&address),
                     };
                     let response = ui
-                        .add_enabled(listed || !favored, egui::Checkbox::new(&mut favored, label))
-                        .on_disabled_hover_text("In Favorites by its domain");
+                        .add_enabled(refusal.is_none(), egui::Checkbox::new(&mut favored, label))
+                        .on_disabled_hover_text(refusal.unwrap_or_default());
                     if response.clicked() {
                         toggled = Some(address);
                     }
@@ -1636,8 +1673,8 @@ impl App {
     fn toggle_favorite(&mut self, address: &str) {
         if self.settings.is_favorite(address) {
             self.settings.unfavor(address);
-        } else {
-            self.settings.favor(address);
+        } else if self.settings.favor(address).is_err() {
+            return;
         }
         self.settings.save();
         self.rejudge = true;
@@ -1860,7 +1897,7 @@ impl App {
         let text = format!(
             "Move {what} with {} <{}> from {} to Trash?",
             sender.display(),
-            sender.address,
+            shown_address(&sender.address),
             self.scope_label()
         );
         match ask(ctx, "Trash All from Sender", &text, "Trash") {
@@ -2088,7 +2125,7 @@ impl App {
         let text = format!(
             "Block {} <{}>? Their mail moves to Junk now, and so does anything new from them. Settings can unblock them.",
             sender.display(),
-            sender.address
+            shown_address(&sender.address)
         );
         match ask(ctx, "Block Sender", &text, "Block") {
             Some(true) => {
@@ -2476,7 +2513,7 @@ impl App {
                             }
                             ui.separator();
                             chosen = alert_menu(ui, conversation.alert);
-                            if let Some(address) = self.favorites_menu(ui, &conversation) {
+                            if let Some(address) = self.favorites_menu(ui, &conversation, &trust) {
                                 favorite = Some(address);
                             }
                             ui.separator();
@@ -2906,12 +2943,20 @@ impl App {
                             MenuButton::from_button(control("Always Show Images")).ui(
                                 ui,
                                 |ui| {
-                                    if ui.button(format!("From {sender}")).clicked() {
+                                    if ui
+                                        .button(format!("From {}", shown_address(&sender)))
+                                        .clicked()
+                                    {
                                         trust = Some(sender.clone());
                                         ui.close();
                                     }
                                     if !domain.is_empty()
-                                        && ui.button(format!("From anyone at {domain}")).clicked()
+                                        && ui
+                                            .button(format!(
+                                                "From anyone at {}",
+                                                shown_address(&domain)
+                                            ))
+                                            .clicked()
                                     {
                                         trust = Some(domain.clone());
                                         ui.close();
@@ -3383,7 +3428,7 @@ impl App {
         if let Some(target) = &state.target {
             let mut cancel = false;
             ui.horizontal(|ui| {
-                let sender = target.from.as_ref().map_or("someone", |from| from.short());
+                let sender = target.from.as_ref().map_or("someone".into(), Person::short);
                 let snippet: String = target
                     .text
                     .split_whitespace()
@@ -3431,7 +3476,10 @@ impl App {
                 .corner_radius(10.0);
                 if ui
                     .add(chip)
-                    .on_hover_text(format!("Leave {} out of this reply", person.address))
+                    .on_hover_text(format!(
+                        "Leave {} out of this reply",
+                        shown_address(&person.address)
+                    ))
                     .clicked()
                 {
                     remove = Some(person.clone());
@@ -3877,7 +3925,7 @@ impl App {
                         }
                     });
                 ui.label(
-                    RichText::new("Favorites are kept in People and Sites.")
+                    RichText::new("Known senders and Favorites are kept in People and Sites.")
                         .size(11.0)
                         .color(palette.secondary),
                 );
@@ -4223,8 +4271,8 @@ mod tests {
     use zirbe_store::Draft;
 
     use super::{
-        App, Fetching, Pane, Purpose, Reading, Source, Work, alert_for, badged, offers,
-        opens_in_web_view,
+        App, Fetching, Pane, Purpose, Reading, Source, Work, alert_for, badged, favorite_refusal,
+        known_refusal, offers, opens_in_web_view,
     };
     use crate::composer::Composer;
     use crate::demo::Demo;
@@ -4930,7 +4978,7 @@ mod tests {
             .flat_map(|conversation| &conversation.messages)
             .filter_map(|message| message.from.as_ref())
             .find(|from| from.is(address))
-            .map(|from| from.display().to_string())
+            .map(|from| from.display())
     }
 
     #[test]
@@ -4946,6 +4994,52 @@ mod tests {
         );
         assert_eq!(offers(&sender("jo@gmail.com")), ["jo@gmail.com"]);
         assert!(offers(&sender("undisclosed-recipients")).is_empty());
+    }
+
+    fn warned_at_vendor() -> Trust {
+        let mut signing = holding(vec![unread("x@vendor.example", &[])], Alert::Default);
+        signing.messages[0].from.as_mut().unwrap().name = Some("DocuSign".into());
+        let mut greeting = conversation("<b@x>", Alert::Default);
+        greeting.messages = vec![unread("y@vendor.example", &[])];
+        let mut trust = Trust::new(&Settings::default(), &[]);
+        crate::trust::judge(&[signing, greeting], &mut trust, &me());
+        trust
+    }
+
+    #[test]
+    fn a_warned_sender_or_domain_cannot_be_added_from_a_row() {
+        let trust = warned_at_vendor();
+        let clean = Person {
+            name: None,
+            address: "y@vendor.example".into(),
+            claimed: None,
+        };
+        assert_eq!(offers(&clean), ["y@vendor.example", "vendor.example"]);
+        assert_eq!(known_refusal(&trust, "y@vendor.example"), None);
+        assert!(known_refusal(&trust, "vendor.example").is_some());
+        assert!(known_refusal(&trust, "x@vendor.example").is_some());
+        assert_eq!(known_refusal(&trust, "other.example"), None);
+    }
+
+    #[test]
+    fn a_warned_sender_cannot_be_made_a_favorite() {
+        let trust = warned_at_vendor();
+        let mut settings = Settings::default();
+        assert!(favorite_refusal(&settings, &trust, "x@vendor.example").is_some());
+        assert_eq!(
+            favorite_refusal(&settings, &trust, "y@vendor.example"),
+            None
+        );
+        settings.favor("other.example").unwrap();
+        assert_eq!(
+            favorite_refusal(&settings, &trust, "ana@other.example"),
+            Some("In Favorites by its domain")
+        );
+        settings.favor("ana@other.example").unwrap();
+        assert_eq!(
+            favorite_refusal(&settings, &trust, "ana@other.example"),
+            None
+        );
     }
 
     #[test]

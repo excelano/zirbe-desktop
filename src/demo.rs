@@ -919,7 +919,7 @@ impl MailSource for Demo {
             let _ = reply.send(Ok(newsletter()));
             return receiver;
         }
-        let sender = message.from.as_ref().map_or("", |from| from.display());
+        let sender = message.from.as_ref().map_or(String::new(), Person::display);
         let paragraphs: String = message
             .text
             .split("\n\n")
@@ -1025,8 +1025,8 @@ mod tests {
 
     fn judged() -> Vec<Conversation> {
         let demo = Demo::new();
-        let trust = Trust::new(&Settings::default(), &[]);
-        judge(&demo.conversations(), &trust, &demo.accounts())
+        let mut trust = Trust::new(&Settings::default(), &[]);
+        judge(&demo.conversations(), &mut trust, &demo.accounts())
     }
 
     fn warnings_of(judged: &[Conversation], key: &str) -> Vec<Warning> {

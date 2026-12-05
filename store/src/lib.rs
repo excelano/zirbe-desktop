@@ -169,11 +169,11 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio::sync::mpsc;
 
-pub use brands::{BRANDS, Brand};
-pub use broad::{Broad, FREE_MAIL, too_broad_sender, too_broad_site};
+pub use brands::BRANDS;
+pub use broad::{Broad, too_broad_sender, too_broad_site};
 pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
-pub use host::{address_domain, is_public_suffix, registrable, shown_address, shown_host};
+pub use host::{address_domain, registrable, shown_address, shown_host};
 pub use kinds::{Kind, is_audio, is_video};
 pub use model::{
     Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,
@@ -183,7 +183,7 @@ pub use model::{
 pub use presets::{Preset, for_address};
 pub use search::Query;
 pub use subject::normalize as subject_of;
-pub use warnings::{Judge, Targets, Warning, invisible, name_warnings, visible, warnings};
+pub use warnings::{Judge, Targets, Warning, name_warnings, visible, warnings};
 pub use zone::Moment;
 
 use base64::Engine;
@@ -1546,7 +1546,7 @@ impl<S: Server> Worker<S> {
                     sender: message
                         .from
                         .as_ref()
-                        .map_or("Someone".into(), |from| from.display().to_string()),
+                        .map_or("Someone".into(), Person::display),
                     address: message
                         .from
                         .as_ref()

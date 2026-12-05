@@ -83,7 +83,7 @@ pub fn row_title(conversation: &Conversation) -> String {
 pub fn members(conversation: &Conversation) -> String {
     match conversation.members.as_slice() {
         [] => "Only you".into(),
-        [one] => one.display().to_string(),
+        [one] => one.display(),
         many => many
             .iter()
             .map(Person::short)
