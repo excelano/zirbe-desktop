@@ -688,7 +688,10 @@ fn followable(href: &str) -> Option<String> {
     ["https:", "http:", "mailto:"]
         .iter()
         .any(|scheme| {
-            href.len() > scheme.len() && href[..scheme.len()].eq_ignore_ascii_case(scheme)
+            href.len() > scheme.len()
+                && href
+                    .get(..scheme.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
         })
         .then(|| href.to_string())
 }
@@ -1390,8 +1393,8 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Answers, Command, FLUID, Marks, PROBE, Page, Renderer, Sizing, data_url, fit, image_agent,
-        image_sources, remote,
+        Answers, Command, FLUID, Marks, PROBE, Page, Renderer, Sizing, data_url, fit, followable,
+        image_agent, image_sources, remote,
     };
     use blitz_dom::{BaseDocument, DocumentConfig, LocalName, NodeId, local_name};
     use blitz_html::HtmlDocument;
@@ -2036,6 +2039,30 @@ mod tests {
             "rgb(0, 0, 238)"
         );
         assert_eq!(page_text(document).trim(), "Write to us");
+    }
+
+    #[test]
+    fn a_link_whose_scheme_holds_a_wide_character_is_not_followed() {
+        for href in ["httpsé://x", "httpé://x", "mailtoé:x", "ht€ps://x", "é"] {
+            assert_eq!(followable(href), None, "{href}");
+        }
+        assert_eq!(
+            followable(" HTTPS://good.example ").as_deref(),
+            Some("HTTPS://good.example")
+        );
+        assert_eq!(followable("https:"), None);
+    }
+
+    #[test]
+    fn a_page_with_a_wide_character_in_a_links_scheme_is_drawn() {
+        let renderer = link_finder(
+            "<p style=\"margin:0;font-size:20px\"><a href=\"httpsé://x\">Odd</a> \
+             <a href=\"https://evil.example/\">Plain</a></p>",
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        assert!(page_text(document).contains("Odd"));
+        assert!(page_text(document).contains("Plain (evil.example)"));
+        assert_eq!(renderer.link_at(1.0, 10.0).map(|link| link.href), None);
     }
 
     fn rendered_height(html: String) -> u32 {
