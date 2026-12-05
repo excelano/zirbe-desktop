@@ -1295,28 +1295,21 @@ impl<S: Server> Worker<S> {
             .filter_map(|account| {
                 let data = self.data.get(&account.key())?;
                 let drafts = actions::role_folder(&data.folders, Role::Drafts);
-                let sent = actions::role_folder(&data.folders, Role::Sent);
+                let sent = data.sent_name();
                 let mut messages = data.messages();
                 let in_drafts = |message: &Message| drafts.as_ref() == Some(&message.mailbox);
-                let in_sent = |message: &Message| sent.as_ref() == Some(&message.mailbox);
-                let ids_held = |kept: &dyn Fn(&Message) -> bool| -> HashSet<String> {
-                    messages
-                        .iter()
-                        .filter(|message| kept(message))
-                        .filter_map(|message| message.message_id.clone())
-                        .collect()
-                };
-                let undrafted = ids_held(&|message| !in_drafts(message));
-                let sent_ids = ids_held(&in_sent);
+                let undrafted: HashSet<String> = messages
+                    .iter()
+                    .filter(|message| !in_drafts(message))
+                    .filter_map(|message| message.message_id.clone())
+                    .collect();
                 for message in &mut messages {
-                    let held_in = |ids: &HashSet<String>| {
-                        message
+                    message.in_drafts = in_drafts(message)
+                        && !message
                             .message_id
                             .as_ref()
-                            .is_some_and(|id| ids.contains(id))
-                    };
-                    message.in_drafts = in_drafts(message) && !held_in(&undrafted);
-                    message.in_sent = in_sent(message) || held_in(&sent_ids);
+                            .is_some_and(|id| undrafted.contains(id));
+                    message.in_sent = sent == Some(message.mailbox.as_str());
                 }
                 let mut found = thread::conversations(account, &data.started, messages);
                 for conversation in &mut found {

@@ -46,9 +46,11 @@ written with the names shown, never the names claimed.
 ## Sender warnings
 
 A message from the user is mail the user really sent: it is from one of the
-account's own addresses, and Zirbe holds a copy of it in the account's Sent
-folder. A message that only claims an own address in its From line, with no
-copy in Sent, is judged like anyone else's, wherever else it is filed.
+account's own addresses, and it is the copy held in the account's Sent folder.
+When copies of a message share a Message-ID and one of them is in Sent, that
+copy is the one shown and judged, so a message elsewhere cannot borrow the ID of
+one the user sent. A message that only claims an own address in its From line,
+outside Sent, is judged like anyone else's.
 
 A message from an address that is not a known sender, and not from the user, is
 checked for six warnings. A brand warning is given when the name the sender
@@ -77,8 +79,8 @@ A conversation is known when one of its own messages is from a known sender or
 from the user, and none of its own messages has a warning. The post that a
 private reply answers, shown at the top of its conversation, is not one of the
 conversation's own messages. Replying in an unknown conversation makes that
-conversation known unless one of its messages has a warning, and makes neither
-the sender nor the sender's next conversation known.
+conversation known unless one of its own messages has a warning, and makes
+neither the sender nor the sender's next conversation known.
 
 ## Sites
 

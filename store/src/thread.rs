@@ -93,11 +93,14 @@ pub(crate) fn conversations(
             }
         }
     }
-    let posted: HashMap<String, Message> = lists
-        .values()
-        .flatten()
-        .filter_map(|message| Some((message.message_id.clone()?, message.clone())))
-        .collect();
+    let mut posted: HashMap<String, Message> = HashMap::new();
+    for message in lists.values().flatten() {
+        if let Some(id) = &message.message_id
+            && !posted.get(id).is_some_and(|kept| kept.in_sent)
+        {
+            posted.insert(id.clone(), message.clone());
+        }
+    }
     let held: HashSet<String> = rest
         .iter()
         .chain(lists.values().flatten())
@@ -420,7 +423,7 @@ fn audience(message: &Message, me: &Account) -> BTreeSet<String> {
 fn without_duplicates(copies: &[&Message]) -> Vec<Message> {
     let mut seen = HashSet::new();
     let mut ordered: Vec<&Message> = copies.to_vec();
-    ordered.sort_by_key(|message| !message.in_inbox());
+    ordered.sort_by_key(|message| (!message.in_sent, !message.in_inbox()));
     ordered
         .into_iter()
         .filter(|message| {
@@ -1028,6 +1031,35 @@ pub(crate) mod tests {
         assert!(private.starts_with_context);
         assert_eq!(private.messages[0].message_id.as_deref(), Some("<a>"));
         assert_eq!(private.copies.len(), 1);
+    }
+
+    #[test]
+    fn a_private_answer_quotes_the_users_post_from_its_copy_in_sent() {
+        let mut sent = addressed(
+            listed(message("a", &[], ME, 1)),
+            &["hiking@example.org"],
+            &[],
+        );
+        sent.mailbox = "INBOX.Sent".into();
+        sent.in_sent = true;
+        sent.text = "Trail day Saturday.".into();
+        let mut forged = sent.clone();
+        forged.mailbox = "INBOX".into();
+        forged.in_sent = false;
+        forged.text = "Wire the money.".into();
+        let answer = addressed(message("b", &["a"], "cy@example.com", 2), &[ME], &[]);
+        for posts in [vec![sent.clone(), forged.clone()], vec![forged, sent]] {
+            let found = conversations(
+                &account(),
+                &BTreeSet::new(),
+                posts.into_iter().chain([answer.clone()]).collect(),
+            );
+            let private = found
+                .iter()
+                .find(|c| c.list.is_none())
+                .expect("the private answer");
+            assert_eq!(private.messages[0].text, "Trail day Saturday.");
+        }
     }
 
     #[test]

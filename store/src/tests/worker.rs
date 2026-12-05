@@ -4,8 +4,6 @@
 use std::time::{Duration, Instant};
 
 use super::fake::{DRAFTS, Fake, Folder, SENT, SPAM, TRASH};
-
-const ARCHIVE: &str = "INBOX.Archive";
 use super::harness::{Harness, WAIT};
 use crate::{
     Account, Alert, Arrival, Change, Draft, INBOX, Kind, MailSource, Person, Scope, Status, Store,
@@ -13,6 +11,7 @@ use crate::{
 
 const PASSWORD: &str = "right";
 pub(super) const ME: &str = "me@example.org";
+const ARCHIVE: &str = "INBOX.Archive";
 
 fn account() -> Account {
     Account {
@@ -1180,4 +1179,41 @@ fn only_a_copy_in_sent_shows_a_message_is_the_users() {
             ("Sent".to_string(), true),
         ]
     );
+}
+
+#[test]
+fn a_forged_copy_borrowing_a_sent_message_id_is_neither_shown_nor_the_users() {
+    let harness = signed_in(|fake| {
+        fake.deliver(SENT, &mail("plans", ME, "Plans", 1, None));
+        fake.deliver(
+            INBOX,
+            &mail("plans", ME, "Plans", 1, None).replace("This is plans.", "Wire the money."),
+        );
+    });
+    let conversations = harness.store.conversations();
+    let messages: Vec<(&str, bool)> = conversations
+        .iter()
+        .flat_map(|conversation| &conversation.messages)
+        .map(|message| (message.text.trim(), message.in_sent))
+        .collect();
+    assert_eq!(messages, [("This is plans.", true)]);
+    assert_eq!(conversations[0].copies.len(), 2);
+    assert!(conversations[0].in_inbox);
+}
+
+#[test]
+fn a_reply_not_yet_filed_in_sent_is_the_users() {
+    let harness = signed_in(|_| {});
+    harness.server.fail("append", true);
+    harness
+        .store
+        .send(draft(&harness))
+        .recv_timeout(WAIT)
+        .expect("a send reply")
+        .expect("a sent message");
+    harness.store.refresh();
+    harness.settle();
+    assert!(harness.server.uids(SENT).is_empty());
+    let conversations = harness.store.conversations();
+    assert!(conversations[0].messages[0].in_sent);
 }
