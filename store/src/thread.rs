@@ -5,10 +5,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::calendar;
 use crate::host::{address_domain, shown_host};
-use crate::links::brand_named;
 use crate::model::{Account, Alert, Conversation, Copy, Invite, List, Message, Method, Person};
 use crate::subject;
-use crate::warnings::{Warning, name_warnings};
+use crate::warnings::{Folded, Warning, brand_names, name_warnings};
 
 const ORPHAN_WINDOW_DAYS: i64 = 30;
 
@@ -272,17 +271,22 @@ fn list_title(list: &List, deciding: Option<&Message>, listed: &[&Message]) -> S
     else {
         return shown_host(&list.id);
     };
-    let brand_posted = brand_named(&list.name).is_some_and(|brand| {
-        listed.iter().any(|message| {
-            message
-                .from
-                .as_ref()
-                .is_some_and(|from| brand.owns(&address_domain(&from.address)))
-        })
-    });
+    let named = Folded::new(&list.name);
+    let sender_domain = address_domain(sender);
+    let brands_posted = brand_names()
+        .iter()
+        .filter(|(brand, _, name)| !brand.owns(&sender_domain) && named.names(name))
+        .all(|(brand, _, _)| {
+            listed.iter().any(|message| {
+                message
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| brand.owns(&address_domain(&from.address)))
+            })
+        });
     let claimed = name_warnings(&list.name, sender)
         .iter()
-        .any(|warning| !(brand_posted && matches!(warning, Warning::Brand { .. })));
+        .any(|warning| !(brands_posted && matches!(warning, Warning::Brand { .. })));
     if claimed {
         shown_host(&address_domain(sender))
     } else {
@@ -1177,6 +1181,41 @@ pub(crate) mod tests {
         );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "Outlook Users");
+    }
+
+    #[test]
+    fn a_list_naming_two_brands_keeps_its_name_only_once_both_posted_to_it() {
+        let poster = |id: &str, from: &str, minute: u32| {
+            posted(id, from, minute, "Microsoft PayPal", "deals.groups.example")
+        };
+        let one = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![
+                poster("a", "news@microsoft.com", 1),
+                poster("b", "ana@gmail.com", 2),
+            ],
+        );
+        assert_eq!(one[0].title, "gmail.com");
+        let both = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![
+                poster("a", "news@microsoft.com", 1),
+                poster("b", "service@paypal.com", 2),
+                poster("c", "ana@gmail.com", 3),
+            ],
+        );
+        assert_eq!(both[0].title, "Microsoft PayPal");
+        let own = conversations(
+            &account(),
+            &BTreeSet::new(),
+            vec![
+                poster("a", "news@microsoft.com", 1),
+                poster("b", "service@paypal.com", 2),
+            ],
+        );
+        assert_eq!(own[0].title, "Microsoft PayPal");
     }
 
     #[test]

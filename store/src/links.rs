@@ -320,7 +320,10 @@ fn wrapper(url: &Url) -> Option<Wrapper> {
     let host = normalized(url.host_str()?);
     if listed(&[SAFE_LINKS], &host) {
         Some(Wrapper::SafeLink)
-    } else if url.path() == "/url"
+    } else if url
+        .path()
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case("/url")
         && registrable(&host).is_some_and(|domain| domain.split('.').next() == Some("google"))
     {
         Some(Wrapper::Google)
@@ -734,6 +737,8 @@ mod tests {
             "https://google.com/url?q=https://evil.example/",
             "https://www.google.co.uk/url?q=https://evil.example/",
             "https://www.google.de/url?url=https://evil.example/",
+            "https://www.google.com/url/?q=https://evil.example/",
+            "https://www.google.com/URL?q=https://evil.example/",
         ] {
             let link = judge(href, "", &google, None, &t).unwrap();
             assert_eq!(link.host, "evil.example", "{href}");
