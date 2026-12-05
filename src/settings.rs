@@ -666,7 +666,7 @@ mod tests {
     #[test]
     fn a_stored_shared_host_approves_nothing() {
         let settings: Settings = serde_json::from_str(
-            r#"{"approved_sites": ["docs.google.com", "example.org", "github.io"]}"#,
+            r#"{"approved_sites": ["docs.google.com", "example.org", "github.io", "mailchi.mp"]}"#,
         )
         .unwrap();
         assert_eq!(

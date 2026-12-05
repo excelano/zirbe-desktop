@@ -171,8 +171,11 @@ An entry in Approved sites is a site's host. A site the user adds as a full link
 is kept as that link's host. An entry that is a public suffix, such as
 `github.io`, is refused when the user adds it, and so is a host where anyone can
 publish, such as a document-sharing service, a file host or a link shortener;
-those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A stored entry
-the rules refuse approves nothing, and People and Sites shows why under it.
+those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A
+click-tracking service is refused too, since it forwards to other sites and
+approving it would approve them all; those are the `CLICK_TRACKERS` table in
+`store/src/links.rs`. A stored entry the rules refuse approves nothing, and
+People and Sites shows why under it.
 
 ## Links
 
@@ -187,18 +190,20 @@ its host ends in a label of at least two letters or an `xn--` label, and
 surrounding parentheses and trailing punctuation are ignored. Text with a
 scheme other than `https` or `http`, or with a user name or password before
 its host, is never followed, and the link is judged as written. Redirects are
-followed at most five levels deep. A host is read without a trailing dot and
-ignoring case. A link that cannot be read as an address, or that names no
-host, is not judged.
+followed at most five levels deep; a link still wrapped after five is judged as
+the redirect it stops at, is never approved, and gets the unfollowed warning
+below. A host is read without a trailing dot and ignoring case. A link that
+cannot be read as an address, or that names no host, is not judged.
 
 A link's site is approved when its host matches an entry in Approved sites, as
 the entry itself or a subdomain of it, ignoring case, or when the host's
 registrable domain is the domain of a known sender that vouches for the
 message, unless that domain is a free mail service, a public suffix or a host
 where anyone can publish, from which anyone can write. A host where anyone can
-publish is never approved, whatever the lists hold.
+publish, or a click-tracking service, is never approved, whatever the lists
+hold.
 
-A link is checked for six warnings, about the host it leads to. A numeric
+A link is checked for seven warnings, about the host it leads to. A numeric
 address warning is given when the host is an IPv4 or IPv6 address. An
 international letters warning is given when any label of the host is written
 in its encoded `xn--` form; it shows both the name as it reads and as it is. A
@@ -213,13 +218,14 @@ click-tracking service, the warning says that where the link ends up is not
 known until it opens. The click-tracking services are the `CLICK_TRACKERS`
 table in `store/src/links.rs`, matched as the entry itself or a subdomain of
 it. A shared host warning is given when the host is one where anyone can
-publish.
+publish. An unfollowed warning is given when the link is still a redirect after
+the five levels Zirbe follows, since where it ends up is not known.
 
 Approving a link's site approves the registrable domain of its host, which on a
 platform that gives customers their own subdomains, such as `github.io`, is
 that customer's subdomain. It is not offered for a numeric address, a host
-where anyone can publish, a domain the rules refuse as too broad, or a link with
-any warning.
+where anyone can publish, a click-tracking service, a domain the rules refuse as
+too broad, or a link with any warning.
 
 ## How trust is granted
 

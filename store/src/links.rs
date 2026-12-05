@@ -66,14 +66,15 @@ pub struct Sites {
 
 impl Sites {
     pub fn approves(&self, host: &str) -> bool {
-        if is_shared_host(host) {
+        if is_shared_host(host) || is_click_tracker(host) {
             return false;
         }
         self.approved.iter().any(|entry| site_matches(entry, host))
             || self.vouched.as_deref().is_some_and(|vouched| {
-                too_broad_sender(vouched).is_none()
-                    && !is_shared_host(vouched)
-                    && registrable(host).as_deref() == Some(vouched)
+                let vouched = normalized(vouched);
+                too_broad_sender(&vouched).is_none()
+                    && !is_shared_host(&vouched)
+                    && registrable(host) == Some(vouched)
             })
     }
 }
@@ -86,6 +87,7 @@ pub enum LinkWarning {
     LookAlike { like: String },
     OutsideBrand { brand: String, tracking: bool },
     Shared,
+    Unfollowed,
 }
 
 impl LinkWarning {
@@ -118,6 +120,7 @@ impl LinkWarning {
             LinkWarning::Shared => {
                 format!("Anyone can publish on {shown}, so who wrote this page is unknown.")
             }
+            LinkWarning::Unfollowed => "This link passes through more redirects than Zirbe follows, so where it ends up isn't known.".into(),
         }
     }
 }
@@ -147,9 +150,10 @@ pub fn judge(
     targets: &Targets,
 ) -> Option<Link> {
     let (linked, shown) = resolved(href, text)?;
-    let written = shown.as_ref().and(linked.host_str()).map(str::to_string);
+    let written = shown.as_ref().and(linked.host_str()).map(normalized);
+    let unfollowed = shown.is_none() && wrapped(&linked).is_some();
     let to = shown.unwrap_or(linked);
-    let host = to.host_str()?.trim_end_matches('.').to_lowercase();
+    let host = normalized(to.host_str()?);
     let numeric = matches!(to.host(), Some(Host::Ipv4(_) | Host::Ipv6(_)));
     let tracking = is_click_tracker(&host);
     let site = registrable(&host).unwrap_or_else(|| host.clone());
@@ -188,12 +192,18 @@ pub fn judge(
     if is_shared_host(&host) {
         warnings.push(LinkWarning::Shared);
     }
-    let approve =
-        (!numeric && warnings.is_empty() && too_broad_site(&site).is_none()).then_some(site);
+    if unfollowed {
+        warnings.push(LinkWarning::Unfollowed);
+    }
+    let approve = (!numeric
+        && warnings.is_empty()
+        && too_broad_site(&host).is_none()
+        && too_broad_site(&site).is_none())
+    .then_some(site);
     let address = to.to_string();
     let cleaned = Some(String::from(untracked(&to))).filter(|cleaned| *cleaned != address);
     Some(Link {
-        approved: sites.approves(&host),
+        approved: !unfollowed && sites.approves(&host),
         address,
         host,
         written,
@@ -212,6 +222,10 @@ pub fn brand_named(claimed: &str) -> Option<&'static Brand> {
     BRANDS
         .iter()
         .find(|brand| brand.names.iter().any(|name| holds_word(claimed, name)))
+}
+
+fn normalized(host: &str) -> String {
+    host.trim_end_matches('.').to_lowercase()
 }
 
 fn resolved(href: &str, text: &str) -> Option<(Url, Option<Url>)> {
@@ -573,6 +587,91 @@ mod tests {
         let link = plain("https://evil.example/x", "(paypal.com)");
         assert_eq!(link.host, "paypal.com");
         assert_eq!(link.written.as_deref(), Some("evil.example"));
+    }
+
+    fn nested(levels: usize, wrap: fn(&str) -> String) -> String {
+        (0..levels).fold("https://evil.example/login".to_string(), |inner, _| {
+            wrap(&inner)
+        })
+    }
+
+    fn google(inner: &str) -> String {
+        format!(
+            "https://www.google.com/url?q={}",
+            url::form_urlencoded::byte_serialize(inner.as_bytes()).collect::<String>()
+        )
+    }
+
+    fn safelink(inner: &str) -> String {
+        format!(
+            "https://nam02.safelinks.protection.outlook.com/?url={}&data=x",
+            url::form_urlencoded::byte_serialize(inner.as_bytes()).collect::<String>()
+        )
+    }
+
+    #[test]
+    fn a_link_still_wrapped_past_the_cap_is_never_approved() {
+        let t = Targets::default();
+        for (href, sites) in [
+            (nested(6, google), sites(&["google.com"], None)),
+            (nested(6, google), sites(&[], Some("google.com"))),
+            (nested(6, safelink), sites(&["outlook.com"], None)),
+        ] {
+            let link = judge(&href, "", &sites, None, &t).unwrap();
+            assert!(!link.approved, "{}", link.host);
+            assert_eq!(link.approve, None);
+            assert_eq!(link.warnings, [LinkWarning::Unfollowed]);
+        }
+        let followed = judge(
+            &nested(5, google),
+            "",
+            &sites(&["google.com"], None),
+            None,
+            &t,
+        )
+        .unwrap();
+        assert_eq!(followed.host, "evil.example");
+        assert!(!followed.warnings.contains(&LinkWarning::Unfollowed));
+        assert_eq!(
+            LinkWarning::Unfollowed.text("www.google.com"),
+            "This link passes through more redirects than Zirbe follows, so where it ends up isn't known."
+        );
+    }
+
+    #[test]
+    fn a_click_tracker_is_never_approved() {
+        let t = Targets::default();
+        assert!(!sites(&["sendgrid.net"], None).approves("u1.ct.sendgrid.net"));
+        assert!(!sites(&["iterable.com"], None).approves("links.iterable.com"));
+        assert!(!sites(&[], Some("sendgrid.net")).approves("u1.ct.sendgrid.net"));
+        let tracked = judge(
+            "https://links.iterable.com/a",
+            "",
+            &Sites::default(),
+            None,
+            &t,
+        )
+        .unwrap();
+        assert_eq!(tracked.approve, None);
+        assert_eq!(
+            judge(
+                "https://u1.ct.sendgrid.net/a",
+                "",
+                &Sites::default(),
+                None,
+                &t
+            )
+            .unwrap()
+            .approve,
+            None
+        );
+    }
+
+    #[test]
+    fn the_written_host_and_the_vouched_domain_are_read_without_a_dot_or_case() {
+        let link = plain("https://Evil.Example./x", "www.paypal.com");
+        assert_eq!(link.written.as_deref(), Some("evil.example"));
+        assert!(sites(&[], Some("Amazon.com.")).approves("www.amazon.com"));
     }
 
     #[test]

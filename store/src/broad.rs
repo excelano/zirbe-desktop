@@ -2,6 +2,7 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use crate::host::is_public_suffix;
+use crate::links::is_click_tracker;
 
 pub const FREE_MAIL: &[&str] = &[
     "gmail.com",
@@ -83,6 +84,7 @@ pub enum Broad {
     PublicSuffix,
     FreeMail,
     SharedHost,
+    Forwarder,
 }
 
 impl Broad {
@@ -93,6 +95,9 @@ impl Broad {
                 "That would trust everyone with a free mail account; add the address instead."
             }
             Broad::SharedHost => "Anyone can publish there, so it can't be approved.",
+            Broad::Forwarder => {
+                "It forwards to other sites, so approving it would approve them all."
+            }
         }
     }
 }
@@ -112,6 +117,8 @@ pub fn too_broad_sender(entry: &str) -> Option<Broad> {
 pub fn too_broad_site(host: &str) -> Option<Broad> {
     if is_shared_host(host) {
         Some(Broad::SharedHost)
+    } else if is_click_tracker(host) {
+        Some(Broad::Forwarder)
     } else if is_public_suffix(host) {
         Some(Broad::PublicSuffix)
     } else {
@@ -207,6 +214,16 @@ mod tests {
     #[test]
     fn a_shared_host_that_is_also_a_public_suffix_is_refused_as_shared() {
         assert_eq!(too_broad_site("s3.amazonaws.com"), Some(Broad::SharedHost));
+    }
+
+    #[test]
+    fn a_click_tracker_is_refused_as_a_forwarder() {
+        assert_eq!(too_broad_site("sendgrid.net"), Some(Broad::Forwarder));
+        assert_eq!(too_broad_site("links.iterable.com"), Some(Broad::Forwarder));
+        assert_eq!(
+            Broad::Forwarder.reason(),
+            "It forwards to other sites, so approving it would approve them all."
+        );
     }
 
     #[test]
