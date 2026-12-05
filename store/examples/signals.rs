@@ -8,12 +8,13 @@ use zirbe_store::{Account, BRANDS, Judge, Message, Warning, registrable};
 
 const USAGE: &str =
     "usage: signals --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]";
-const KINDS: [&str; 5] = [
+const KINDS: [&str; 6] = [
     "Brand",
     "Invisible",
     "Address in name",
     "Fake reply",
     "Look-alike",
+    "Mixed script",
 ];
 const EXAMPLES: usize = 10;
 
@@ -191,5 +192,6 @@ fn kind(warning: &Warning) -> usize {
         Warning::AddressInName { .. } => 2,
         Warning::FakeReply => 3,
         Warning::LookAlike { .. } => 4,
+        Warning::MixedScript { .. } => 5,
     }
 }

@@ -41,6 +41,7 @@ pub enum Warning {
     AddressInName { domain: String },
     FakeReply,
     LookAlike { domain: String, like: String },
+    MixedScript { domain: String },
 }
 
 impl Warning {
@@ -62,6 +63,10 @@ impl Warning {
                 "Writes from {}, which looks like {}.",
                 shown_host(domain),
                 shown_host(like)
+            ),
+            Warning::MixedScript { domain } => format!(
+                "Writes from {}, whose name mixes alphabets.",
+                shown_host(domain)
             ),
         }
     }
@@ -108,9 +113,12 @@ pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -
     }
     if let Some(like) = look_alike(&domain, judge.targets) {
         found.push(Warning::LookAlike {
-            domain,
+            domain: domain.clone(),
             like: like.to_string(),
         });
+    }
+    if mixed_script(&domain) {
+        found.push(Warning::MixedScript { domain });
     }
     found
 }
@@ -217,16 +225,19 @@ fn look_alike<'a>(domain: &str, targets: &'a [String]) -> Option<&'a str> {
         })
         .collect();
     let shown = unicode(domain);
-    let resembles = peers.iter().find(|(target, target_label)| {
-        let both_long = label.chars().count() >= SHORTEST_EDITED
-            && target_label.chars().count() >= SHORTEST_EDITED;
-        (both_long && one_edit(&label, target_label))
-            || skeleton(&shown).eq(skeleton(&unicode(target)))
-    });
-    let mixed = !label.as_str().is_single_script();
-    resembles
-        .or(peers.first().filter(|_| mixed))
+    peers
+        .iter()
+        .find(|(target, target_label)| {
+            let both_long = label.chars().count() >= SHORTEST_EDITED
+                && target_label.chars().count() >= SHORTEST_EDITED;
+            (both_long && one_edit(&label, target_label))
+                || skeleton(&shown).eq(skeleton(&unicode(target)))
+        })
         .map(|(target, _)| *target)
+}
+
+fn mixed_script(domain: &str) -> bool {
+    split_domain(domain).is_some_and(|(label, _)| !label.as_str().is_single_script())
 }
 
 fn split_domain(domain: &str) -> Option<(String, String)> {
@@ -535,12 +546,34 @@ mod tests {
     fn a_confusable_or_mixed_script_domain_looks_like_its_target() {
         assert_eq!(
             judge_one(from("Billing", "billing@xn--pple-43d.com")),
-            [look_alike("xn--pple-43d.com", "apple.com")]
+            [
+                look_alike("xn--pple-43d.com", "apple.com"),
+                mixed_script("xn--pple-43d.com")
+            ]
         );
         assert_eq!(
             judge_one(from("Billing", "billing@rnicrosoft.com")),
             [look_alike("rnicrosoft.com", "microsoft.com")]
         );
+    }
+
+    fn mixed_script(domain: &str) -> Warning {
+        Warning::MixedScript {
+            domain: domain.into(),
+        }
+    }
+
+    #[test]
+    fn a_domain_that_mixes_alphabets_unlike_any_target_is_only_mixed_script() {
+        assert_eq!(
+            judge_one(from("Ana", "ana@xn--ktzen-4ve.com")),
+            [mixed_script("xn--ktzen-4ve.com")]
+        );
+        assert_eq!(
+            judge_one(from("Ana", "ana@k\u{0430}tzen.com")),
+            [mixed_script("xn--ktzen-4ve.com")]
+        );
+        assert!(judge_one(from("Anna", "anna@xn--bcher-kva.de")).is_empty());
     }
 
     #[test]
@@ -566,6 +599,10 @@ mod tests {
         assert_eq!(
             look_alike("xn--pple-43d.com", "apple.com").text(),
             "Writes from xn--pple-43d.com, which looks like apple.com."
+        );
+        assert_eq!(
+            mixed_script("xn--ktzen-4ve.com").text(),
+            "Writes from xn--ktzen-4ve.com, whose name mixes alphabets."
         );
     }
 
