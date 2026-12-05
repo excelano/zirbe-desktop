@@ -247,8 +247,9 @@ attachment are not attachments for this purpose, since they come with ordinary
 mail. Every message has at least one kind, because Anything else catches what
 the others do not.
 
-For each kind the user chooses who may notify: Everyone, Favorites or Nobody.
-Favorites is one list of addresses and domains. An address matches itself,
+For each kind the user chooses who may notify: Everyone, Known senders, Favorites
+or Nobody, each narrower than the one before. A known sender is one in Known
+senders or Favorites, or in the address book, as `TRUST.md` defines. Favorites is one list of addresses and domains. An address matches itself,
 ignoring case, and a domain matches itself and its subdomains; an entry typed
 with a leading `@` is a domain. Each
 conversation is set to Default, Always notify or Mute.
@@ -257,7 +258,9 @@ For one arriving message, the decision runs in this order. If new mail
 notifications are off, it does not notify. If its conversation is set to Mute,
 it does not notify, and if set to Always notify, it does. Otherwise it notifies
 when any of its kinds allows its sender, where Everyone allows every sender,
-Favorites allows a sender on the Favorites list, and Nobody allows none.
+Known senders allows a known sender, Favorites allows a sender on the Favorites
+list, and Nobody allows none. A message with no sender address is allowed only
+by Everyone.
 
 Every kind starts at Everyone, Favorites starts empty, and every conversation
 starts at Default, so out of the box every message notifies. When several

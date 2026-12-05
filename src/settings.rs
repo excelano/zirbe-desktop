@@ -12,6 +12,7 @@ use crate::paths;
 pub enum Who {
     #[default]
     Everyone,
+    Known,
     Favorites,
     Nobody,
 }
@@ -20,6 +21,7 @@ impl Who {
     pub fn label(self) -> &'static str {
         match self {
             Who::Everyone => "Everyone",
+            Who::Known => "Known senders",
             Who::Favorites => "Favorites",
             Who::Nobody => "Nobody",
         }
@@ -190,12 +192,19 @@ impl Settings {
         }
     }
 
-    pub fn notifies(&self, kinds: &[Kind], address: Option<&str>, alert: Alert) -> bool {
+    pub fn notifies(
+        &self,
+        kinds: &[Kind],
+        address: Option<&str>,
+        alert: Alert,
+        known: bool,
+    ) -> bool {
         match alert {
             Alert::Mute => false,
             Alert::Always => true,
             Alert::Default => kinds.iter().any(|&kind| match self.who(kind) {
                 Who::Everyone => true,
+                Who::Known => known,
                 Who::Favorites => address.is_some_and(|address| self.is_favorite(address)),
                 Who::Nobody => false,
             }),
@@ -344,7 +353,7 @@ mod tests {
     fn defaults_notify_for_everything() {
         let settings = Settings::default();
         for kind in Kind::ALL {
-            assert!(settings.notifies(&[kind], None, Alert::Default));
+            assert!(settings.notifies(&[kind], None, Alert::Default, false));
         }
     }
 
@@ -359,17 +368,54 @@ mod tests {
             .insert(Kind::FormattedText, Who::Favorites);
         settings.favor("family.example");
         let text = [Kind::PlainText];
-        assert!(settings.notifies(&text, Some("mom@family.example"), Alert::Default));
-        assert!(!settings.notifies(&text, Some("boss@work.example"), Alert::Default));
+        assert!(settings.notifies(&text, Some("mom@family.example"), Alert::Default, false));
+        assert!(!settings.notifies(&text, Some("boss@work.example"), Alert::Default, false));
         let with_audio = [Kind::PlainText, Kind::Audio];
-        assert!(settings.notifies(&with_audio, Some("boss@work.example"), Alert::Default));
+        assert!(settings.notifies(
+            &with_audio,
+            Some("boss@work.example"),
+            Alert::Default,
+            false
+        ));
+    }
+
+    #[test]
+    fn known_senders_notify_for_known_addresses_only() {
+        let mut settings = Settings::default();
+        settings.set_who(Kind::PlainText, Who::Known);
+        assert!(settings.notifies(
+            &[Kind::PlainText],
+            Some("a@x.example"),
+            Alert::Default,
+            true
+        ));
+        assert!(!settings.notifies(
+            &[Kind::PlainText],
+            Some("b@x.example"),
+            Alert::Default,
+            false
+        ));
+    }
+
+    #[test]
+    fn an_old_file_naming_favorites_still_reads_as_favorites() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"notify_kinds":{"PlainText":"Favorites","Audio":"Nobody"}}"#)
+                .unwrap();
+        assert_eq!(settings.who(Kind::PlainText), Who::Favorites);
+        assert_eq!(settings.who(Kind::Audio), Who::Nobody);
     }
 
     #[test]
     fn mute_beats_a_favorite() {
         let mut settings = Settings::default();
         settings.favor("mom@family.example");
-        assert!(!settings.notifies(&[Kind::PlainText], Some("mom@family.example"), Alert::Mute));
+        assert!(!settings.notifies(
+            &[Kind::PlainText],
+            Some("mom@family.example"),
+            Alert::Mute,
+            false
+        ));
     }
 
     #[test]
@@ -378,8 +424,8 @@ mod tests {
         for kind in Kind::ALL {
             settings.notify_kinds.insert(kind, Who::Nobody);
         }
-        assert!(!settings.notifies(&[Kind::PlainText], None, Alert::Default));
-        assert!(settings.notifies(&[Kind::PlainText], None, Alert::Always));
+        assert!(!settings.notifies(&[Kind::PlainText], None, Alert::Default, false));
+        assert!(settings.notifies(&[Kind::PlainText], None, Alert::Always, false));
     }
 
     #[test]
@@ -389,7 +435,7 @@ mod tests {
             .notify_kinds
             .insert(Kind::PlainText, Who::Favorites);
         settings.favor("family.example");
-        assert!(!settings.notifies(&[Kind::PlainText], None, Alert::Default));
+        assert!(!settings.notifies(&[Kind::PlainText], None, Alert::Default, false));
     }
 
     #[test]

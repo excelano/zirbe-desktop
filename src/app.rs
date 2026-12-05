@@ -1086,6 +1086,7 @@ impl App {
     fn news(&mut self, ctx: &egui::Context) {
         let arrivals = self.source.mail().arrivals();
         let conversations = self.conversations();
+        let trust = self.trust();
         let arrivals: Vec<Arrival> = arrivals
             .into_iter()
             .filter(|arrival| {
@@ -1093,14 +1094,17 @@ impl App {
                     &arrival.kinds,
                     arrival.address.as_deref(),
                     alert_for(&conversations, arrival),
+                    arrival
+                        .address
+                        .as_deref()
+                        .is_some_and(|address| trust.knows(address)),
                 )
             })
             .collect();
-        let judged = self.judged();
         let arrivals: Vec<Arrival> = arrivals
             .into_iter()
             .map(|arrival| Arrival {
-                sender: trust::sender_of(&arrival, &judged.trust),
+                sender: trust::sender_of(&arrival, &trust),
                 ..arrival
             })
             .collect();
@@ -1114,6 +1118,7 @@ impl App {
                 &self.source.mail().accounts(),
                 &conversations,
                 &self.settings,
+                &trust,
             )
         } else {
             0
@@ -3727,7 +3732,9 @@ impl App {
                                 .selected_text(who.label())
                                 .width(90.0)
                                 .show_ui(ui, |ui| {
-                                    for choice in [Who::Everyone, Who::Favorites, Who::Nobody] {
+                                    for choice in
+                                        [Who::Everyone, Who::Known, Who::Favorites, Who::Nobody]
+                                    {
                                         ui.selectable_value(&mut who, choice, choice.label());
                                     }
                                 });
@@ -3998,7 +4005,12 @@ fn alert_menu(ui: &mut Ui, alert: Alert) -> Option<Change> {
     chosen
 }
 
-fn badged(accounts: &[Account], conversations: &[Conversation], settings: &Settings) -> u32 {
+fn badged(
+    accounts: &[Account],
+    conversations: &[Conversation],
+    settings: &Settings,
+    trust: &Trust,
+) -> u32 {
     let mut count = 0;
     for conversation in conversations {
         let account = accounts
@@ -4016,7 +4028,14 @@ fn badged(accounts: &[Account], conversations: &[Conversation], settings: &Setti
                 && !message.seen
                 && message.reaction.as_deref() != Some("")
                 && !mine
-                && settings.notifies(&message.kinds, address.as_deref(), conversation.alert)
+                && settings.notifies(
+                    &message.kinds,
+                    address.as_deref(),
+                    conversation.alert,
+                    address
+                        .as_deref()
+                        .is_some_and(|address| trust.knows(address)),
+                )
             {
                 count += 1;
             }
@@ -4080,6 +4099,7 @@ mod tests {
     use crate::palette;
     use crate::settings::{HtmlOpens, Settings, Who};
     use crate::system::Clock;
+    use crate::trust::Trust;
     use crate::web_bubble::{Shown, WebBubble};
     use std::cell::RefCell;
 
@@ -4227,7 +4247,15 @@ mod tests {
                 Alert::Always,
             ),
         ];
-        assert_eq!(badged(&me(), &conversations, &settings), 2);
+        assert_eq!(
+            badged(
+                &me(),
+                &conversations,
+                &settings,
+                &Trust::new(&settings, &[])
+            ),
+            2
+        );
     }
 
     #[test]
@@ -4240,7 +4268,39 @@ mod tests {
             Alert::Default,
         );
         conversation.starts_with_context = true;
-        assert_eq!(badged(&me(), &[conversation], &Settings::default()), 1);
+        let settings = Settings::default();
+        assert_eq!(
+            badged(
+                &me(),
+                &[conversation],
+                &settings,
+                &Trust::new(&settings, &[])
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn badge_counts_only_known_senders_when_a_kind_is_limited_to_them() {
+        let mut settings = Settings::default();
+        settings.set_who(Kind::PlainText, Who::Known);
+        settings.know("a@x.example").unwrap();
+        let conversation = holding(
+            vec![
+                unread("a@x.example", &[Kind::PlainText]),
+                unread("b@x.example", &[Kind::PlainText]),
+            ],
+            Alert::Default,
+        );
+        assert_eq!(
+            badged(
+                &me(),
+                &[conversation],
+                &settings,
+                &Trust::new(&settings, &[])
+            ),
+            1
+        );
     }
 
     #[test]
