@@ -201,10 +201,11 @@ fn list_conversation(
     let held: Vec<&Message> = copies.iter().collect();
     let mut thread = without_duplicates(&held);
     thread.sort_by_key(|message| message.date);
-    let list = thread
+    let list = held
         .iter()
-        .rev()
-        .find_map(|message| message.mailing_list.clone())
+        .filter(|message| message.mailing_list.is_some())
+        .max_by_key(|message| message.date)
+        .and_then(|message| message.mailing_list.clone())
         .unwrap_or_else(|| List {
             id: id.to_string(),
             name: id.to_string(),
@@ -1010,6 +1011,27 @@ pub(crate) mod tests {
                 .members
                 .iter()
                 .any(|member| member.is("hiking@example.org"))
+        );
+    }
+
+    #[test]
+    fn a_list_keeps_its_name_when_the_users_sent_copy_is_the_one_shown() {
+        let mut sent = addressed(message("a", &[], ME, 1), &["hiking@example.org"], &[]);
+        sent.mailbox = "INBOX.Sent".into();
+        sent.in_sent = true;
+        let delivered = listed(sent.clone());
+        let delivered = Message {
+            mailbox: "INBOX".into(),
+            in_sent: false,
+            ..delivered
+        };
+        let found = conversations(&account(), &BTreeSet::new(), vec![sent, delivered]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].messages[0].in_sent);
+        assert_eq!(found[0].title, "Hiking Club");
+        assert_eq!(
+            found[0].list.as_ref().and_then(|list| list.post.as_deref()),
+            Some("hiking@example.org")
         );
     }
 
