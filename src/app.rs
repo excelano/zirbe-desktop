@@ -2916,12 +2916,9 @@ impl App {
         let Some(reading) = &mut self.reading else {
             return;
         };
-        if marks != reading.marks {
-            reading.marks = marks;
-            reading
-                .shown
-                .redraw(reading.images, &reading.marks, ui.ctx());
-        }
+        reading
+            .shown
+            .remark(reading.images, &mut reading.marks, marks, ui.ctx());
         reading.shown.poll(reading.images, &reading.marks, ui.ctx());
         let mut close = false;
         let mut toggle = false;

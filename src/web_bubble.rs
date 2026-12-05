@@ -39,6 +39,13 @@ impl Shown {
             **page = Page::new(html.clone(), images, marks.clone(), ctx.clone());
         }
     }
+
+    pub fn remark(&mut self, images: bool, held: &mut Marks, marks: Marks, ctx: &egui::Context) {
+        if marks != *held {
+            *held = marks;
+            self.redraw(images, held, ctx);
+        }
+    }
 }
 
 pub enum Event {
@@ -106,10 +113,7 @@ impl WebBubble {
     }
 
     pub fn mark(&mut self, marks: Marks, ctx: &egui::Context) {
-        if marks != self.marks {
-            self.marks = marks;
-            self.shown.redraw(self.images, &self.marks, ctx);
-        }
+        self.shown.remark(self.images, &mut self.marks, marks, ctx);
     }
 
     pub fn width(&self, room: f32) -> f32 {
