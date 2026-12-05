@@ -70,6 +70,8 @@ pub struct Settings {
     pub show_all_senders: bool,
     pub trusted_images: Vec<String>,
     pub undo_seconds: u8,
+    #[serde(skip)]
+    pub ephemeral: bool,
 }
 
 impl Default for Settings {
@@ -86,11 +88,19 @@ impl Default for Settings {
             show_all_senders: false,
             trusted_images: Vec::new(),
             undo_seconds: 0,
+            ephemeral: false,
         }
     }
 }
 
 impl Settings {
+    pub fn ephemeral() -> Settings {
+        Settings {
+            ephemeral: true,
+            ..Settings::default()
+        }
+    }
+
     pub fn images_for(&self, sender: Option<&str>) -> bool {
         self.load_images || sender.is_some_and(|sender| self.trusts(sender))
     }
@@ -235,6 +245,9 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        if self.ephemeral {
+            return;
+        }
         let dir = paths::config_dir();
         if std::fs::create_dir_all(&dir).is_ok()
             && let Ok(text) = serde_json::to_string_pretty(self)

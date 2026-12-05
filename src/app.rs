@@ -438,6 +438,10 @@ pub struct App {
 
 impl App {
     pub fn new(source: Source, palette: Palette, clock: Clock, instance: Option<Instance>) -> App {
+        let settings = match source {
+            Source::Demo(_) => crate::demo::settings(),
+            Source::Live(_) => Settings::load(),
+        };
         App {
             source,
             judged: None,
@@ -454,7 +458,7 @@ impl App {
             failures: HashMap::new(),
             pane: Pane::Conversation,
             scope: Scope::AllInboxes,
-            settings: Settings::load(),
+            settings,
             settings_open: false,
             people: PeopleAndSites::default(),
             people_open: false,
