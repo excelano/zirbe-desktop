@@ -44,10 +44,45 @@ pub const FREE_MAIL: &[&str] = &[
     "earthlink.net",
 ];
 
+pub const SHARED_HOSTS: &[&str] = &[
+    "docs.google.com",
+    "drive.google.com",
+    "sites.google.com",
+    "forms.gle",
+    "storage.googleapis.com",
+    "firebasestorage.googleapis.com",
+    "forms.office.com",
+    "onedrive.live.com",
+    "1drv.ms",
+    "sharepoint.com",
+    "s3.amazonaws.com",
+    "dropbox.com",
+    "dl.dropboxusercontent.com",
+    "box.com",
+    "wetransfer.com",
+    "we.tl",
+    "canva.com",
+    "notion.site",
+    "ipfs.io",
+    "raw.githubusercontent.com",
+    "gist.github.com",
+    "bit.ly",
+    "t.co",
+    "tinyurl.com",
+    "ow.ly",
+    "is.gd",
+    "buff.ly",
+    "rebrand.ly",
+    "lnkd.in",
+    "cutt.ly",
+    "shorturl.at",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Broad {
     PublicSuffix,
     FreeMail,
+    SharedHost,
 }
 
 impl Broad {
@@ -57,6 +92,7 @@ impl Broad {
             Broad::FreeMail => {
                 "That would trust everyone with a free mail account; add the address instead."
             }
+            Broad::SharedHost => "Anyone can publish there, so it can't be approved.",
         }
     }
 }
@@ -74,7 +110,23 @@ pub fn too_broad_sender(entry: &str) -> Option<Broad> {
 }
 
 pub fn too_broad_site(host: &str) -> Option<Broad> {
-    is_public_suffix(host).then_some(Broad::PublicSuffix)
+    if is_shared_host(host) {
+        Some(Broad::SharedHost)
+    } else if is_public_suffix(host) {
+        Some(Broad::PublicSuffix)
+    } else {
+        None
+    }
+}
+
+pub fn is_shared_host(host: &str) -> bool {
+    SHARED_HOSTS.iter().any(|shared| site_matches(shared, host))
+}
+
+pub fn site_matches(entry: &str, host: &str) -> bool {
+    let entry = entry.to_lowercase();
+    let host = host.to_lowercase();
+    host == entry || host.ends_with(&format!(".{entry}"))
 }
 
 #[cfg(test)]
@@ -120,5 +172,34 @@ mod tests {
         assert_eq!(too_broad_site("github.io"), Some(Broad::PublicSuffix));
         assert_eq!(too_broad_site("alice.github.io"), None);
         assert_eq!(too_broad_site("gmail.com"), None);
+    }
+
+    #[test]
+    fn a_host_where_anyone_can_publish_is_shared() {
+        for host in [
+            "docs.google.com",
+            "drive.google.com",
+            "forms.office.com",
+            "s3.amazonaws.com",
+            "bit.ly",
+            "t.co",
+            "tinyurl.com",
+            "dl.dropboxusercontent.com",
+        ] {
+            assert!(is_shared_host(host), "{host}");
+            assert_eq!(too_broad_site(host), Some(Broad::SharedHost), "{host}");
+        }
+        assert!(is_shared_host("Docs.Google.com"));
+        assert!(is_shared_host("bucket.s3.amazonaws.com"));
+        assert!(!is_shared_host("www.google.com"));
+        assert!(!is_shared_host("example.com"));
+    }
+
+    #[test]
+    fn an_entry_matches_itself_and_its_subdomains() {
+        assert!(site_matches("example.com", "example.com"));
+        assert!(site_matches("example.com", "www.Example.com"));
+        assert!(!site_matches("example.com", "badexample.com"));
+        assert!(!site_matches("www.example.com", "example.com"));
     }
 }

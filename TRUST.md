@@ -169,8 +169,10 @@ sender panel, which adds a warned sender after the user confirms.
 
 An entry in Approved sites is a site's host. A site the user adds as a full link
 is kept as that link's host. An entry that is a public suffix, such as
-`github.io`, is refused when the user adds it, and one already stored is
-ignored.
+`github.io`, is refused when the user adds it, and so is a host where anyone can
+publish, such as a document-sharing service, a file host or a link shortener;
+those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A stored entry
+the rules refuse approves nothing.
 
 ## How trust is granted
 

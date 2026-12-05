@@ -170,7 +170,9 @@ use chrono::Utc;
 use tokio::sync::mpsc;
 
 pub use brands::BRANDS;
-pub use broad::{Broad, too_broad_sender, too_broad_site};
+pub use broad::{
+    Broad, SHARED_HOSTS, is_shared_host, site_matches, too_broad_sender, too_broad_site,
+};
 pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
 pub use host::{address_domain, registrable, shown_address, shown_host};

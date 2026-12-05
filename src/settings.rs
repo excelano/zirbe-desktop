@@ -180,6 +180,13 @@ impl Settings {
         Ok(())
     }
 
+    pub fn approved_entries(&self) -> impl Iterator<Item = &str> {
+        self.approved_sites
+            .iter()
+            .map(String::as_str)
+            .filter(|entry| too_broad_site(entry).is_none())
+    }
+
     pub fn disapprove(&mut self, site: &str) {
         let site = site.trim().to_lowercase();
         self.approved_sites.retain(|approved| *approved != site);
@@ -654,5 +661,27 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"favorites": ["family.example"]}"#).unwrap();
         assert!(old.known_senders.is_empty());
         assert!(old.approved_sites.is_empty());
+    }
+
+    #[test]
+    fn a_stored_shared_host_approves_nothing() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"approved_sites": ["docs.google.com", "example.org", "github.io"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            settings.approved_entries().collect::<Vec<_>>(),
+            ["example.org"]
+        );
+    }
+
+    #[test]
+    fn a_shared_host_is_refused_when_approved() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.approve("https://docs.google.com/forms/x"),
+            Err(Broad::SharedHost)
+        );
+        assert!(settings.approved_sites.is_empty());
     }
 }
