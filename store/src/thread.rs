@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::calendar;
 use crate::model::{Account, Alert, Conversation, Copy, Invite, List, Message, Method, Person};
 use crate::subject;
+use crate::warnings::name_warnings;
 
 const ORPHAN_WINDOW_DAYS: i64 = 30;
 
@@ -228,7 +229,11 @@ fn list_conversation(
     if let Some(post) = &list.post {
         found.members.retain(|member| !member.is(post));
     }
-    found.title = list.name.clone();
+    found.title = if name_warnings(&list.name, &list.id).is_empty() {
+        list.name.clone()
+    } else {
+        list.id.clone()
+    };
     found.list = Some(list);
     found.flagged = held.iter().any(|message| message.flagged);
     found.copies = held.into_iter().map(Copy::of).collect();
@@ -1012,6 +1017,18 @@ pub(crate) mod tests {
                 .iter()
                 .any(|member| member.is("hiking@example.org"))
         );
+    }
+
+    #[test]
+    fn a_list_calling_itself_a_brand_is_titled_by_its_id() {
+        let mut message = message("a", &[], "alerts@evil.example", 1);
+        message.mailing_list = Some(List {
+            id: "alerts.evil.example".into(),
+            name: "DocuSign".into(),
+            post: None,
+        });
+        let found = conversations(&account(), &BTreeSet::new(), vec![message]);
+        assert_eq!(found[0].title, "alerts.evil.example");
     }
 
     #[test]

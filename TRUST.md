@@ -97,8 +97,13 @@ character written out and judged as written, never with the character dropped,
 so `pay<U+200B>pal.com` is not `paypal.com`.
 
 A brand warning is given when the name the sender claims holds the name of a
-brand as a whole word, ignoring case, and the sender's domain is neither one of
-that brand's domains nor a subdomain of one. The brands, their names and their
+brand as a whole word, and the sender's domain is neither one of that brand's
+domains nor a subdomain of one. A name holds a brand's name when the two match
+after both are folded: compatibility forms are normalized (NFKC, so full-width
+letters become plain ones), format characters are dropped, case is ignored, and
+each word is compared by its confusable skeleton (Unicode TR39), so `PayPal`
+written with a Cyrillic `а` or with a zero-width joiner inside still names
+PayPal. The brands, their names and their
 domains are listed in `store/src/brands.rs`, and no brand's domains include a
 free mail service.
 
@@ -125,8 +130,9 @@ first labels have at least five characters, or when the two domains have the
 same confusable skeleton (Unicode TR39), at any length. Two free mail domains
 are never compared with each other.
 
-A mixed script warning is given when the first label of the sender's domain,
-read as Unicode, mixes alphabets.
+A mixed script warning is given when the local part of the sender's address
+mixes alphabets, or when the first label of the sender's domain, read as
+Unicode, does.
 
 A warning is shown as a banner above its message in the reading pane, and as a
 mark before its conversation's title in the list. Warnings follow the lists and
@@ -239,7 +245,7 @@ WordPress warning is given when a segment of the path, ignoring case, is
 phishing page. A look-alike warning is given when the host's registrable domain
 imitates a domain the sender look-alike warning compares against, by the same
 rules. An outside brand warning is given when the name the message's sender
-claims holds a brand's name as a whole word, ignoring case, and the host is
+claims holds a brand's name, by the brand warning's rule, and the host is
 neither one of that brand's domains nor a subdomain of one; when the host is a
 click-tracking service, the warning says that where the link ends up is not
 known until it opens. The click-tracking services are the `CLICK_TRACKERS`

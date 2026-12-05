@@ -61,7 +61,10 @@ its list, one per list and account, whatever its threading headers say. So does
 a message without one that is addressed, in `To` or `Cc`, to the list's posting
 address from `List-Post` (RFC 2369), which is how the user's own posts join. The
 conversation's title is the list's name from the `List-Id` phrase, or its
-identifier when the phrase is empty, read from the newest of its messages that
+identifier when the phrase is empty or would draw a warning as a sender's name
+from the identifier's domain (it names a brand that domain is not one of, holds
+format characters, or holds an address at another domain, as `TRUST.md`
+defines), read from the newest of its messages that
 has `List-Id` in any copy held, so a post the user sent keeps the list's name
 when its Sent copy, which has no `List-Id`, is the copy shown. Its members are
 everyone on `From`, `To` and `Cc` across its messages, the posting address and

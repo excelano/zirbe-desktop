@@ -5,11 +5,12 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use unicode_normalization::UnicodeNormalization;
 use unicode_security::{MixedScript, skeleton};
 
 use crate::brands::BRANDS;
 use crate::broad::FREE_MAIL;
-use crate::host::{address_domain, host_of, registrable, shown_host};
+use crate::host::{address_domain, host_of, registrable, shown_address, shown_host};
 use crate::model::{Conversation, Message};
 use crate::subject::is_reply;
 
@@ -43,7 +44,7 @@ pub enum Warning {
     AddressInName { domain: String },
     FakeReply,
     LookAlike { domain: String, like: String },
-    MixedScript { domain: String },
+    MixedScript { from: String },
 }
 
 impl Warning {
@@ -66,9 +67,9 @@ impl Warning {
                 shown_host(domain),
                 shown_host(like)
             ),
-            Warning::MixedScript { domain } => format!(
+            Warning::MixedScript { from } => format!(
                 "Writes from {}, whose name mixes alphabets.",
-                shown_host(domain)
+                shown_address(from)
             ),
         }
     }
@@ -209,10 +210,8 @@ fn message_warnings(
             like: like.clone(),
         });
     }
-    if sender.mixed_script {
-        found.push(Warning::MixedScript {
-            domain: domain.clone(),
-        });
+    if let Some(from) = mixed_script_sender(&from.address, &sender) {
+        found.push(Warning::MixedScript { from });
     }
     found
 }
@@ -267,6 +266,7 @@ fn is_format(c: char) -> bool {
 }
 
 fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
+    let claimed = folded(claimed);
     BRANDS
         .iter()
         .filter(|brand| {
@@ -276,10 +276,23 @@ fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
                 .any(|own| domain == *own || domain.ends_with(&format!(".{own}")))
         })
         .flat_map(|brand| brand.names.iter().copied())
-        .find(|name| holds_word(claimed, name))
+        .find(|name| names(&claimed, name))
 }
 
-pub(crate) fn holds_word(text: &str, word: &str) -> bool {
+pub(crate) fn folded(text: &str) -> String {
+    let text: String = text.nfkc().filter(|c| !is_format(*c)).collect();
+    text.to_lowercase()
+        .split_whitespace()
+        .map(|word| skeleton(word).collect::<String>().to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn names(folded_claim: &str, brand_name: &str) -> bool {
+    holds_word(folded_claim, &folded(brand_name))
+}
+
+fn holds_word(text: &str, word: &str) -> bool {
     let text = text.to_lowercase();
     let word = word.to_lowercase();
     let part_of_word = char::is_alphanumeric;
@@ -345,6 +358,17 @@ fn look_alike<'a>(domain: &str, targets: &'a Targets) -> Option<&'a str> {
             (long && target.long && one_edit(label, &target.label)) || target.skeleton == shape
         })
         .map(|target| target.domain.as_str())
+}
+
+fn mixed_script_sender(address: &str, sender: &Domain) -> Option<String> {
+    let local = address.rsplit_once('@').map_or("", |(local, _)| local);
+    if !local.is_single_script() {
+        Some(address.to_string())
+    } else if sender.mixed_script {
+        Some(sender.registrable.clone())
+    } else {
+        None
+    }
 }
 
 fn mixed_script(domain: &str) -> bool {
@@ -499,6 +523,32 @@ mod tests {
             judge_one(from("PayPal&Co", "co@example.com")),
             [brand("PayPal", "example.com")]
         );
+    }
+
+    #[test]
+    fn a_brand_name_in_look_alike_letters_is_still_the_brand() {
+        for name in [
+            "P\u{0430}yPal",
+            "\u{FF30}\u{FF41}\u{FF59}\u{FF30}\u{FF41}\u{FF4C}",
+            "Pay\u{200D}Pal",
+        ] {
+            let found = judge_one(from(name, "billing@evil.example"));
+            assert!(
+                found.contains(&brand("PayPal", "evil.example")),
+                "{name}: {found:?}"
+            );
+        }
+        assert!(judge_one(from("Paypal Holdings", "news@paypal.com")).is_empty());
+    }
+
+    #[test]
+    fn a_local_part_in_mixed_alphabets_is_warned() {
+        assert_eq!(
+            judge_one(from("Joe", "j\u{043E}e@example.com")),
+            [mixed_script("j\u{043E}e@example.com")]
+        );
+        assert!(judge_one(from("Joe", "joe@example.com")).is_empty());
+        assert!(judge_one(from("Иван", "\u{0438}\u{0432}\u{0430}\u{043D}@example.com")).is_empty());
     }
 
     #[test]
@@ -718,7 +768,7 @@ mod tests {
 
     fn mixed_script(domain: &str) -> Warning {
         Warning::MixedScript {
-            domain: domain.into(),
+            from: domain.into(),
         }
     }
 

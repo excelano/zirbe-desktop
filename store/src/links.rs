@@ -6,7 +6,7 @@ use url::{Host, Url};
 use crate::brands::{BRANDS, Brand};
 use crate::broad::{is_shared_host, listed, site_matches, too_broad_sender, too_broad_site};
 use crate::host::{registrable, shown_host};
-use crate::warnings::{Targets, holds_word, visible};
+use crate::warnings::{Targets, folded, names, visible};
 
 const TRACKING_PARAMETERS: &[&str] = &[
     "fbclid",
@@ -224,9 +224,10 @@ pub fn is_click_tracker(host: &str) -> bool {
 }
 
 pub fn brand_named(claimed: &str) -> Option<&'static Brand> {
+    let claimed = folded(claimed);
     BRANDS
         .iter()
-        .find(|brand| brand.names.iter().any(|name| holds_word(claimed, name)))
+        .find(|brand| brand.names.iter().any(|name| names(&claimed, name)))
 }
 
 fn normalized(host: &str) -> String {
