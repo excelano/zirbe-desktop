@@ -1,8 +1,8 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use unicode_script::{Script, UnicodeScript};
 use unicode_security::MixedScript;
+use unicode_security::mixed_script::AugmentedScriptSet;
 
 use crate::warnings::{invisible, is_format, visible, written_out};
 
@@ -28,29 +28,34 @@ fn shown_local(local: &str) -> String {
     if local.is_single_script() {
         return visible(local);
     }
-    let main = main_script(local);
+    let main = main_scripts(local);
     written_out(local, |c| {
-        is_format(c) || script_of(c).is_some_and(|script| script != main)
+        is_format(c) || scripts_of(c).is_some_and(|scripts| !shared(scripts, main))
     })
 }
 
-fn main_script(text: &str) -> Script {
-    let mut counts: Vec<(Script, usize)> = Vec::new();
-    for script in text.chars().filter_map(script_of) {
-        match counts.iter_mut().find(|(seen, _)| *seen == script) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((script, 1)),
-        }
-    }
-    counts
+fn main_scripts(text: &str) -> AugmentedScriptSet {
+    let letters: Vec<AugmentedScriptSet> = text.chars().filter_map(scripts_of).collect();
+    letters
         .iter()
         .rev()
-        .max_by_key(|(_, count)| *count)
-        .map_or(Script::Unknown, |(script, _)| *script)
+        .max_by_key(|scripts| {
+            letters
+                .iter()
+                .filter(|other| shared(**scripts, **other))
+                .count()
+        })
+        .copied()
+        .unwrap_or_default()
 }
 
-fn script_of(c: char) -> Option<Script> {
-    Some(c.script()).filter(|script| !matches!(script, Script::Common | Script::Inherited))
+fn scripts_of(c: char) -> Option<AugmentedScriptSet> {
+    Some(AugmentedScriptSet::for_char(c)).filter(|scripts| !scripts.is_all())
+}
+
+fn shared(mut scripts: AugmentedScriptSet, other: AugmentedScriptSet) -> bool {
+    scripts.intersect_with(other);
+    !scripts.is_empty()
 }
 
 pub fn registrable(host: &str) -> Option<String> {
@@ -118,6 +123,10 @@ mod tests {
         assert_eq!(
             shown_address("joe.smith@example.com"),
             "joe.smith@example.com"
+        );
+        assert_eq!(
+            shown_address("\u{5C71}\u{7530}\u{305F}\u{308D}\u{3046}jo@example.com"),
+            "\u{5C71}\u{7530}\u{305F}\u{308D}\u{3046}<U+006A><U+006F>@example.com"
         );
     }
 

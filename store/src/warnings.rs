@@ -4,11 +4,12 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_security::{MixedScript, skeleton};
 
-use crate::brands::BRANDS;
+use crate::brands::{BRANDS, Brand};
 use crate::broad::FREE_MAIL;
 use crate::host::{address_domain, host_of, registrable, shown_address, shown_host};
 use crate::model::{Conversation, Message};
@@ -270,39 +271,67 @@ pub(crate) fn is_format(c: char) -> bool {
 }
 
 fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
-    let claimed = folded(claimed);
-    BRANDS
+    let claimed = Folded::new(claimed);
+    brand_names()
         .iter()
-        .filter(|brand| {
+        .filter(|(brand, _, _)| {
             !brand
                 .domains
                 .iter()
                 .any(|own| domain == *own || domain.ends_with(&format!(".{own}")))
         })
-        .flat_map(|brand| brand.names.iter().copied())
-        .find(|name| names(&claimed, name))
+        .find(|(_, _, name)| claimed.names(name))
+        .map(|(_, name, _)| *name)
 }
 
-pub(crate) fn folded(text: &str) -> String {
-    let text: String = text.nfkc().filter(|c| !is_format(*c)).collect();
-    text.split_whitespace()
-        .map(|word| {
-            let lower = skeleton(word).collect::<String>().to_lowercase();
-            skeleton(&lower).collect::<String>().to_lowercase()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+pub(crate) fn brand_names() -> &'static [(&'static Brand, &'static str, Folded)] {
+    static NAMES: OnceLock<Vec<(&'static Brand, &'static str, Folded)>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        BRANDS
+            .iter()
+            .flat_map(|brand| {
+                brand
+                    .names
+                    .iter()
+                    .map(move |name| (brand, *name, Folded::new(name)))
+            })
+            .collect()
+    })
 }
 
-pub(crate) fn names(folded_claim: &str, brand_name: &str) -> bool {
-    holds_word(folded_claim, &folded(brand_name))
+pub(crate) struct Folded {
+    by_shape: String,
+    by_letter: String,
+}
+
+impl Folded {
+    pub(crate) fn new(text: &str) -> Folded {
+        let text: String = text.nfkc().filter(|c| !is_format(*c)).collect();
+        let fold = |each: &dyn Fn(&str) -> String| {
+            text.split_whitespace()
+                .map(each)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        Folded {
+            by_shape: fold(&|word| skeleton(word).collect::<String>().to_lowercase()),
+            by_letter: fold(&|word| {
+                skeleton(&word.to_lowercase())
+                    .collect::<String>()
+                    .to_lowercase()
+            }),
+        }
+    }
+
+    pub(crate) fn names(&self, brand_name: &Folded) -> bool {
+        holds_word(&self.by_shape, &brand_name.by_shape)
+            || holds_word(&self.by_letter, &brand_name.by_letter)
+    }
 }
 
 fn holds_word(text: &str, word: &str) -> bool {
-    let text = text.to_lowercase();
-    let word = word.to_lowercase();
     let part_of_word = char::is_alphanumeric;
-    text.match_indices(&word).any(|(at, _)| {
+    text.match_indices(word).any(|(at, _)| {
         !text[..at].chars().next_back().is_some_and(part_of_word)
             && !text[at + word.len()..]
                 .chars()
@@ -547,6 +576,25 @@ mod tests {
             );
         }
         assert!(judge_one(from("Paypal Holdings", "news@paypal.com")).is_empty());
+    }
+
+    #[test]
+    fn a_brand_name_matches_in_any_case() {
+        for (name, named) in [
+            ("NETFLIX", "Netflix"),
+            ("COINBASE", "Coinbase"),
+            ("irs", "IRS"),
+            ("PAYPAI", "PayPal"),
+            ("AMAZON", "Amazon"),
+        ] {
+            assert_eq!(
+                judge_one(from(name, "billing@evil.example")),
+                [brand(named, "evil.example")],
+                "{name}"
+            );
+        }
+        assert!(judge_one(from("Paypal Holdings", "news@paypal.com")).is_empty());
+        assert!(judge_one(from("Modern Times", "news@evil.example")).is_empty());
     }
 
     #[test]

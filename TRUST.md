@@ -48,8 +48,10 @@ written out as their code points, and a domain whose labels mix alphabets is
 shown in its encoded `xn--` form; any other domain is shown readable. When the
 part of an address before the `@` mixes alphabets, each letter outside the
 alphabet most of its letters are in (on a tie, the alphabet of its first letter)
-is written out as its code point the same
-way, so `jоe` with a Cyrillic `о` is shown `j<U+043E>e`. Search
+is written out as its code point the same way, so `jоe` with a Cyrillic `о` is
+shown `j<U+043E>e`. Alphabets are counted as Unicode's augmented script sets
+(TR39), so Han with Hiragana and Katakana is one alphabet, as Japanese is
+written, and so are Han with Hangul and Han with Bopomofo. Search
 finds a sender by the name it claims as well as by the name shown and its
 address. Recipients of a reply are written with the names shown, never the names
 claimed.
@@ -105,10 +107,12 @@ brand as a whole word, and the sender's domain is neither one of that brand's
 domains nor a subdomain of one. A name holds a brand's name when the two match
 after both are folded: compatibility forms are normalized (NFKC, so full-width
 letters become plain ones), format characters are dropped, and each word is
-compared by its confusable skeleton (Unicode TR39), taken before case is
-ignored and again after, so `PayPal` written with a Cyrillic `а`, with a
-zero-width joiner inside or as `PAYPAI` still names PayPal. The brands, their names and their
-domains are listed in `store/src/brands.rs`, and no brand's domains include a
+compared by its confusable skeleton (Unicode TR39), case ignored. Each word is
+folded two ways, by taking its skeleton and then ignoring case, and by ignoring
+case and then taking its skeleton, and a match by either counts, so `PayPal`
+written with a Cyrillic `а`, with a zero-width joiner inside or as `PAYPAI`
+still names PayPal, and `NETFLIX` names Netflix. The brands, their names and
+their domains are listed in `store/src/brands.rs`, and no brand's domains include a
 free mail service.
 
 An invisible characters warning is given when the claimed name or the address
@@ -137,6 +141,11 @@ are never compared with each other.
 A mixed script warning is given when the local part of the sender's address
 mixes alphabets, or when the first label of the sender's domain, read as
 Unicode, does.
+
+A mailing list's name is a claim as well. When the name a list gives itself
+would draw a brand, invisible characters or address in the name warning as the
+name of the sender of the list's newest message, the list's conversation is
+titled by that sender's domain instead, as `CONVERSATIONS.md` states.
 
 A warning is shown as a banner above its message in the reading pane, and as a
 mark before its conversation's title in the list. Warnings follow the lists and

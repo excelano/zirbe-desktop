@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::calendar;
+use crate::host::{address_domain, shown_host};
 use crate::model::{Account, Alert, Conversation, Copy, Invite, List, Message, Method, Person};
 use crate::subject;
 use crate::warnings::name_warnings;
@@ -202,10 +203,14 @@ fn list_conversation(
     let held: Vec<&Message> = copies.iter().collect();
     let mut thread = without_duplicates(&held);
     thread.sort_by_key(|message| message.date);
-    let list = held
+    let newest = held
         .iter()
         .filter(|message| message.mailing_list.is_some())
-        .max_by_key(|message| message.date)
+        .max_by_key(|message| message.date);
+    let sender = newest
+        .and_then(|message| message.from.as_ref())
+        .map(|from| from.address.as_str());
+    let list = newest
         .and_then(|message| message.mailing_list.clone())
         .unwrap_or_else(|| List {
             id: id.to_string(),
@@ -229,15 +234,21 @@ fn list_conversation(
     if let Some(post) = &list.post {
         found.members.retain(|member| !member.is(post));
     }
-    found.title = if name_warnings(&list.name, &list.id).is_empty() {
-        list.name.clone()
-    } else {
-        list.id.clone()
-    };
+    found.title = list_title(&list, sender);
     found.list = Some(list);
     found.flagged = held.iter().any(|message| message.flagged);
     found.copies = held.into_iter().map(Copy::of).collect();
     found
+}
+
+fn list_title(list: &List, sender: Option<&str>) -> String {
+    match sender {
+        Some(sender) if !name_warnings(&list.name, sender).is_empty() => {
+            shown_host(&address_domain(sender))
+        }
+        _ if list.name == list.id => shown_host(&list.id),
+        _ => list.name.clone(),
+    }
 }
 
 fn threads(
@@ -1019,16 +1030,52 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn a_list_calling_itself_a_brand_is_titled_by_its_id() {
-        let mut message = message("a", &[], "alerts@evil.example", 1);
+    fn list_title(from: &str, name: &str, id: &str) -> String {
+        let mut message = message("a", &[], from, 1);
         message.mailing_list = Some(List {
-            id: "alerts.evil.example".into(),
-            name: "DocuSign".into(),
+            id: id.into(),
+            name: name.into(),
             post: None,
         });
-        let found = conversations(&account(), &BTreeSet::new(), vec![message]);
-        assert_eq!(found[0].title, "alerts.evil.example");
+        conversations(&account(), &BTreeSet::new(), vec![message])
+            .remove(0)
+            .title
+    }
+
+    #[test]
+    fn a_list_calling_itself_a_brand_is_titled_by_its_sender_s_domain() {
+        assert_eq!(
+            list_title(
+                "alerts@mail.evil.example",
+                "DocuSign",
+                "alerts.evil.example"
+            ),
+            "evil.example"
+        );
+        assert_eq!(
+            list_title("alerts@evil.example", "DocuSign", "docusign.com"),
+            "evil.example"
+        );
+        assert_eq!(
+            list_title("alerts@xn--bcher-kva.example", "DocuSign", "docusign.com"),
+            "b\u{FC}cher.example"
+        );
+        assert_eq!(
+            list_title("news@docusign.com", "DocuSign", "news.docusign.com"),
+            "DocuSign"
+        );
+    }
+
+    #[test]
+    fn a_list_without_a_name_is_titled_by_its_id_shown_readable() {
+        assert_eq!(
+            list_title(
+                "news@xn--bcher-kva.example",
+                "news.xn--bcher-kva.example",
+                "news.xn--bcher-kva.example"
+            ),
+            "news.b\u{FC}cher.example"
+        );
     }
 
     #[test]
