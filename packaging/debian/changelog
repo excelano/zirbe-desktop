@@ -1,3 +1,37 @@
+zirbe (0.25.0) unstable; urgency=medium
+
+  * A hidden character in a domain is shown and judged, never dropped
+  * Trusting a sender with warnings anywhere always asks, and every address shows its hidden characters
+  * A list keeps its name when your own post is the copy shown
+  * The list says why it is empty when a filter hides known senders
+  * The list keeps senders you know apart from everyone else
+  * A message only claiming your address no longer previews as yours in the list
+  * Notifications can be limited to known senders
+  * The sender panel always weighs the sender's own warnings before overruling them
+  * Overruling a warning always asks first, for the sender it names
+  * The sender panel lists its warnings and never offers a name that is itself the warning
+  * Hover over a sender to see the name it gives and accept it, or add the sender to Known senders
+  * Hidden characters in an address show, a maximized message keeps its warning, and only mail you really sent sits on your side
+  * Every message shows the address it came from, with a warning when the sender is faking who it is
+  * A message counts as yours only from its copy in Sent, and that copy is the one shown
+  * Only a copy in your Sent folder shows a message is really yours
+  * Only mail you really sent makes a conversation known, and a reply's quoted context never does
+  * Warnings and known conversations follow your lists at once, without waiting for a sync
+  * Look-alike checks compare each sender against targets prepared once
+  * A sender domain that mixes alphabets gets its own warning instead of naming an unrelated look-alike
+  * Zirbe recognizes a sender whose domain imitates one you know
+  * Sender warnings ignore stray punctuation, your own mail and consumer mailboxes at internet providers
+  * A fake reply is one written to you directly under a reply subject, and Amazon's other stores count as Amazon
+  * Zirbe recognizes senders that fake a brand, hide invisible characters, put another address in their name or pose as a reply
+  * Search finds a sender by the name it gives, though the list shows its address
+  * Senders appear by their address until you accept a name or have them in your address book
+  * People and Sites keeps text it cannot add in the field again
+  * People and Sites refuses entries that would trust a whole free mail service or public suffix
+  * A look-alike site typed or received in Unicode is shown in its real encoding
+  * Sites with letters beyond English show readably, and look-alike mixtures show their real encoding
+
+ -- David M. Anderson <david.anderson@excelano.com>  Fri, 04 Dec 2026 20:48:04 -0600
+
 zirbe (0.24.0) unstable; urgency=medium
 
   * People and Sites keeps every site as its plain host and leaves text it cannot add for correcting
