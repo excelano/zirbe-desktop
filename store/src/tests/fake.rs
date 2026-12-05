@@ -35,7 +35,7 @@ pub(crate) struct Folder {
 }
 
 impl Folder {
-    fn new(role: Option<Role>) -> Folder {
+    pub(crate) fn new(role: Option<Role>) -> Folder {
         Folder {
             role,
             validity: 1,

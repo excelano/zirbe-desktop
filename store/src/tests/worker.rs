@@ -3,7 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use super::fake::{DRAFTS, Fake, SENT, SPAM, TRASH};
+use super::fake::{DRAFTS, Fake, Folder, SENT, SPAM, TRASH};
+
+const ARCHIVE: &str = "INBOX.Archive";
 use super::harness::{Harness, WAIT};
 use crate::{
     Account, Alert, Arrival, Change, Draft, INBOX, Kind, MailSource, Person, Scope, Status, Store,
@@ -1143,27 +1145,35 @@ fn a_reading_connection_closes_after_sitting_idle() {
 }
 
 #[test]
-fn only_a_copy_outside_the_inbox_and_drafts_files_a_message() {
+fn only_a_copy_in_sent_shows_a_message_is_the_users() {
     let harness = signed_in(|fake| {
+        fake.state()
+            .folders
+            .insert(ARCHIVE.into(), Folder::new(None));
         fake.deliver(INBOX, &mail("forged", ME, "Forged", 1, None));
-        fake.deliver(INBOX, &mail("copied", ME, "Copied", 2, None));
-        fake.deliver(SENT, &mail("copied", ME, "Copied", 2, None));
-        fake.deliver(SENT, &mail("sent", ME, "Sent", 3, None));
-        fake.deliver(DRAFTS, &mail("draft", ME, "Draft", 4, None));
+        fake.deliver(INBOX, &mail("archived", ME, "Archived", 2, None));
+        fake.deliver(ARCHIVE, &mail("archived", ME, "Archived", 2, None));
+        fake.deliver(INBOX, &mail("copied", ME, "Copied", 3, None));
+        fake.deliver(SENT, &mail("copied", ME, "Copied", 3, None));
+        fake.deliver(SENT, &mail("sent", ME, "Sent", 4, None));
+        fake.deliver(DRAFTS, &mail("draft", ME, "Draft", 5, None));
     });
-    harness.store.open(&harness.folder(DRAFTS));
-    harness.settle();
-    let mut filed: Vec<(String, bool)> = harness
+    for folder in [DRAFTS, ARCHIVE] {
+        harness.store.open(&harness.folder(folder));
+        harness.settle();
+    }
+    let mut sent: Vec<(String, bool)> = harness
         .store
         .conversations()
         .iter()
         .flat_map(|conversation| &conversation.messages)
-        .map(|message| (message.subject.clone(), message.filed))
+        .map(|message| (message.subject.clone(), message.in_sent))
         .collect();
-    filed.sort();
+    sent.sort();
     assert_eq!(
-        filed,
+        sent,
         [
+            ("Archived".to_string(), false),
             ("Copied".to_string(), true),
             ("Draft".to_string(), false),
             ("Forged".to_string(), false),

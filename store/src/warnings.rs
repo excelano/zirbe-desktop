@@ -409,7 +409,7 @@ mod tests {
                 .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string()))
                 .chain(["example.org", "gmail.com", "mel.org", "bücher.de"].map(String::from)),
         );
-        let mine = |message: &Message| message.filed;
+        let mine = |message: &Message| message.in_sent;
         let judge = Judge::new(&known, &own, &mine, &written_to, &targets);
         let at = conversation
             .messages
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn a_reply_is_not_fake_when_the_user_wrote_in_the_conversation() {
         let mut mine = message("a", &[], ME, 1);
-        mine.filed = true;
+        mine.in_sent = true;
         mine.to = vec![Person {
             name: None,
             address: "sam@example.com".into(),
@@ -586,12 +586,12 @@ mod tests {
     fn the_users_own_mail_raises_no_warning() {
         let mut mine = from("DocuSign\u{200B} ana@example.net", ME);
         mine.subject = "Re: Lunch".into();
-        mine.filed = true;
+        mine.in_sent = true;
         assert!(judge_one(mine).is_empty());
     }
 
     #[test]
-    fn mail_from_the_users_address_that_the_user_did_not_file_is_judged() {
+    fn mail_from_the_users_address_without_a_copy_in_sent_is_judged() {
         assert_eq!(
             judge_one(from("DocuSign", ME)),
             [brand("DocuSign", "example.org")]

@@ -105,7 +105,7 @@ pub fn judge(
 ) -> Vec<Conversation> {
     let own = |address: &str| accounts.iter().any(|account| account.owns(address));
     let mine = |message: &Message| {
-        message.filed && message.from.as_ref().is_some_and(|from| own(&from.address))
+        message.in_sent && message.from.as_ref().is_some_and(|from| own(&from.address))
     };
     let known = |address: &str| trust.knows(address);
     let written_to = written_to(conversations, &mine);
@@ -241,7 +241,7 @@ mod tests {
             waiting: false,
             card: None,
             in_drafts: false,
-            filed: false,
+            in_sent: false,
             warnings: Vec::new(),
             first_from: false,
             kinds: Vec::new(),
@@ -465,7 +465,7 @@ mod tests {
     fn sent(to: &str, subject: &str, days_ago: i64) -> Message {
         let mut post = message(person(None, "me@example.com"), vec![person(None, to)]);
         post.mailbox = "Sent".into();
-        post.filed = true;
+        post.in_sent = true;
         post.subject = subject.into();
         post.date = Utc::now() - Duration::days(days_ago);
         post
@@ -628,13 +628,13 @@ mod tests {
         assert!(!judged[0].known);
     }
 
-    fn forged_then_replied(filed: bool) -> Vec<Conversation> {
+    fn forged_then_replied(in_sent: bool) -> Vec<Conversation> {
         let mut forged = message(
             person(Some("DocuSign"), "me@example.com"),
             vec![person(None, "cy@stranger.example")],
         );
         forged.subject = "Please sign".into();
-        forged.filed = filed;
+        forged.in_sent = in_sent;
         vec![
             conversation(forged),
             keyed(
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn mail_from_the_users_address_filed_outside_the_inbox_is_the_users() {
+    fn mail_from_the_users_address_with_a_copy_in_sent_is_the_users() {
         let trust = Trust::new(&Settings::default(), &[]);
         let judged = judge(&forged_then_replied(true), &trust, &accounts());
         assert!(judged[0].known);

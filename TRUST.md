@@ -46,9 +46,9 @@ written with the names shown, never the names claimed.
 ## Sender warnings
 
 A message from the user is mail the user really sent: it is from one of the
-account's own addresses, and Zirbe holds a copy of it filed outside the inbox
-and Drafts, such as the one in Sent. A message that only claims an own address
-in its From line, held in the inbox alone, is judged like anyone else's.
+account's own addresses, and Zirbe holds a copy of it in the account's Sent
+folder. A message that only claims an own address in its From line, with no
+copy in Sent, is judged like anyone else's, wherever else it is filed.
 
 A message from an address that is not a known sender, and not from the user, is
 checked for six warnings. A brand warning is given when the name the sender

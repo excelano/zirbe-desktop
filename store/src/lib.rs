@@ -1295,11 +1295,10 @@ impl<S: Server> Worker<S> {
             .filter_map(|account| {
                 let data = self.data.get(&account.key())?;
                 let drafts = actions::role_folder(&data.folders, Role::Drafts);
+                let sent = actions::role_folder(&data.folders, Role::Sent);
                 let mut messages = data.messages();
                 let in_drafts = |message: &Message| drafts.as_ref() == Some(&message.mailbox);
-                let outside_inbox_and_drafts = |message: &Message| {
-                    !in_drafts(message) && !message.mailbox.eq_ignore_ascii_case(INBOX)
-                };
+                let in_sent = |message: &Message| sent.as_ref() == Some(&message.mailbox);
                 let ids_held = |kept: &dyn Fn(&Message) -> bool| -> HashSet<String> {
                     messages
                         .iter()
@@ -1308,7 +1307,7 @@ impl<S: Server> Worker<S> {
                         .collect()
                 };
                 let undrafted = ids_held(&|message| !in_drafts(message));
-                let filed = ids_held(&outside_inbox_and_drafts);
+                let sent_ids = ids_held(&in_sent);
                 for message in &mut messages {
                     let held_in = |ids: &HashSet<String>| {
                         message
@@ -1317,7 +1316,7 @@ impl<S: Server> Worker<S> {
                             .is_some_and(|id| ids.contains(id))
                     };
                     message.in_drafts = in_drafts(message) && !held_in(&undrafted);
-                    message.filed = outside_inbox_and_drafts(message) || held_in(&filed);
+                    message.in_sent = in_sent(message) || held_in(&sent_ids);
                 }
                 let mut found = thread::conversations(account, &data.started, messages);
                 for conversation in &mut found {
