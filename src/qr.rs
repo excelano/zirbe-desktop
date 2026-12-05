@@ -12,18 +12,15 @@ const PIXEL_CAP: u64 = 40_000_000;
 pub const TOO_LARGE: &str = "The picture is too large to show.";
 
 pub fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let reader = || {
-        ImageReader::new(Cursor::new(bytes))
-            .with_guessed_format()
-            .map_err(|error| error.to_string())
-    };
-    let (width, height) = reader()?
+    let format = image::guess_format(bytes).map_err(|error| error.to_string())?;
+    let reader = || ImageReader::with_format(Cursor::new(bytes), format);
+    let (width, height) = reader()
         .into_dimensions()
         .map_err(|error| error.to_string())?;
     if !scannable(width, height) {
         return Err(TOO_LARGE.to_string());
     }
-    reader()?.decode().map_err(|error| error.to_string())
+    reader().decode().map_err(|error| error.to_string())
 }
 
 pub fn links(bytes: &[u8]) -> Vec<String> {

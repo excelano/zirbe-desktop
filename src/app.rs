@@ -336,16 +336,30 @@ type ThumbJob = (
     std::sync::mpsc::Sender<Result<Decoded, String>>,
 );
 
-#[derive(Default)]
-struct Thumbnailer(std::cell::OnceCell<std::sync::mpsc::Sender<ThumbJob>>);
+struct Thumbnailer {
+    work: fn(&[u8], bool) -> Result<Decoded, String>,
+    jobs: std::cell::OnceCell<std::sync::mpsc::Sender<ThumbJob>>,
+}
+
+impl Default for Thumbnailer {
+    fn default() -> Thumbnailer {
+        Thumbnailer {
+            work: thumbnail,
+            jobs: std::cell::OnceCell::new(),
+        }
+    }
+}
 
 impl Thumbnailer {
     fn decode(&self, bytes: Vec<u8>, scan: bool) -> Reply<Decoded> {
-        let jobs = self.0.get_or_init(|| {
+        let work = self.work;
+        let jobs = self.jobs.get_or_init(|| {
             let (jobs, queue) = std::sync::mpsc::channel::<ThumbJob>();
             std::thread::spawn(move || {
                 for (bytes, scan, reply) in queue {
-                    let _ = reply.send(thumbnail(&bytes, scan));
+                    let decoded = std::panic::catch_unwind(|| work(&bytes, scan))
+                        .unwrap_or_else(|_| Err("The picture could not be read.".into()));
+                    let _ = reply.send(decoded);
                 }
             });
             jobs
@@ -5300,6 +5314,31 @@ mod tests {
             app.thumbs.get("huge"),
             Some(crate::bubbles::Thumb::Failed)
         ));
+    }
+
+    #[test]
+    fn a_picture_that_breaks_the_decoder_leaves_the_next_one_working() {
+        fn breaking(bytes: &[u8], scan: bool) -> Result<super::Decoded, String> {
+            if bytes.is_empty() {
+                std::panic::resume_unwind(Box::new("a broken decoder"));
+            }
+            super::thumbnail(bytes, scan)
+        }
+        let thumbnailer = super::Thumbnailer {
+            work: breaking,
+            jobs: std::cell::OnceCell::new(),
+        };
+        let wait = |reply: zirbe_store::Reply<super::Decoded>| {
+            reply
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| Err("no answer".into()))
+        };
+        assert!(wait(thumbnailer.decode(Vec::new(), false)).is_err());
+        let picture =
+            crate::qr::tests::png(&crate::qr::tests::code_image(&["https://a.example/"], 200));
+        let (pixels, links) = wait(thumbnailer.decode(picture, true)).expect("a thumbnail");
+        assert_eq!(pixels.size, [480, 480]);
+        assert_eq!(links, ["https://a.example/"]);
     }
 
     fn demo_app() -> App {
