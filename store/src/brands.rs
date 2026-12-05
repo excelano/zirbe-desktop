@@ -43,6 +43,20 @@ pub const BRANDS: &[Brand] = &[
             "amazon.fr",
             "amazon.co.jp",
             "amazon.com.au",
+            "amazon.es",
+            "amazon.it",
+            "amazon.nl",
+            "amazon.se",
+            "amazon.pl",
+            "amazon.in",
+            "amazon.sg",
+            "amazon.ae",
+            "amazon.sa",
+            "amazon.eg",
+            "amazon.com.mx",
+            "amazon.com.br",
+            "amazon.com.tr",
+            "amazon.com.be",
         ],
     },
     Brand {
@@ -159,6 +173,17 @@ pub const BRANDS: &[Brand] = &[
 mod tests {
     use super::BRANDS;
     use crate::broad::FREE_MAIL;
+
+    #[test]
+    fn amazon_owns_its_stores_in_other_countries() {
+        let amazon = BRANDS
+            .iter()
+            .find(|brand| brand.names == ["Amazon"])
+            .unwrap();
+        for store in ["amazon.es", "amazon.com.mx", "amazon.com.be", "amazon.in"] {
+            assert!(amazon.domains.contains(&store), "{store}");
+        }
+    }
 
     #[test]
     fn no_brand_claims_a_free_mail_service() {

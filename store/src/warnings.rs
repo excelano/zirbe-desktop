@@ -166,9 +166,11 @@ fn addresses_in(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn fake_reply(conversation: &Conversation, message: &Message, judge: &Judge) -> bool {
-    let replying = message.in_reply_to.is_some()
-        || !message.references.is_empty()
-        || is_reply(&message.subject);
+    let to_user = message
+        .to
+        .iter()
+        .chain(&message.cc)
+        .any(|person| (judge.own)(&person.address));
     let user_wrote = conversation
         .messages
         .iter()
@@ -178,7 +180,7 @@ fn fake_reply(conversation: &Conversation, message: &Message, judge: &Judge) -> 
         (judge.known)(&member.address) || judge.written_to.contains(&member.address.to_lowercase())
     });
     let listed = message.list || message.mailing_list.is_some();
-    replying && !user_wrote && !vouched && !listed
+    is_reply(&message.subject) && to_user && !user_wrote && !vouched && !listed
 }
 
 #[cfg(test)]
@@ -307,6 +309,36 @@ mod tests {
         let mut subject_only = from("Thai", "thai@example.com");
         subject_only.subject = "RE: Invoice".into();
         assert_eq!(judge_one(subject_only), [Warning::FakeReply]);
+    }
+
+    #[test]
+    fn a_reply_to_the_senders_own_earlier_message_sent_to_the_user_is_a_fake_reply() {
+        let first = message("a", &[], "thai@example.com", 1);
+        assert_eq!(
+            judged(vec![first, stranger_reply()], &[], &[]),
+            [Warning::FakeReply]
+        );
+    }
+
+    #[test]
+    fn a_group_reply_that_does_not_name_the_user_is_not_a_fake_reply() {
+        let mut group = stranger_reply();
+        group.to = vec![Person {
+            name: None,
+            address: "parents@example.net".into(),
+            claimed: None,
+        }];
+        assert!(judge_one(group).is_empty());
+    }
+
+    #[test]
+    fn threading_headers_without_a_reply_subject_are_not_a_fake_reply() {
+        let mut forward = stranger_reply();
+        forward.subject = "Fwd: Lunch".into();
+        assert!(judge_one(forward).is_empty());
+        let mut fresh = stranger_reply();
+        fresh.subject = "Lunch".into();
+        assert!(judge_one(fresh).is_empty());
     }
 
     #[test]

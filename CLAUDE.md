@@ -28,9 +28,9 @@ newsletter or a receipt, rather than written in a mail program),
 `broad.rs` (the free mail services and public suffixes that Known senders and Approved sites refuse to trust whole),
 `host.rs` (a host's registrable domain, public suffixes, and the readable or encoded form it is shown in),
 `warnings.rs` (the sender warnings: a name that claims a brand from another
-domain, invisible characters, another address in the name, and a reply in a
-conversation the user never wrote in), `brands.rs` (the brands and their
-domains that the brand warning checks),
+domain, invisible characters, another address in the name, and a reply sent to
+the user in a conversation the user never wrote in), `brands.rs` (the brands
+and their domains that the brand warning checks),
 `search.rs` (word-start matching that ignores case and accents), `invite.rs`
 (the text/calendar reader behind invitation cards), `kinds.rs` (the kinds a message
 is, from its parts and headers, that notification rules match),
