@@ -117,13 +117,13 @@ meaning it has neither `List-Id` nor `List-Unsubscribe`.
 
 A look-alike domain is warned when the sender's domain differs from, and
 imitates, the domain of a known sender, a favorite, an address in the address
-book, one of the account's own addresses, an approved site or a brand. The two domains are
-compared only when they share a public suffix. They imitate each other when
-their first labels are one edit apart (one character added, removed or changed,
-or two neighbouring characters swapped), which counts only when both first
-labels have at least five characters, or when the two domains have the same
-confusable skeleton (Unicode TR39), at any length. Two free mail domains are
-never compared with each other.
+book, one of the account's own addresses, an approved site or a brand. The two
+domains are compared only when they share a public suffix. They imitate each
+other when their first labels are one edit apart (one character added, removed
+or changed, or two neighbouring characters swapped), which counts only when both
+first labels have at least five characters, or when the two domains have the
+same confusable skeleton (Unicode TR39), at any length. Two free mail domains
+are never compared with each other.
 
 A mixed script warning is given when the first label of the sender's domain,
 read as Unicode, mixes alphabets.
@@ -182,15 +182,21 @@ address is a web address. When the link's text is itself a web address or a
 host, on a site other than the one the link leads to (a `www.` prefix and
 subdomains of the text's host count as the same site), the link leads to the
 address its text shows, written with `https://` when the text has no scheme,
-so what the user read is what opens. Text with a scheme other than `https` or
-`http` is never followed. A link that cannot be read as an address, or that
-names no host, is not judged.
+so what the user read is what opens. The text counts as an address only when
+its host ends in a label of at least two letters or an `xn--` label, and
+surrounding parentheses and trailing punctuation are ignored. Text with a
+scheme other than `https` or `http`, or with a user name or password before
+its host, is never followed, and the link is judged as written. Redirects are
+followed at most five levels deep. A host is read without a trailing dot and
+ignoring case. A link that cannot be read as an address, or that names no
+host, is not judged.
 
 A link's site is approved when its host matches an entry in Approved sites, as
 the entry itself or a subdomain of it, ignoring case, or when the host's
 registrable domain is the domain of a known sender that vouches for the
-message. A host where anyone can publish is never approved, whatever the lists
-hold.
+message, unless that domain is a free mail service, a public suffix or a host
+where anyone can publish, from which anyone can write. A host where anyone can
+publish is never approved, whatever the lists hold.
 
 A link is checked for six warnings, about the host it leads to. A numeric
 address warning is given when the host is an IPv4 or IPv6 address. An

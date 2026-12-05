@@ -4,7 +4,7 @@
 use url::{Host, Url};
 
 use crate::brands::{BRANDS, Brand};
-use crate::broad::{is_shared_host, listed, site_matches, too_broad_site};
+use crate::broad::{is_shared_host, listed, site_matches, too_broad_sender, too_broad_site};
 use crate::host::{registrable, shown_host};
 use crate::warnings::{Targets, holds_word, visible};
 
@@ -29,7 +29,6 @@ const TRACKING_PARAMETERS: &[&str] = &[
 
 pub const CLICK_TRACKERS: &[&str] = &[
     "sendgrid.net",
-    "ct.sendgrid.net",
     "list-manage.com",
     "mailchi.mp",
     "mandrillapp.com",
@@ -55,6 +54,8 @@ pub const CLICK_TRACKERS: &[&str] = &[
     "app.link",
 ];
 
+const UNWRAPPED_LEVELS: usize = 5;
+
 const WORDPRESS_FOLDERS: &[&str] = &["wp-admin", "wp-content", "wp-includes"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,10 +70,11 @@ impl Sites {
             return false;
         }
         self.approved.iter().any(|entry| site_matches(entry, host))
-            || self
-                .vouched
-                .as_deref()
-                .is_some_and(|vouched| registrable(host).as_deref() == Some(vouched))
+            || self.vouched.as_deref().is_some_and(|vouched| {
+                too_broad_sender(vouched).is_none()
+                    && !is_shared_host(vouched)
+                    && registrable(host).as_deref() == Some(vouched)
+            })
     }
 }
 
@@ -147,7 +149,7 @@ pub fn judge(
     let (linked, shown) = resolved(href, text)?;
     let written = shown.as_ref().and(linked.host_str()).map(str::to_string);
     let to = shown.unwrap_or(linked);
-    let host = to.host_str()?.to_string();
+    let host = to.host_str()?.trim_end_matches('.').to_lowercase();
     let numeric = matches!(to.host(), Some(Host::Ipv4(_) | Host::Ipv6(_)));
     let tracking = is_click_tracker(&host);
     let site = registrable(&host).unwrap_or_else(|| host.clone());
@@ -213,7 +215,7 @@ pub fn brand_named(claimed: &str) -> Option<&'static Brand> {
 }
 
 fn resolved(href: &str, text: &str) -> Option<(Url, Option<Url>)> {
-    let linked = unwrapped(&Url::parse(href.trim()).ok()?);
+    let linked = unwrapped(Url::parse(href.trim()).ok()?);
     let host = linked.host_str()?;
     let shown = shown_url(text).filter(|shown| {
         shown
@@ -224,7 +226,10 @@ fn resolved(href: &str, text: &str) -> Option<(Url, Option<Url>)> {
 }
 
 fn shown_url(text: &str) -> Option<Url> {
-    let text = text.trim().trim_end_matches(['.', ',', ';', ':', ')']);
+    let text = text
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(['.', ',', ';', ':', ')']);
     if text.is_empty() || text.contains(char::is_whitespace) {
         return None;
     }
@@ -233,7 +238,10 @@ fn shown_url(text: &str) -> Option<Url> {
     } else {
         Url::parse(&format!("https://{text}")).ok()?
     };
-    if !matches!(url.scheme(), "https" | "http") {
+    if !matches!(url.scheme(), "https" | "http")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return None;
     }
     let host = url.host_str()?.trim_end_matches('.');
@@ -254,19 +262,29 @@ fn same_site(named: &str, host: &str) -> bool {
     host == named || host.ends_with(&format!(".{named}"))
 }
 
-fn unwrapped(url: &Url) -> Url {
-    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    let wrapped = if host.ends_with("safelinks.protection.outlook.com") {
+fn unwrapped(url: Url) -> Url {
+    let mut url = url;
+    for _ in 0..UNWRAPPED_LEVELS {
+        match wrapped(&url) {
+            Some(inner) => url = inner,
+            None => break,
+        }
+    }
+    url
+}
+
+fn wrapped(url: &Url) -> Option<Url> {
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    let inner = if host.ends_with("safelinks.protection.outlook.com") {
         parameter(url, "url")
     } else if host == "www.google.com" && url.path() == "/url" {
         parameter(url, "q").or_else(|| parameter(url, "url"))
     } else {
         None
     };
-    match wrapped.and_then(|inner| Url::parse(&inner).ok()) {
-        Some(inner) if matches!(inner.scheme(), "https" | "http") => unwrapped(&inner),
-        _ => url.clone(),
-    }
+    inner
+        .and_then(|inner| Url::parse(&inner).ok())
+        .filter(|inner| matches!(inner.scheme(), "https" | "http"))
 }
 
 fn untracked(url: &Url) -> Url {
@@ -490,6 +508,92 @@ mod tests {
         assert_eq!(approve("http://192.0.2.7/"), None);
         assert_eq!(approve("https://xn--pple-43d.com/"), None);
         assert_eq!(approve("https://shop.example/wp-admin/"), None);
+    }
+
+    #[test]
+    fn a_vouched_domain_anyone_can_write_from_approves_nothing() {
+        assert!(!sites(&[], Some("gmail.com")).approves("mail.gmail.com"));
+        assert!(!sites(&[], Some("github.io")).approves("alice.github.io"));
+        assert!(!sites(&[], Some("dropbox.com")).approves("www.dropbox.com"));
+        assert!(!sites(&["dropbox.com"], Some("gmail.com")).approves("example.org"));
+    }
+
+    #[test]
+    fn a_trailing_dot_does_not_hide_the_host() {
+        let targets = Targets::default();
+        let none = Sites::default();
+        let shared = judge(
+            "https://docs.google.com./forms/x",
+            "",
+            &none,
+            None,
+            &targets,
+        )
+        .unwrap();
+        assert_eq!(shared.host, "docs.google.com");
+        assert_eq!(shared.warnings, [LinkWarning::Shared]);
+        assert_eq!(shared.approve, None);
+        let brand = judge(
+            "https://login.microsoftonline.com./",
+            "",
+            &none,
+            Some("Microsoft 365"),
+            &targets,
+        )
+        .unwrap();
+        assert!(brand.warnings.is_empty());
+        let tracked = judge(
+            "https://u1.ct.sendgrid.net./ls/click",
+            "",
+            &none,
+            None,
+            &targets,
+        )
+        .unwrap();
+        assert!(tracked.tracking);
+        assert!(sites(&["example.org"], None).approves("www.example.org."));
+    }
+
+    #[test]
+    fn link_text_with_a_user_name_does_not_override_the_link() {
+        for text in [
+            "paypal.com@evil.example",
+            "paypal.com%2F@evil.example",
+            "paypal.com:443@evil.example",
+            "https://paypal.com@evil.example/login",
+        ] {
+            let link = plain("https://shop.example/a", text);
+            assert_eq!(link.written, None, "{text}");
+            assert_eq!(link.host, "shop.example", "{text}");
+        }
+    }
+
+    #[test]
+    fn link_text_in_parentheses_names_its_host() {
+        let link = plain("https://evil.example/x", "(paypal.com)");
+        assert_eq!(link.host, "paypal.com");
+        assert_eq!(link.written.as_deref(), Some("evil.example"));
+    }
+
+    #[test]
+    fn deeply_nested_redirects_stop_after_a_few_levels() {
+        let mut href = "https://example.org/end".to_string();
+        for _ in 0..50 {
+            href = format!(
+                "https://www.google.com/url?q={}",
+                url::form_urlencoded::byte_serialize(href.as_bytes()).collect::<String>()
+            );
+        }
+        let link = plain(&href, "");
+        assert_eq!(link.host, "www.google.com");
+        let mut five = "https://example.org/end".to_string();
+        for _ in 0..5 {
+            five = format!(
+                "https://www.google.com/url?q={}",
+                url::form_urlencoded::byte_serialize(five.as_bytes()).collect::<String>()
+            );
+        }
+        assert_eq!(plain(&five, "").host, "example.org");
     }
 
     #[test]

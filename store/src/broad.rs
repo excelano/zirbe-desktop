@@ -124,7 +124,7 @@ pub fn is_shared_host(host: &str) -> bool {
 }
 
 pub(crate) fn listed(table: &[&str], host: &str) -> bool {
-    let host = host.to_lowercase();
+    let host = host.trim_end_matches('.').to_lowercase();
     table.iter().any(|entry| {
         host.strip_suffix(entry)
             .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
@@ -132,8 +132,8 @@ pub(crate) fn listed(table: &[&str], host: &str) -> bool {
 }
 
 pub fn site_matches(entry: &str, host: &str) -> bool {
-    let entry = entry.to_lowercase();
-    let host = host.to_lowercase();
+    let entry = entry.trim_end_matches('.').to_lowercase();
+    let host = host.trim_end_matches('.').to_lowercase();
     host == entry || host.ends_with(&format!(".{entry}"))
 }
 
@@ -199,6 +199,7 @@ mod tests {
         }
         assert!(is_shared_host("Docs.Google.com"));
         assert!(is_shared_host("bucket.s3.amazonaws.com"));
+        assert!(is_shared_host("docs.google.com."));
         assert!(!is_shared_host("www.google.com"));
         assert!(!is_shared_host("example.com"));
     }
