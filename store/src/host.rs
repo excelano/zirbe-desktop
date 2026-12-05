@@ -24,6 +24,20 @@ pub fn registrable(host: &str) -> Option<String> {
     Some(String::from_utf8_lossy(domain.as_bytes()).into_owned())
 }
 
+pub fn address_domain(address: &str) -> String {
+    let host = host_of(address);
+    registrable(&host).unwrap_or(host)
+}
+
+pub(crate) fn host_of(address: &str) -> String {
+    address
+        .rsplit_once('@')
+        .map_or(address, |(_, host)| host)
+        .trim()
+        .trim_end_matches('.')
+        .to_lowercase()
+}
+
 pub fn is_public_suffix(host: &str) -> bool {
     let Some(ascii) = ascii_host(host) else {
         return false;
@@ -39,6 +53,13 @@ fn ascii_host(host: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_s_domain_is_its_registrable_domain_or_else_its_host() {
+        assert_eq!(address_domain("Ana@Mail.Example.COM"), "example.com");
+        assert_eq!(address_domain("desk@xn--bcher-kva.de"), "xn--bcher-kva.de");
+        assert_eq!(address_domain("root@localhost."), "localhost");
+    }
 
     #[test]
     fn a_host_in_one_script_is_shown_readable() {

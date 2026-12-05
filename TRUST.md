@@ -43,11 +43,15 @@ composer suggestions, and invitation cards. Search finds a sender by the name it
 claims as well as by the name shown and its address. Recipients of a reply are
 written with the names shown, never the names claimed.
 
-The reading pane shows the full address of every message from someone else
-above the message, in one-to-one conversations and in Email View too, without
-hovering. Below the address, two facts are noted without alarm: where replies
-go, when the message's Reply-To is at another registrable domain than the
-sender's, and that it is the first message from that address Zirbe holds.
+The reading pane shows the full address of messages from someone else without
+hovering, in one-to-one conversations too: above each run of messages from one
+address, and again above any message with a warning or a note. Hidden
+characters in an address are written out as their code points. Below the
+address, two facts are noted without alarm: where replies go, when the
+message's Reply-To is at another registrable domain than the sender's, and that
+it is the first message from that address Zirbe holds. Email View, and a
+message's HTML maximized in the reading pane, show the same address, warnings
+and notes above the page.
 
 ## Sender warnings
 
@@ -56,10 +60,11 @@ account's own addresses, and it is the copy held in the account's Sent folder.
 When copies of a message share a Message-ID and one of them is in Sent, that
 copy is the one shown and judged, so a message elsewhere cannot borrow the ID of
 one the user sent. A message that only claims an own address in its From line,
-outside Sent, is judged like anyone else's.
+outside Sent, is judged like anyone else's and drawn on the other side of the
+conversation, with its address above it.
 
 A message from an address that is not a known sender, and not from the user, is
-checked for six warnings. A brand warning is given when the name the sender
+checked for six warnings, unless it is a reaction. A brand warning is given when the name the sender
 claims holds the name of a brand Zirbe ships a list for, and the sender's domain
 is not one of that brand's domains. An invisible characters warning is given
 when the claimed name or the address holds format characters, such as
@@ -77,10 +82,11 @@ alphabets is warned on its own.
 
 A warning is shown as a banner above its message in the reading pane, and as a
 mark before its conversation's title in the list. Warnings follow the lists and
-the address book at once, without waiting for a sync. Adding a sender to Known senders overrules every warning about its
-messages. Someone the user has written to is any address on To or Cc of a
-message from the user that Zirbe holds; it only keeps the fake reply warning
-away, and grants no name, no trust and no place in the Known view.
+the address book at once, without waiting for a sync. Adding a sender to Known
+senders overrules every warning about its messages. Someone the user has written
+to is any address on To or Cc of a message from the user that Zirbe holds; it
+only keeps the fake reply warning away, and grants no name, no trust and no
+place in the Known view.
 
 A conversation is known when one of its own messages is from a known sender or
 from the user, and none of its own messages has a warning. The post that a

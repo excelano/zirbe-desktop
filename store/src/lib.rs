@@ -173,7 +173,7 @@ pub use brands::{BRANDS, Brand};
 pub use broad::{Broad, FREE_MAIL, too_broad_sender, too_broad_site};
 pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
-pub use host::{is_public_suffix, registrable, shown_address, shown_host};
+pub use host::{address_domain, is_public_suffix, registrable, shown_address, shown_host};
 pub use kinds::{Kind, is_audio, is_video};
 pub use model::{
     Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,

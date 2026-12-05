@@ -9,7 +9,7 @@ use unicode_security::{MixedScript, skeleton};
 
 use crate::brands::BRANDS;
 use crate::broad::FREE_MAIL;
-use crate::host::{registrable, shown_host};
+use crate::host::{address_domain, host_of, registrable, shown_host};
 use crate::model::{Conversation, Message};
 use crate::subject::is_reply;
 
@@ -92,7 +92,7 @@ impl Targets {
     pub fn new(domains: impl IntoIterator<Item = String>) -> Targets {
         let mut targets = Targets::default();
         for domain in domains {
-            let domain = domain_of(&domain);
+            let domain = address_domain(&domain);
             if !targets.exact.insert(domain.clone()) {
                 continue;
             }
@@ -180,7 +180,7 @@ fn message_warnings(
     judge: &Judge,
     answered: &OnceCell<bool>,
 ) -> Vec<Warning> {
-    let Some(from) = &message.from else {
+    let Some(from) = message.from.as_ref().filter(|_| message.reaction.is_none()) else {
         return Vec::new();
     };
     if (judge.known)(&from.address) || (judge.mine)(message) {
@@ -204,7 +204,7 @@ fn message_warnings(
         found.push(Warning::Invisible);
     }
     if let Some(other) = addresses_in(claimed)
-        .map(domain_of)
+        .map(address_domain)
         .find(|other| other != domain)
     {
         found.push(Warning::AddressInName { domain: other });
@@ -247,20 +247,6 @@ fn is_format(c: char) -> bool {
     FORMAT
         .iter()
         .any(|&(first, last)| (first..=last).contains(&code))
-}
-
-fn domain_of(address: &str) -> String {
-    let host = host_of(address);
-    registrable(&host).unwrap_or(host)
-}
-
-fn host_of(address: &str) -> String {
-    address
-        .rsplit_once('@')
-        .map_or(address, |(_, host)| host)
-        .trim()
-        .trim_end_matches('.')
-        .to_lowercase()
 }
 
 fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
@@ -512,6 +498,15 @@ mod tests {
         let mut subject_only = from("Sam", "sam@example.com");
         subject_only.subject = "RE: Invoice".into();
         assert_eq!(judge_one(subject_only), [Warning::FakeReply]);
+    }
+
+    #[test]
+    fn a_reaction_is_never_warned() {
+        let post = from("Sam", "sam@example.com");
+        let mut reaction = message("b", &["a"], "sam@example.com", 2);
+        reaction.from.as_mut().unwrap().name = Some("DocuSign".into());
+        reaction.reaction = Some("👍".into());
+        assert!(judged(vec![post, reaction], &[], &[]).is_empty());
     }
 
     #[test]

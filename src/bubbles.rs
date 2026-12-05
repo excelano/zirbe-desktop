@@ -12,8 +12,8 @@ use eframe::egui::{
     TextFormat, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use zirbe_store::{
-    Account, CardState, Conversation, Message, Method, Moment, Person, Warning, registrable,
-    shown_address,
+    Account, CardState, Conversation, Message, Method, Moment, Person, Warning, address_domain,
+    shown_address, visible,
 };
 
 use crate::audio::{self, Sound};
@@ -199,10 +199,8 @@ pub fn show(
         } else {
             Mark::Plain
         };
-        let mine = message
-            .from
-            .as_ref()
-            .is_none_or(|from| me.owns(&from.address));
+        let by_user = |message: &Message| trust::by_user(message, |address| me.owns(address));
+        let mine = by_user(message);
         let new_day = previous.is_none_or(|previous| {
             previous.date.with_timezone(&Local).date_naive()
                 != message.date.with_timezone(&Local).date_naive()
@@ -267,25 +265,21 @@ pub fn show(
         }
         people_before = Some(present);
         let same_sender = previous.is_some_and(|previous| {
-            previous
-                .from
-                .as_ref()
-                .map(|from| from.address.to_lowercase())
-                == message
+            by_user(previous) == mine
+                && previous
                     .from
                     .as_ref()
                     .map(|from| from.address.to_lowercase())
+                    == message
+                        .from
+                        .as_ref()
+                        .map(|from| from.address.to_lowercase())
         }) && !new_day
             && !long_pause;
-        let someone_else = !trust::by_user(message, |address| me.owns(address));
         let context = conversation.starts_with_context && index == 0;
         let warnings: &[Warning] = if context { &[] } else { &message.warnings };
-        let notes = if someone_else {
-            notes(message)
-        } else {
-            Vec::new()
-        };
-        if someone_else && (!same_sender || !warnings.is_empty() || !notes.is_empty()) {
+        let notes = if mine { Vec::new() } else { notes(message) };
+        if !mine && (!same_sender || !warnings.is_empty() || !notes.is_empty()) {
             let called = match relayed(message) {
                 Some((organizer, _)) => Some(format!("{} via", organizer.display())),
                 None => message
@@ -414,10 +408,14 @@ pub fn show(
     action
 }
 
+fn shown(address: &str) -> String {
+    visible(&shown_address(address))
+}
+
 pub fn sender_line(ui: &mut Ui, palette: &Palette, from: &Person) -> Response {
     ui.add(
         egui::Label::new(
-            RichText::new(shown_address(&from.address))
+            RichText::new(shown(&from.address))
                 .size(11.5)
                 .color(palette.secondary),
         )
@@ -425,7 +423,23 @@ pub fn sender_line(ui: &mut Ui, palette: &Palette, from: &Person) -> Response {
     )
 }
 
-pub fn email_sender(ui: &mut Ui, palette: &Palette, message: &Message, warnings: &[Warning]) {
+pub fn email_sender(
+    ui: &mut Ui,
+    palette: &Palette,
+    conversation: &Conversation,
+    message: &Message,
+    me: Option<&Account>,
+) {
+    let judged = conversation
+        .own_messages()
+        .iter()
+        .find(|own| key_of(own) == key_of(message));
+    let message = judged.unwrap_or(message);
+    if me.is_some_and(|me| trust::by_user(message, |address| me.owns(address))) {
+        return;
+    }
+    ui.add_space(6.0);
+    let warnings = judged.map_or(&[][..], |judged| &judged.warnings);
     about_sender(ui, palette, message, warnings, &notes(message), None);
 }
 
@@ -461,7 +475,7 @@ fn about_sender(
 
 fn banner(ui: &mut Ui, palette: &Palette, warnings: &[Warning]) {
     egui::Frame::new()
-        .fill(palette.failure.gamma_multiply(0.12))
+        .fill(palette.failure.gamma_multiply(0.06))
         .stroke(egui::Stroke::new(1.0, palette.failure))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(10, 6))
@@ -476,21 +490,16 @@ fn banner(ui: &mut Ui, palette: &Palette, warnings: &[Warning]) {
         });
 }
 
-fn domain_of(address: &str) -> String {
-    let host = address
-        .rsplit_once('@')
-        .map_or(address, |(_, host)| host)
-        .trim();
-    registrable(host).unwrap_or_else(|| host.to_lowercase())
-}
-
 fn notes(message: &Message) -> Vec<String> {
-    let sender = message.from.as_ref().map(|from| domain_of(&from.address));
+    let sender = message
+        .from
+        .as_ref()
+        .map(|from| address_domain(&from.address));
     let elsewhere: Vec<String> = message
         .reply_to
         .iter()
-        .filter(|person| Some(domain_of(&person.address)) != sender)
-        .map(|person| shown_address(&person.address))
+        .filter(|person| Some(address_domain(&person.address)) != sender)
+        .map(|person| shown(&person.address))
         .collect();
     let mut notes = Vec::new();
     if !elsewhere.is_empty() {
@@ -1458,7 +1467,7 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Invite, Message, Person};
 
-    use super::{folds_more, notes};
+    use super::{folds_more, notes, shown};
 
     fn invitation(text: &str) -> Message {
         Message {
@@ -1518,6 +1527,18 @@ mod tests {
         assert_eq!(
             notes(&replying_to("desk@xn--bcher-kva.example")),
             vec!["Replies go to desk@bücher.example"]
+        );
+    }
+
+    #[test]
+    fn hidden_characters_in_an_address_are_shown() {
+        assert_eq!(
+            shown("d\u{200B}esk@xn--bcher-kva.example"),
+            "d<U+200B>esk@bücher.example"
+        );
+        assert_eq!(
+            notes(&replying_to("d\u{200B}esk@other.example")),
+            vec!["Replies go to d<U+200B>esk@other.example"]
         );
     }
 

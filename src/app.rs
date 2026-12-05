@@ -2479,13 +2479,12 @@ impl App {
             return;
         }
         if let Some(web) = self.web.as_ref().filter(|web| web.borrow().maximized) {
+            let message = web.borrow().message.clone();
             let look = web_bubble::Look {
                 text: palette.text,
                 tone: palette.secondary,
-                mine: web.borrow().message.from.as_ref().is_none_or(|from| {
-                    account
-                        .as_ref()
-                        .is_some_and(|account| account.owns(&from.address))
+                mine: account.as_ref().is_some_and(|account| {
+                    trust::by_user(&message, |address| account.owns(address))
                 }),
                 palette: &palette,
                 settings: &self.settings,
@@ -2493,7 +2492,15 @@ impl App {
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(palette.canvas))
                 .show(ui, |ui| {
-                    web_bubble::draw_maximized(ui, &mut web.borrow_mut(), &look)
+                    web_bubble::draw_maximized(ui, &mut web.borrow_mut(), &look, &mut |ui| {
+                        bubbles::email_sender(
+                            ui,
+                            &palette,
+                            &conversation,
+                            &message,
+                            account.as_ref(),
+                        )
+                    })
                 });
             self.web_events(&conversation, ui.ctx());
             return;
@@ -2751,23 +2758,13 @@ impl App {
                         }
                     });
                 });
-                let judged = conversation
-                    .own_messages()
-                    .iter()
-                    .find(|message| bubbles::key_of(message) == bubbles::key_of(&reading.message));
-                let message = judged.unwrap_or(&reading.message);
-                if !account
-                    .as_ref()
-                    .is_some_and(|account| trust::by_user(message, |address| account.owns(address)))
-                {
-                    ui.add_space(6.0);
-                    bubbles::email_sender(
-                        ui,
-                        &palette,
-                        message,
-                        judged.map_or(&[], |message| &message.warnings),
-                    );
-                }
+                bubbles::email_sender(
+                    ui,
+                    &palette,
+                    conversation,
+                    &reading.message,
+                    account.as_ref(),
+                );
                 let files = reading.message.shown_attachments();
                 if !files.is_empty() {
                     ui.add_space(4.0);

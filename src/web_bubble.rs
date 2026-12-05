@@ -245,10 +245,18 @@ pub fn draw(
     area
 }
 
-pub fn draw_maximized(ui: &mut Ui, bubble: &mut WebBubble, look: &Look<'_>) {
+pub fn draw_maximized(
+    ui: &mut Ui,
+    bubble: &mut WebBubble,
+    look: &Look<'_>,
+    sender: &mut dyn FnMut(&mut Ui),
+) {
     Frame::new()
         .inner_margin(Margin::symmetric(16, 8))
-        .show(ui, |ui| bubble.controls(ui, look, true));
+        .show(ui, |ui| {
+            bubble.controls(ui, look, true);
+            sender(ui);
+        });
     ui.separator();
     if bubble.waiting(ui, look) {
         return;
