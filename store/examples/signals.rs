@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::states::RawKind;
 use html5ever::tokenizer::{
@@ -13,8 +14,8 @@ use html5ever::tokenizer::{
 };
 use mail_parser::MessageParser;
 use zirbe_store::{
-    Account, BRANDS, Judge, Link, LinkWarning, Message, Sites, Targets, Warning, registrable,
-    shown_host,
+    Account, BRANDS, Conversation, Judge, Link, LinkWarning, Message, Sites, Targets, Warning,
+    address_domain, registrable, shown_host,
 };
 
 const USAGE: &str =
@@ -239,6 +240,79 @@ fn measure(
                 zirbe_store::visible(&message.subject)
             );
         }
+    }
+    measure_lists(&conversations, mailbox.as_deref(), window);
+}
+
+fn measure_lists(
+    conversations: &[Conversation],
+    mailbox: Option<&str>,
+    window: Option<DateTime<Utc>>,
+) {
+    let mut lists = 0;
+    let mut lists_within = 0;
+    let mut retitled: Vec<(DateTime<Utc>, &Conversation)> = Vec::new();
+    let mut retitled_within = 0;
+    let (mut posts, mut discussion) = (0, 0);
+    let (mut retitled_posts, mut retitled_discussion) = (0, 0);
+    for conversation in conversations {
+        let Some(list) = &conversation.list else {
+            continue;
+        };
+        let here: Vec<&Message> = conversation
+            .messages
+            .iter()
+            .filter(|message| Some(message.mailbox.as_str()) == mailbox)
+            .collect();
+        let Some(newest) = here.iter().map(|message| message.date).max() else {
+            continue;
+        };
+        let within = window.is_some_and(|start| newest >= start);
+        let list_domain = registrable(&list.id).unwrap_or_else(|| list.id.clone());
+        let shapes: Vec<bool> = here
+            .iter()
+            .filter(|message| message.mailing_list.is_some())
+            .map(|message| address_domain(&sender_domain(message)) != list_domain)
+            .collect();
+        let others = shapes.iter().filter(|other| **other).count();
+        lists += 1;
+        lists_within += usize::from(within);
+        posts += shapes.len();
+        discussion += others;
+        if list.name == list.id || conversation.title == list.name {
+            continue;
+        }
+        retitled.push((newest, conversation));
+        retitled_within += usize::from(within);
+        retitled_posts += shapes.len();
+        retitled_discussion += others;
+    }
+    println!("  List conversations: {lists}");
+    if window.is_some() {
+        println!("    within the sent window: {lists_within}");
+    }
+    println!(
+        "    their list messages from a domain other than the list id's: {discussion} of {posts}"
+    );
+    println!("  Titled by the sender's domain: {}", retitled.len());
+    if window.is_some() {
+        println!("    within the sent window: {retitled_within} of {lists_within}");
+    }
+    println!(
+        "    their list messages from a domain other than the list id's: {retitled_discussion} of {retitled_posts}"
+    );
+    retitled.sort_by_key(|(newest, _)| std::cmp::Reverse(*newest));
+    for (newest, conversation) in retitled.iter().take(EXAMPLES) {
+        let name = conversation
+            .list
+            .as_ref()
+            .map_or("", |list| list.name.as_str());
+        println!(
+            "    {}  {} -> {}",
+            newest.format("%Y-%m-%d"),
+            zirbe_store::visible(name),
+            conversation.title
+        );
     }
 }
 
