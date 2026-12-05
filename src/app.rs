@@ -2,8 +2,9 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::ptr;
 use std::sync::mpsc::TryRecvError;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
@@ -320,14 +321,14 @@ pub struct App {
     notifier: Option<Notifier>,
     instance: Option<Instance>,
     query: String,
-    matches: Option<(String, usize, BTreeSet<String>)>,
+    matches: Option<(String, Weak<Vec<Conversation>>, BTreeSet<String>)>,
     server_search: Option<ServerSearch>,
     find: Option<Find>,
     replying: HashMap<String, Replying>,
     retry: HashMap<String, Draft>,
     expanded: HashMap<String, String>,
     opening_draft: Option<String>,
-    known: Option<(usize, Vec<Person>)>,
+    known: Option<(Weak<Vec<Conversation>>, Vec<Person>)>,
     contacts: Contacts,
     labels: HashMap<String, String>,
     aliases: HashMap<String, String>,
@@ -673,11 +674,7 @@ impl App {
             account: conversation.account.clone(),
             key,
             message: message.clone(),
-            words: conversation
-                .members
-                .iter()
-                .filter_map(|person| person.name.clone())
-                .collect(),
+            words: transcribe::hints(&conversation.members),
             stage: Heard::Fetching {
                 name: message.attachments[index].clone(),
                 reply: self
@@ -1235,12 +1232,9 @@ impl App {
             self.matches = None;
             return;
         }
-        let source = Arc::as_ptr(conversations) as usize;
-        if self
-            .matches
-            .as_ref()
-            .is_some_and(|(text, from, _)| *text == self.query && *from == source)
-        {
+        if self.matches.as_ref().is_some_and(|(text, from, _)| {
+            *text == self.query && ptr::eq(from.as_ptr(), Arc::as_ptr(conversations))
+        }) {
             return;
         }
         let keys = conversations
@@ -1248,7 +1242,7 @@ impl App {
             .filter(|conversation| query.matches(conversation))
             .map(|conversation| conversation.key.clone())
             .collect();
-        self.matches = Some((self.query.clone(), source, keys));
+        self.matches = Some((self.query.clone(), Arc::downgrade(conversations), keys));
     }
 
     fn open_find(&mut self) {
@@ -3083,14 +3077,9 @@ impl App {
                     self.audio.stop();
                 }
                 if post {
-                    let words = conversation
-                        .members
-                        .iter()
-                        .filter_map(|person| person.name.clone())
-                        .collect();
                     Some(VoiceStep::Preparing(voice::prepare(
                         clip.wav.clone(),
-                        words,
+                        transcribe::hints(&conversation.members),
                     )))
                 } else {
                     (!discard).then_some(VoiceStep::Review(clip))
@@ -3426,10 +3415,13 @@ impl App {
 
     fn new_pane(&mut self, ui: &mut Ui, conversations: &Arc<Vec<Conversation>>) {
         let accounts = self.source.mail().accounts();
-        let source = Arc::as_ptr(conversations) as usize;
-        if self.known.as_ref().is_none_or(|(from, _)| *from != source) {
+        if self
+            .known
+            .as_ref()
+            .is_none_or(|(from, _)| !ptr::eq(from.as_ptr(), Arc::as_ptr(conversations)))
+        {
             let known = people::known(conversations, self.contacts.people(), &accounts);
-            self.known = Some((source, known));
+            self.known = Some((Arc::downgrade(conversations), known));
         }
         let known = self
             .known

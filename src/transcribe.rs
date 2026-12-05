@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
+use zirbe_store::Person;
+
 use crate::media;
 
 pub const INSTALL: Option<&str> = if cfg!(target_os = "linux") {
@@ -72,6 +74,20 @@ fn language(values: [Option<String>; 3]) -> String {
             valid.then(|| code.to_string())
         })
         .unwrap_or_else(|| "auto".into())
+}
+
+pub fn hints(people: &[Person]) -> Vec<String> {
+    let mut hints: Vec<String> = Vec::new();
+    for name in people
+        .iter()
+        .flat_map(|person| [&person.name, &person.claimed])
+        .flatten()
+    {
+        if !hints.contains(name) {
+            hints.push(name.clone());
+        }
+    }
+    hints
 }
 
 pub fn transcribe(setup: &Setup, audio: &Path, words: &[String]) -> Result<String, String> {
@@ -168,6 +184,22 @@ fn clean(output: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hints_are_the_names_shown_and_the_names_claimed() {
+        let person = |name: Option<&str>, claimed: Option<&str>, address: &str| Person {
+            name: name.map(str::to_string),
+            address: address.into(),
+            claimed: claimed.map(str::to_string),
+        };
+        let people = [
+            person(Some("Ana Lopez"), Some("Ana"), "ana@example.com"),
+            person(None, Some("Benedikt"), "ben@example.com"),
+            person(Some("Cy"), Some("Cy"), "cy@example.com"),
+            person(None, None, "dee@example.com"),
+        ];
+        assert_eq!(hints(&people), ["Ana Lopez", "Ana", "Benedikt", "Cy"]);
+    }
 
     #[test]
     fn cleaning_drops_sound_labels_and_empty_results() {

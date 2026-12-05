@@ -4,7 +4,7 @@
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::model::{Conversation, Message};
+use crate::model::{Conversation, Message, Person};
 
 pub fn fold(text: &str) -> String {
     text.nfd()
@@ -49,10 +49,7 @@ impl Query {
     pub fn matches(&self, conversation: &Conversation) -> bool {
         let mut text = conversation.title.clone();
         for person in &conversation.members {
-            text.push(' ');
-            text.push_str(person.name.as_deref().unwrap_or_default());
-            text.push(' ');
-            text.push_str(&person.address);
+            push_person(&mut text, person);
         }
         for message in conversation.own_messages() {
             text.push(' ');
@@ -65,10 +62,7 @@ impl Query {
 fn searchable(message: &Message) -> String {
     let mut text = message.subject.clone();
     if let Some(from) = &message.from {
-        text.push(' ');
-        text.push_str(from.name.as_deref().unwrap_or_default());
-        text.push(' ');
-        text.push_str(&from.address);
+        push_person(&mut text, from);
     }
     text.push(' ');
     text.push_str(&message.text);
@@ -81,6 +75,15 @@ fn searchable(message: &Message) -> String {
         text.push_str(name);
     }
     text
+}
+
+fn push_person(text: &mut String, person: &Person) {
+    for part in [&person.name, &person.claimed].into_iter().flatten() {
+        text.push(' ');
+        text.push_str(part);
+    }
+    text.push(' ');
+    text.push_str(&person.address);
 }
 
 #[cfg(test)]
@@ -107,6 +110,21 @@ mod tests {
             .expect("a private reply");
         assert!(Query::new("picnic").matches(private));
         assert!(!Query::new("fondue").matches(private));
+    }
+
+    #[test]
+    fn a_sender_is_found_by_the_name_it_gives() {
+        let mut post = message("a", &[], "docs.signing@gmail.com", 1);
+        if let Some(from) = &mut post.from {
+            from.claimed = Some("DocuSign".into());
+        }
+        let mut found = crate::thread::conversations(&account(), &BTreeSet::new(), vec![post]);
+        assert!(Query::new("docusign").matches_message(&found[0].messages[0]));
+        found[0].messages[0].from.as_mut().unwrap().claimed = None;
+        for member in &mut found[0].members {
+            member.claimed = Some("DocuSign".into());
+        }
+        assert!(Query::new("docusign").matches(&found[0]));
     }
 
     #[test]

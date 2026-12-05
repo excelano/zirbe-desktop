@@ -37,7 +37,8 @@ The name shown for an address is the name the user accepted for it, else the
 address book's name for it, else the address itself. The account's own
 addresses show the name configured for the account. The name a sender writes in
 its own headers is kept as the name it claims and is never shown as the
-sender's name. This holds wherever a person is named: list rows, conversation
+sender's name. Search finds a sender by the name it claims as well as by
+the name shown and its address. This holds wherever a person is named: list rows, conversation
 titles and headers, bubble labels, reply recipients, notifications, menus and
 dialogs, composer suggestions, and invitation cards. Recipients of a reply are
 written with the names shown, never the names claimed.
