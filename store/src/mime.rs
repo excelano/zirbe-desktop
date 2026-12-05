@@ -137,6 +137,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         waiting: false,
         card: None,
         in_drafts: false,
+        filed: false,
         warnings: Vec::new(),
         first_from: false,
         kinds: kinds::classify(&facts),

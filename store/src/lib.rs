@@ -1296,17 +1296,28 @@ impl<S: Server> Worker<S> {
                 let data = self.data.get(&account.key())?;
                 let drafts = actions::role_folder(&data.folders, Role::Drafts);
                 let mut messages = data.messages();
-                let filed: HashSet<String> = messages
-                    .iter()
-                    .filter(|message| drafts.as_ref() != Some(&message.mailbox))
-                    .filter_map(|message| message.message_id.clone())
-                    .collect();
+                let in_drafts = |message: &Message| drafts.as_ref() == Some(&message.mailbox);
+                let outside_inbox_and_drafts = |message: &Message| {
+                    !in_drafts(message) && !message.mailbox.eq_ignore_ascii_case(INBOX)
+                };
+                let ids_held = |kept: &dyn Fn(&Message) -> bool| -> HashSet<String> {
+                    messages
+                        .iter()
+                        .filter(|message| kept(message))
+                        .filter_map(|message| message.message_id.clone())
+                        .collect()
+                };
+                let undrafted = ids_held(&|message| !in_drafts(message));
+                let filed = ids_held(&outside_inbox_and_drafts);
                 for message in &mut messages {
-                    message.in_drafts = drafts.as_ref() == Some(&message.mailbox)
-                        && !message
+                    let held_in = |ids: &HashSet<String>| {
+                        message
                             .message_id
                             .as_ref()
-                            .is_some_and(|id| filed.contains(id));
+                            .is_some_and(|id| ids.contains(id))
+                    };
+                    message.in_drafts = in_drafts(message) && !held_in(&undrafted);
+                    message.filed = outside_inbox_and_drafts(message) || held_in(&filed);
                 }
                 let mut found = thread::conversations(account, &data.started, messages);
                 for conversation in &mut found {

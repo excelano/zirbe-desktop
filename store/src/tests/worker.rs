@@ -1141,3 +1141,33 @@ fn a_reading_connection_closes_after_sitting_idle() {
     open_original(&harness, &message);
     assert_eq!(reuses(&harness), 0);
 }
+
+#[test]
+fn only_a_copy_outside_the_inbox_and_drafts_files_a_message() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("forged", ME, "Forged", 1, None));
+        fake.deliver(INBOX, &mail("copied", ME, "Copied", 2, None));
+        fake.deliver(SENT, &mail("copied", ME, "Copied", 2, None));
+        fake.deliver(SENT, &mail("sent", ME, "Sent", 3, None));
+        fake.deliver(DRAFTS, &mail("draft", ME, "Draft", 4, None));
+    });
+    harness.store.open(&harness.folder(DRAFTS));
+    harness.settle();
+    let mut filed: Vec<(String, bool)> = harness
+        .store
+        .conversations()
+        .iter()
+        .flat_map(|conversation| &conversation.messages)
+        .map(|message| (message.subject.clone(), message.filed))
+        .collect();
+    filed.sort();
+    assert_eq!(
+        filed,
+        [
+            ("Copied".to_string(), true),
+            ("Draft".to_string(), false),
+            ("Forged".to_string(), false),
+            ("Sent".to_string(), true),
+        ]
+    );
+}

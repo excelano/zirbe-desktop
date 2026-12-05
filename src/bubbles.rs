@@ -1389,6 +1389,7 @@ mod tests {
             waiting: false,
             card: None,
             in_drafts: false,
+            filed: false,
             warnings: Vec::new(),
             first_from: false,
             kinds: Vec::new(),

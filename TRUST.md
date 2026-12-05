@@ -45,30 +45,40 @@ written with the names shown, never the names claimed.
 
 ## Sender warnings
 
-A message from an address that is not a known sender, and not one of the
-account's own addresses, is checked for six warnings. A brand warning is given
-when the name the sender claims holds the name of a brand Zirbe ships a list
-for, and the sender's domain is not one of that brand's domains. An invisible
-characters warning is given when the claimed name or the address holds format
-characters, such as zero-width spaces or direction overrides. An address in the
-name is warned when the claimed name holds an email address at another domain
-than the sender's. A fake reply is warned when the message is addressed to the
-user with a reply prefix on its subject, its conversation holds no message from
-the user, none of the conversation's members is a known sender or someone the
-user has written to, and it is not mailing list mail. A look-alike domain is
-warned when the sender's domain is one edit away from, or drawn with characters
-confusable with, the domain of a known sender, a favorite, an address in the
-address book, one of the account's own addresses or a brand. A domain whose
-name mixes alphabets is warned on its own.
+A message from the user is mail the user really sent: it is from one of the
+account's own addresses, and Zirbe holds a copy of it filed outside the inbox
+and Drafts, such as the one in Sent. A message that only claims an own address
+in its From line, held in the inbox alone, is judged like anyone else's.
+
+A message from an address that is not a known sender, and not from the user, is
+checked for six warnings. A brand warning is given when the name the sender
+claims holds the name of a brand Zirbe ships a list for, and the sender's domain
+is not one of that brand's domains. An invisible characters warning is given
+when the claimed name or the address holds format characters, such as
+zero-width spaces or direction overrides. An address in the name is warned when
+the claimed name holds an email address at another domain than the sender's. A
+fake reply is warned when the message is addressed to the user with a reply
+prefix on its subject, its conversation holds no message from the user (the
+user's own post that a private reply answers counts), none of the
+conversation's members is a known sender or someone the user has written to,
+and it is not mailing list mail. A look-alike domain is warned when the
+sender's domain is one edit away from, or drawn with characters confusable
+with, the domain of a known sender, a favorite, an address in the address book,
+one of the account's own addresses or a brand. A domain whose name mixes
+alphabets is warned on its own.
 
 Warnings follow the lists and the address book at once, without waiting for a
 sync. Adding a sender to Known senders overrules every warning about its
 messages. Someone the user has written to is any address on To or Cc of a
 message from the user that Zirbe holds; it only keeps the fake reply warning
-away, and grants no name and no trust.
+away, and grants no name, no trust and no place in the Known view.
 
-A conversation is known when one of its messages is from a known sender or from
-the user, and none of its messages has a warning.
+A conversation is known when one of its own messages is from a known sender or
+from the user, and none of its own messages has a warning. The post that a
+private reply answers, shown at the top of its conversation, is not one of the
+conversation's own messages. Replying in an unknown conversation makes that
+conversation known unless one of its messages has a warning, and makes neither
+the sender nor the sender's next conversation known.
 
 ## Sites
 

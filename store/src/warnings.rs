@@ -1,7 +1,9 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use unicode_security::{MixedScript, skeleton};
 
@@ -115,17 +117,73 @@ impl Targets {
 }
 
 pub struct Judge<'a> {
-    pub known: &'a dyn Fn(&str) -> bool,
-    pub own: &'a dyn Fn(&str) -> bool,
-    pub written_to: &'a HashSet<String>,
-    pub targets: &'a Targets,
+    known: &'a dyn Fn(&str) -> bool,
+    own: &'a dyn Fn(&str) -> bool,
+    mine: &'a dyn Fn(&Message) -> bool,
+    written_to: &'a HashSet<String>,
+    targets: &'a Targets,
+    domains: RefCell<HashMap<String, Rc<Domain>>>,
 }
 
-pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -> Vec<Warning> {
+struct Domain {
+    registrable: String,
+    look_alike: Option<String>,
+    mixed_script: bool,
+}
+
+impl<'a> Judge<'a> {
+    pub fn new(
+        known: &'a dyn Fn(&str) -> bool,
+        own: &'a dyn Fn(&str) -> bool,
+        mine: &'a dyn Fn(&Message) -> bool,
+        written_to: &'a HashSet<String>,
+        targets: &'a Targets,
+    ) -> Judge<'a> {
+        Judge {
+            known,
+            own,
+            mine,
+            written_to,
+            targets,
+            domains: RefCell::default(),
+        }
+    }
+
+    fn domain(&self, address: &str) -> Rc<Domain> {
+        let host = host_of(address);
+        if let Some(domain) = self.domains.borrow().get(&host) {
+            return Rc::clone(domain);
+        }
+        let registrable = registrable(&host).unwrap_or_else(|| host.clone());
+        let domain = Rc::new(Domain {
+            look_alike: look_alike(&registrable, self.targets).map(str::to_string),
+            mixed_script: mixed_script(&registrable),
+            registrable,
+        });
+        self.domains.borrow_mut().insert(host, Rc::clone(&domain));
+        domain
+    }
+}
+
+pub fn warnings(conversation: &Conversation, judge: &Judge) -> Vec<Vec<Warning>> {
+    let answered = OnceCell::new();
+    conversation
+        .messages
+        .iter()
+        .map(|message| message_warnings(conversation, message, judge, &answered))
+        .collect()
+}
+
+fn message_warnings(
+    conversation: &Conversation,
+    message: &Message,
+    judge: &Judge,
+    answered: &OnceCell<bool>,
+) -> Vec<Warning> {
     let Some(from) = &message.from else {
         return Vec::new();
     };
-    if (judge.known)(&from.address) || (judge.own)(&from.address) {
+    if (judge.known)(&from.address) || (judge.mine)(message) {
         return Vec::new();
     }
     let claimed = from
@@ -133,9 +191,10 @@ pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -
         .as_deref()
         .or(from.name.as_deref())
         .unwrap_or("");
-    let domain = domain_of(&from.address);
+    let sender = judge.domain(&from.address);
+    let domain = &sender.registrable;
     let mut found = Vec::new();
-    if let Some(brand) = claimed_brand(claimed, &domain) {
+    if let Some(brand) = claimed_brand(claimed, domain) {
         found.push(Warning::Brand {
             brand: brand.to_string(),
             domain: domain.clone(),
@@ -146,21 +205,23 @@ pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -
     }
     if let Some(other) = addresses_in(claimed)
         .map(domain_of)
-        .find(|other| *other != domain)
+        .find(|other| other != domain)
     {
         found.push(Warning::AddressInName { domain: other });
     }
-    if fake_reply(conversation, message, judge) {
+    if fake_reply(conversation, message, judge, answered) {
         found.push(Warning::FakeReply);
     }
-    if let Some(like) = look_alike(&domain, judge.targets) {
+    if let Some(like) = &sender.look_alike {
         found.push(Warning::LookAlike {
             domain: domain.clone(),
-            like: like.to_string(),
+            like: like.clone(),
         });
     }
-    if mixed_script(&domain) {
-        found.push(Warning::MixedScript { domain });
+    if sender.mixed_script {
+        found.push(Warning::MixedScript {
+            domain: domain.clone(),
+        });
     }
     found
 }
@@ -189,13 +250,17 @@ fn is_format(c: char) -> bool {
 }
 
 fn domain_of(address: &str) -> String {
-    let host = address
+    let host = host_of(address);
+    registrable(&host).unwrap_or(host)
+}
+
+fn host_of(address: &str) -> String {
+    address
         .rsplit_once('@')
         .map_or(address, |(_, host)| host)
         .trim()
         .trim_end_matches('.')
-        .to_lowercase();
-    registrable(&host).unwrap_or(host)
+        .to_lowercase()
 }
 
 fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
@@ -234,22 +299,29 @@ fn addresses_in(text: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-fn fake_reply(conversation: &Conversation, message: &Message, judge: &Judge) -> bool {
+fn fake_reply(
+    conversation: &Conversation,
+    message: &Message,
+    judge: &Judge,
+    answered: &OnceCell<bool>,
+) -> bool {
+    if !is_reply(&message.subject) || message.list || message.mailing_list.is_some() {
+        return false;
+    }
     let to_user = message
         .to
         .iter()
         .chain(&message.cc)
         .any(|person| (judge.own)(&person.address));
-    let user_wrote = conversation
-        .messages
-        .iter()
-        .filter_map(|held| held.from.as_ref())
-        .any(|from| (judge.own)(&from.address));
-    let vouched = conversation.members.iter().any(|member| {
-        (judge.known)(&member.address) || judge.written_to.contains(&member.address.to_lowercase())
-    });
-    let listed = message.list || message.mailing_list.is_some();
-    is_reply(&message.subject) && to_user && !user_wrote && !vouched && !listed
+    to_user && !*answered.get_or_init(|| answered_before(conversation, judge))
+}
+
+fn answered_before(conversation: &Conversation, judge: &Judge) -> bool {
+    conversation.messages.iter().any(|held| (judge.mine)(held))
+        || conversation.members.iter().any(|member| {
+            (judge.known)(&member.address)
+                || judge.written_to.contains(&member.address.to_lowercase())
+        })
 }
 
 fn look_alike<'a>(domain: &str, targets: &'a Targets) -> Option<&'a str> {
@@ -337,13 +409,14 @@ mod tests {
                 .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string()))
                 .chain(["example.org", "gmail.com", "mel.org", "bücher.de"].map(String::from)),
         );
-        let judge = Judge {
-            known: &known,
-            own: &own,
-            written_to: &written_to,
-            targets: &targets,
-        };
-        warnings(&conversation, &newest, &judge)
+        let mine = |message: &Message| message.filed;
+        let judge = Judge::new(&known, &own, &mine, &written_to, &targets);
+        let at = conversation
+            .messages
+            .iter()
+            .position(|held| held.message_id == newest.message_id)
+            .unwrap();
+        warnings(&conversation, &judge).swap_remove(at)
     }
 
     fn judge_one(message: Message) -> Vec<Warning> {
@@ -474,6 +547,7 @@ mod tests {
     #[test]
     fn a_reply_is_not_fake_when_the_user_wrote_in_the_conversation() {
         let mut mine = message("a", &[], ME, 1);
+        mine.filed = true;
         mine.to = vec![Person {
             name: None,
             address: "sam@example.com".into(),
@@ -512,7 +586,16 @@ mod tests {
     fn the_users_own_mail_raises_no_warning() {
         let mut mine = from("DocuSign\u{200B} ana@example.net", ME);
         mine.subject = "Re: Lunch".into();
+        mine.filed = true;
         assert!(judge_one(mine).is_empty());
+    }
+
+    #[test]
+    fn mail_from_the_users_address_that_the_user_did_not_file_is_judged() {
+        assert_eq!(
+            judge_one(from("DocuSign", ME)),
+            [brand("DocuSign", "example.org")]
+        );
     }
 
     #[test]

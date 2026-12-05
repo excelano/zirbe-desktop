@@ -67,12 +67,14 @@ fn main() {
     let targets = Targets::new(targets);
     let nobody = |_: &str| false;
     let own = |address: &str| account.owns(address);
-    let judge = Judge {
-        known: &nobody,
-        own: &own,
-        written_to: &written_to,
-        targets: &targets,
+    let mine = |message: &Message| {
+        message.mailbox == "Sent"
+            && message
+                .from
+                .as_ref()
+                .is_some_and(|from| account.owns(&from.address))
     };
+    let judge = Judge::new(&nobody, &own, &mine, &written_to, &targets);
     let folders = [
         ("inbox", Some(options.inbox.as_str()), "INBOX"),
         ("spam", options.spam.as_deref(), "Junk"),
@@ -148,11 +150,12 @@ fn measure(
     let mut found: Vec<Vec<&Message>> = vec![Vec::new(); KINDS.len()];
     let conversations = zirbe_store::thread(all, account);
     for conversation in &conversations {
-        for message in &conversation.messages {
+        let warned = zirbe_store::warnings(conversation, judge);
+        for (message, warnings) in conversation.messages.iter().zip(warned) {
             if Some(&message.mailbox) != mailbox.as_ref() || !judged.insert(message.uid) {
                 continue;
             }
-            for warning in zirbe_store::warnings(conversation, message, judge) {
+            for warning in warnings {
                 found[kind(&warning)].push(message);
             }
         }

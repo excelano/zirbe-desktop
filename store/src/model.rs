@@ -216,6 +216,8 @@ pub struct Message {
     #[serde(skip)]
     pub in_drafts: bool,
     #[serde(skip)]
+    pub filed: bool,
+    #[serde(skip)]
     pub warnings: Vec<Warning>,
     #[serde(skip)]
     pub first_from: bool,
