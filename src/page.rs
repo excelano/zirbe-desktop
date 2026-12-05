@@ -487,24 +487,25 @@ impl Renderer {
         if self.built != Some((width, scale, fetch)) {
             let mut seen = HashMap::new();
             let mut parse = |allowed: HashSet<String>| {
+                let provider = Arc::new(Provider {
+                    allowed,
+                    fetched: Arc::clone(&self.fetched),
+                    scanned: Arc::clone(&self.scanned),
+                    wake: self.wake.clone(),
+                    jobs: OnceLock::new(),
+                });
                 let config = DocumentConfig {
                     viewport: Some(Viewport::new(width, 800, scale, ColorScheme::Light)),
                     base_url: Some(BASE_URL.into()),
                     ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), marks_sheet()],
-                    net_provider: Some(Arc::new(Provider {
-                        allowed,
-                        fetched: Arc::clone(&self.fetched),
-                        scanned: Arc::clone(&self.scanned),
-                        wake: self.wake.clone(),
-                        fetches: OnceLock::new(),
-                    })),
+                    net_provider: Some(Arc::clone(&provider) as Arc<dyn NetProvider>),
                     ..DocumentConfig::default()
                 };
                 let mut document = HtmlDocument::from_html(&self.html, config);
                 if !self.images {
                     label_blocked_images(&mut document);
                 }
-                add_qr_links(&mut document, &self.scanned, &mut seen);
+                add_qr_links(&mut document, &provider, &mut seen);
                 let marked = mark_links(&mut document, &self.marks);
                 (document, marked)
             };
@@ -809,7 +810,7 @@ fn image_key(source: &str) -> Option<(u64, bool)> {
 
 fn add_qr_links(
     document: &mut BaseDocument,
-    scanned: &Scanned,
+    provider: &Provider,
     seen: &mut HashMap<u64, Vec<String>>,
 ) {
     let images: Vec<(NodeId, u64, bool)> = document
@@ -826,7 +827,12 @@ fn add_qr_links(
         let links = match seen.get(&key) {
             Some(links) => links.clone(),
             None => {
-                let known = scanned.lock().expect("scanned lock").get(&key).cloned();
+                let known = provider
+                    .scanned
+                    .lock()
+                    .expect("scanned lock")
+                    .get(&key)
+                    .cloned();
                 let links = match known {
                     Some(links) => links,
                     None if is_remote => Vec::new(),
@@ -835,12 +841,8 @@ fn add_qr_links(
                             .get_node(image)
                             .and_then(|node| node.data.attr(local_name!("src")))
                             .unwrap_or_default();
-                        let links = crate::qr::links(&data_url(source.trim()));
-                        scanned
-                            .lock()
-                            .expect("scanned lock")
-                            .insert(key, links.clone());
-                        links
+                        provider.scan(key, data_url(source.trim()));
+                        Vec::new()
                     }
                 };
                 seen.insert(key, links.clone());
@@ -1227,17 +1229,20 @@ struct Provider {
     fetched: Fetched,
     scanned: Scanned,
     wake: Sender<Command>,
-    fetches: OnceLock<Sender<Fetch>>,
+    jobs: OnceLock<Sender<Job>>,
 }
 
-type Fetch = (String, Box<dyn NetHandler>);
+enum Job {
+    Fetch(String, Box<dyn NetHandler>),
+    Scan(u64, Vec<u8>),
+}
 
 impl Provider {
-    /// The queue of `FETCHERS` threads that fetch the page's images, started
-    /// on its first image and ended with the page's document.
-    fn fetches(&self) -> &Sender<Fetch> {
-        self.fetches.get_or_init(|| {
-            let (fetches, queue) = mpsc::channel::<Fetch>();
+    /// The queue of `FETCHERS` threads that fetch the page's images and read
+    /// its QR codes, started on its first job and ended with its document.
+    fn jobs(&self) -> &Sender<Job> {
+        self.jobs.get_or_init(|| {
+            let (jobs, queue) = mpsc::channel::<Job>();
             let queue = Arc::new(Mutex::new(queue));
             for _ in 0..FETCHERS {
                 let queue = Arc::clone(&queue);
@@ -1247,26 +1252,47 @@ impl Provider {
                 std::thread::spawn(move || {
                     loop {
                         let next = queue.lock().map(|queue| queue.recv());
-                        let Ok(Ok((url, handler))) = next else {
+                        let Ok(Ok(job)) = next else {
                             return;
                         };
-                        let bytes = Bytes::from(fetch_image(&url).unwrap_or_default());
-                        scanned
-                            .lock()
-                            .expect("scanned lock")
-                            .insert(source_key(&url), crate::qr::links(&bytes));
-                        fetched
-                            .lock()
-                            .expect("fetched lock")
-                            .insert(url.clone(), bytes.clone());
-                        handler.bytes(url, bytes);
+                        match job {
+                            Job::Fetch(url, handler) => {
+                                let bytes = Bytes::from(fetch_image(&url).unwrap_or_default());
+                                let links = qr_links(&bytes);
+                                scanned
+                                    .lock()
+                                    .expect("scanned lock")
+                                    .insert(source_key(&url), links);
+                                fetched
+                                    .lock()
+                                    .expect("fetched lock")
+                                    .insert(url.clone(), bytes.clone());
+                                handler.bytes(url, bytes);
+                            }
+                            Job::Scan(key, bytes) => {
+                                let links = qr_links(&bytes);
+                                scanned.lock().expect("scanned lock").insert(key, links);
+                            }
+                        }
                         let _ = wake.send(Command::Loaded);
                     }
                 });
             }
-            fetches
+            jobs
         })
     }
+
+    fn scan(&self, key: u64, bytes: Vec<u8>) {
+        self.scanned
+            .lock()
+            .expect("scanned lock")
+            .insert(key, Vec::new());
+        let _ = self.jobs().send(Job::Scan(key, bytes));
+    }
+}
+
+fn qr_links(bytes: &[u8]) -> Vec<String> {
+    std::panic::catch_unwind(|| crate::qr::links(bytes)).unwrap_or_default()
 }
 
 impl NetProvider for Provider {
@@ -1289,7 +1315,7 @@ impl NetProvider for Provider {
         match kept {
             Some(bytes) => handler.bytes(url, bytes),
             None => {
-                let _ = self.fetches().send((url, handler));
+                let _ = self.jobs().send(Job::Fetch(url, handler));
             }
         }
     }
@@ -1809,9 +1835,26 @@ mod tests {
         format!("<img src=\"data:image/png;base64,{encoded}\" width=\"222\" height=\"222\">")
     }
 
+    fn scanned(body: &str, marks: Marks) -> Renderer {
+        let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
+        let (wake, loads) = mpsc::channel();
+        let mut renderer = Renderer::new(html, false, marks, wake, answers());
+        renderer.render(800, 1.0, true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !matches!(loads.try_recv(), Ok(Command::Loaded)) {
+            assert!(Instant::now() < deadline, "never scanned");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        renderer.render(800, 1.0, true);
+        renderer
+    }
+
     #[test]
     fn a_qr_code_in_an_inline_image_adds_a_link_after_it() {
-        let mut renderer = link_finder(&format!("<p>Scan to pay:</p>{}<p>Thanks</p>", inline_qr()));
+        let mut renderer = scanned(
+            &format!("<p>Scan to pay:</p>{}<p>Thanks</p>", inline_qr()),
+            Marks::default(),
+        );
         let document = renderer.document.as_ref().expect("a document");
         let links = qr_links(document);
         assert_eq!(links.len(), 1);
@@ -1848,7 +1891,7 @@ mod tests {
 
     #[test]
     fn a_qr_code_to_an_approved_site_keeps_the_page_style() {
-        let renderer = marked(&inline_qr(), approving("pay-portal.example"));
+        let renderer = scanned(&inline_qr(), approving("pay-portal.example"));
         let document = renderer.document.as_ref().expect("a document");
         let (link, _) = qr_links(document)[0];
         assert_ne!(document.resolved_style_value(link, "color"), RED);
@@ -1856,10 +1899,13 @@ mod tests {
 
     #[test]
     fn a_qr_code_inside_a_link_adds_its_link_after_that_link() {
-        let renderer = link_finder(&format!(
-            "<p><a href=\"https://other.example/\">{}</a></p>",
-            inline_qr()
-        ));
+        let renderer = scanned(
+            &format!(
+                "<p><a href=\"https://other.example/\">{}</a></p>",
+                inline_qr()
+            ),
+            Marks::default(),
+        );
         let document = renderer.document.as_ref().expect("a document");
         let (link, _) = qr_links(document)[0];
         let mut parent = document.get_node(link).and_then(|node| node.parent);

@@ -5323,7 +5323,7 @@ mod tests {
 
     #[test]
     fn a_picture_claiming_more_than_the_cap_fails_without_decoding() {
-        let claimed = crate::qr::tests::claiming(8001, 5000);
+        let claimed = crate::qr::tests::claiming(10001, 10000);
         assert_eq!(
             super::thumbnail(&claimed, true).err().as_deref(),
             Some(crate::qr::TOO_LARGE)

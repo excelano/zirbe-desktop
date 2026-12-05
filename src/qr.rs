@@ -7,28 +7,21 @@ use image::{DynamicImage, GrayImage, ImageReader, Luma};
 use url::Url;
 
 const LONG_SIDE: u32 = 1600;
-const PIXEL_CAP: u64 = 40_000_000;
+const THUMBNAIL_PIXELS: u64 = 100_000_000;
+const SCAN_PIXELS: u64 = 40_000_000;
 
 pub const TOO_LARGE: &str = "The picture is too large to show.";
 
 pub fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let format = image::guess_format(bytes).map_err(|error| error.to_string())?;
-    let reader = || ImageReader::with_format(Cursor::new(bytes), format);
-    let (width, height) = reader()
-        .into_dimensions()
-        .map_err(|error| error.to_string())?;
-    if !scannable(width, height) {
-        return Err(TOO_LARGE.to_string());
-    }
-    reader().decode().map_err(|error| error.to_string())
+    decode_within(bytes, THUMBNAIL_PIXELS)
 }
 
 pub fn links(bytes: &[u8]) -> Vec<String> {
-    decode(bytes).map_or_else(|_| Vec::new(), |image| links_in(&image))
+    decode_within(bytes, SCAN_PIXELS).map_or_else(|_| Vec::new(), |image| links_in(&image))
 }
 
 pub fn links_in(image: &DynamicImage) -> Vec<String> {
-    if !scannable(image.width(), image.height()) {
+    if !within(image.width(), image.height(), SCAN_PIXELS) {
         return Vec::new();
     }
     let small = if image.width().max(image.height()) > LONG_SIDE {
@@ -68,8 +61,20 @@ fn web_address(payload: &str) -> Option<String> {
     .then(|| payload.to_string())
 }
 
-fn scannable(width: u32, height: u32) -> bool {
-    u64::from(width) * u64::from(height) <= PIXEL_CAP
+fn decode_within(bytes: &[u8], cap: u64) -> Result<DynamicImage, String> {
+    let format = image::guess_format(bytes).map_err(|error| error.to_string())?;
+    let reader = || ImageReader::with_format(Cursor::new(bytes), format);
+    let (width, height) = reader()
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    if !within(width, height, cap) {
+        return Err(TOO_LARGE.to_string());
+    }
+    reader().decode().map_err(|error| error.to_string())
+}
+
+fn within(width: u32, height: u32, cap: u64) -> bool {
+    u64::from(width) * u64::from(height) <= cap
 }
 
 #[cfg(test)]
@@ -194,6 +199,10 @@ pub(crate) mod tests {
     #[test]
     fn an_image_claiming_more_than_the_cap_is_never_decoded() {
         assert_eq!(
+            super::decode(&claiming(10001, 10000)).err().as_deref(),
+            Some(super::TOO_LARGE)
+        );
+        assert_ne!(
             super::decode(&claiming(8001, 5000)).err().as_deref(),
             Some(super::TOO_LARGE)
         );
@@ -204,9 +213,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_image_past_the_pixel_cap_is_not_scanned() {
-        assert!(super::scannable(8000, 5000));
-        assert!(!super::scannable(8001, 5000));
-        assert!(!super::scannable(u32::MAX, u32::MAX));
+    fn an_image_past_the_scan_cap_is_not_scanned() {
+        use super::{SCAN_PIXELS, THUMBNAIL_PIXELS, within};
+        assert!(within(8000, 5000, SCAN_PIXELS));
+        assert!(!within(8001, 5000, SCAN_PIXELS));
+        assert!(within(10000, 10000, THUMBNAIL_PIXELS));
+        assert!(!within(10001, 10000, THUMBNAIL_PIXELS));
+        assert!(!within(u32::MAX, u32::MAX, THUMBNAIL_PIXELS));
+        assert_eq!(
+            super::decode_within(&claiming(8001, 5000), SCAN_PIXELS)
+                .err()
+                .as_deref(),
+            Some(super::TOO_LARGE)
+        );
     }
 }
