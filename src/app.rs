@@ -14,8 +14,8 @@ use eframe::egui::{
 };
 use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind, Link,
-    MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Sites, Status, Store,
-    Warning, address_domain, judge, shown_address, too_broad_sender,
+    MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store, Warning,
+    address_domain, shown_address, too_broad_sender,
 };
 
 use crate::audio::{self, Audio};
@@ -436,6 +436,7 @@ struct AudioLoad {
 struct LinkPanel {
     link: Link,
     sender: Option<(String, Vec<Warning>)>,
+    warned: bool,
     refusal: Option<String>,
     focused: bool,
 }
@@ -2038,21 +2039,11 @@ impl App {
     }
 
     fn marks_for(&self, conversation: &Conversation, message: &Message, trust: &Trust) -> Marks {
-        Marks {
-            sites: self.sites(Some(judged_message(conversation, message)), trust),
-            as_addresses: self.settings.links_as_addresses,
-        }
-    }
-
-    fn sites(&self, judged: Option<&Message>, trust: &Trust) -> Sites {
-        Sites {
-            approved: self
-                .settings
-                .approved_entries()
-                .map(str::to_string)
-                .collect(),
-            vouched: judged.and_then(|message| trust::vouched(message, trust)),
-        }
+        Marks::new(
+            &self.settings,
+            Some(judged_message(conversation, message)),
+            trust,
+        )
     }
 
     fn follow(&mut self, href: &str, text: &str, from: Option<&Message>) {
@@ -2061,17 +2052,16 @@ impl App {
             return;
         }
         let trust = self.trust();
-        let sites = self.sites(from, &trust);
-        let sender = from.and_then(|message| message.from.as_ref());
-        let claimed = sender.and_then(|person| person.claimed.as_deref());
-        let Some(link) = judge(href, text, &sites, claimed, trust.targets()) else {
+        let Some(link) = Marks::new(&self.settings, from, &trust).judge(href, text) else {
             return;
         };
-        if from.is_some() && link.approved && link.warnings.is_empty() {
+        if from.is_some() && link.opens_at_once() {
             (self.opener)(&link.address);
             return;
         }
+        let sender_warned = from.is_some_and(|message| !message.warnings.is_empty());
         self.link_panel = Some(LinkPanel {
+            warned: sender_warned || !link.warnings.is_empty(),
             link,
             sender: from.and_then(|message| {
                 let person = message.from.as_ref()?;
@@ -2227,11 +2217,12 @@ impl App {
                     .sender
                     .as_ref()
                     .map(|(address, warnings)| (address.as_str(), warnings.as_slice()));
-                let focus_cancel = !panel.focused && !panel.link.warnings.is_empty();
+                let focus_cancel = !panel.focused && panel.warned;
                 act = link_panel::show(
                     ui,
                     &panel.link,
                     sender,
+                    panel.warned,
                     panel.refusal.as_deref(),
                     focus_cancel,
                     &palette,
@@ -5125,6 +5116,47 @@ mod tests {
         assert_eq!(
             panel.sender,
             Some(("ana@vendor.example".to_string(), vec![Warning::FakeReply]))
+        );
+    }
+
+    #[test]
+    fn a_warned_sender_s_link_opens_the_panel_warned() {
+        let mut app = demo_app();
+        let opened = recording(&mut app);
+        app.settings.approve("example.org").unwrap();
+        let mut message = unread("ana@vendor.example", &[]);
+        message.warnings = vec![Warning::FakeReply];
+        app.follow("https://garden.example/a", "", Some(&message));
+        let panel = app.link_panel.as_ref().expect("the panel");
+        assert!(panel.link.warnings.is_empty());
+        assert!(panel.warned);
+        app.link_panel = None;
+        app.follow("https://www.example.org/a", "", Some(&message));
+        assert!(app.link_panel.is_none());
+        assert_eq!(*opened.borrow(), ["https://www.example.org/a"]);
+        app.follow(
+            "https://garden.example/a",
+            "",
+            Some(&unread("ana@vendor.example", &[])),
+        );
+        assert!(!app.link_panel.as_ref().expect("the panel").warned);
+    }
+
+    #[test]
+    fn a_warned_sender_s_panel_takes_the_focus_from_the_composer() {
+        let mut app = demo_app();
+        recording(&mut app);
+        let ctx = egui::Context::default();
+        let elsewhere = egui::Id::unique("composer field");
+        ctx.memory_mut(|memory| memory.request_focus(elsewhere));
+        let mut message = unread("ana@vendor.example", &[]);
+        message.warnings = vec![Warning::FakeReply];
+        app.follow("https://garden.example/a", "", Some(&message));
+        key_frame(&mut app, &ctx, Vec::new());
+        let focused = ctx.memory(|memory| memory.focused());
+        assert!(
+            focused.is_some() && focused != Some(elsewhere),
+            "{focused:?}"
         );
     }
 

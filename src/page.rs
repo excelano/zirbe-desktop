@@ -24,7 +24,10 @@ use eframe::egui::{
 };
 use style::computed_values::overflow_x::T as Overflow;
 use style::values::computed::Size;
-use zirbe_store::{Sites, destination, judge, names_site, shown_host};
+use zirbe_store::{Message, Sites, Targets, destination, judge, names_site, shown_host};
+
+use crate::settings::Settings;
+use crate::trust::{self, Trust};
 
 pub const PROBE: f32 = 320.0;
 pub const FLUID: f32 = 720.0;
@@ -117,7 +120,32 @@ pub struct Link {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Marks {
     pub sites: Sites,
+    pub claimed: Option<String>,
+    pub targets: Arc<Targets>,
     pub as_addresses: bool,
+}
+
+impl Marks {
+    pub fn new(settings: &Settings, message: Option<&Message>, trust: &Trust) -> Marks {
+        Marks {
+            sites: trust::sites(settings, message, trust),
+            claimed: message
+                .and_then(|message| message.from.as_ref())
+                .and_then(|from| from.claimed.clone()),
+            targets: Arc::clone(trust.targets()),
+            as_addresses: settings.links_as_addresses,
+        }
+    }
+
+    pub fn judge(&self, href: &str, text: &str) -> Option<zirbe_store::Link> {
+        judge(
+            href,
+            text,
+            &self.sites,
+            self.claimed.as_deref(),
+            &self.targets,
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -882,7 +910,7 @@ enum Content {
 
 struct Marking {
     link: NodeId,
-    approved: bool,
+    opens: bool,
     host: String,
     address: String,
     content: Content,
@@ -924,7 +952,7 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
                 return None;
             }
             let text = node.text_content();
-            let judged = judge(&href, &text, &marks.sites, None, &Default::default())?;
+            let judged = marks.judge(&href, &text)?;
             let content = if !text.trim().is_empty() {
                 let plain = node.children.iter().all(|&child| {
                     document
@@ -937,7 +965,7 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
             };
             Some(Marking {
                 link: id,
-                approved: judged.approved,
+                opens: judged.opens_at_once(),
                 host: judged.host,
                 address: judged.address,
                 content,
@@ -956,7 +984,7 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
     let mut marked = Marked::default();
     let mut mutator = document.mutate();
     for marking in markings {
-        if !marking.approved {
+        if !marking.opens {
             mutator.set_attribute(marking.link, mark_name(), "link");
         }
         let host_after = match marking.content {
@@ -972,7 +1000,7 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
                 };
                 !named
             }
-            Content::Image(image) if !marking.approved => {
+            Content::Image(image) if !marking.opens => {
                 let span = |mutator: &mut blitz_dom::DocumentMutator, value: &str| {
                     mutator.create_element(
                         QualName::new(None, ns!(html), local_name!("span")),
@@ -996,7 +1024,7 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
             Content::Image(_) => false,
             Content::Empty => true,
         };
-        if host_after && !marking.approved {
+        if host_after && !marking.opens {
             let host = mutator.create_element(
                 QualName::new(None, ns!(html), local_name!("span")),
                 vec![mark("host")],
@@ -1430,6 +1458,32 @@ mod tests {
             "rgb(0, 0, 238)"
         );
         assert!(!page_text(document).contains("(evil.example)"));
+    }
+
+    #[test]
+    fn an_approved_site_s_warned_link_is_marked() {
+        let renderer = marked(
+            "<p><a href=\"https://www.example.org/wp-admin/x\">Sign in</a></p>",
+            approving("example.org"),
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        assert_eq!(
+            document.resolved_style_value(the_link(document), "color"),
+            RED
+        );
+        assert!(page_text(document).contains("Sign in (www.example.org)"));
+    }
+
+    #[test]
+    fn a_link_leaving_the_brand_the_sender_claims_is_marked() {
+        let mut marks = approving("evil.example");
+        marks.claimed = Some("PayPal".into());
+        let renderer = marked("<p><a href=\"https://evil.example/a\">Pay</a></p>", marks);
+        let document = renderer.document.as_ref().expect("a document");
+        assert_eq!(
+            document.resolved_style_value(the_link(document), "color"),
+            RED
+        );
     }
 
     #[test]

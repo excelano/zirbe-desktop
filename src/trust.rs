@@ -2,10 +2,11 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use zirbe_store::{
-    Account, Arrival, BRANDS, Conversation, Judge, Message, Person, Targets, Warning,
+    Account, Arrival, BRANDS, Conversation, Judge, Message, Person, Sites, Targets, Warning,
     address_domain, shown_address, warnings,
 };
 
@@ -17,7 +18,7 @@ pub struct Trust {
     book: HashMap<String, Option<String>>,
     approved: Vec<String>,
     warned: HashMap<String, Vec<Warning>>,
-    targets: Targets,
+    targets: Arc<Targets>,
 }
 
 impl Trust {
@@ -40,7 +41,7 @@ impl Trust {
             book: names,
             approved: settings.approved_entries().map(str::to_string).collect(),
             warned: HashMap::new(),
-            targets: Targets::default(),
+            targets: Arc::default(),
         }
     }
 
@@ -79,7 +80,7 @@ impl Trust {
         others
     }
 
-    pub fn targets(&self) -> &Targets {
+    pub fn targets(&self) -> &Arc<Targets> {
         &self.targets
     }
 
@@ -119,6 +120,13 @@ pub fn vouched(message: &Message, trust: &Trust) -> Option<String> {
         .then(|| address_domain(&from.address))
 }
 
+pub fn sites(settings: &Settings, message: Option<&Message>, trust: &Trust) -> Sites {
+    Sites {
+        approved: settings.approved_entries().map(str::to_string).collect(),
+        vouched: message.and_then(|message| vouched(message, trust)),
+    }
+}
+
 pub fn by_user(message: &Message, own: impl Fn(&str) -> bool) -> bool {
     message.in_sent && message.from.as_ref().is_some_and(|from| own(&from.address))
 }
@@ -133,7 +141,7 @@ pub fn judge(
     let drafted = |message: &Message| {
         message.in_drafts && message.from.as_ref().is_some_and(|from| own(&from.address))
     };
-    trust.targets = trust.build_targets(accounts);
+    trust.targets = Arc::new(trust.build_targets(accounts));
     let known = |address: &str| trust.knows(address);
     let written_to = written_to(conversations, &mine);
     let judge = Judge::new(&known, &own, &mine, &written_to, trust.targets());
@@ -259,7 +267,7 @@ mod tests {
         Account, Alert, Arrival, Attendee, Conversation, Invite, Message, Person, Warning,
     };
 
-    use super::{Trust, judge, sender_of, vouched};
+    use super::{Trust, judge, sender_of, sites, vouched};
     use crate::settings::Settings;
 
     fn person(name: Option<&str>, address: &str) -> Person {
@@ -887,10 +895,8 @@ mod tests {
         let stranger = message(person(None, "orders@other.example"), Vec::new());
         assert_eq!(vouched(&stranger, &trust), None);
         let free = message(person(None, "friend@gmail.com"), Vec::new());
-        let sites = zirbe_store::Sites {
-            approved: Vec::new(),
-            vouched: vouched(&free, &trust),
-        };
-        assert!(!sites.approves("gmail.com"));
+        assert!(!sites(&settings, Some(&free), &trust).approves("gmail.com"));
+        assert!(sites(&settings, Some(&known), &trust).approves("www.shop.example"));
+        assert!(!sites(&settings, None, &trust).approves("www.shop.example"));
     }
 }

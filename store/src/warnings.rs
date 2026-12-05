@@ -76,12 +76,13 @@ impl Warning {
     }
 }
 
-#[derive(Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Targets {
     exact: HashSet<String>,
     by_suffix: HashMap<String, Vec<Target>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 struct Target {
     domain: String,
     label: String,

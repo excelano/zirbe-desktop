@@ -137,6 +137,12 @@ pub struct Link {
     pub cleaned: Option<String>,
 }
 
+impl Link {
+    pub fn opens_at_once(&self) -> bool {
+        self.approved && self.warnings.is_empty()
+    }
+}
+
 pub fn destination(href: &str, text: &str) -> Option<Url> {
     let (linked, shown) = resolved(href, text)?;
     Some(shown.unwrap_or(linked))
@@ -741,6 +747,32 @@ mod tests {
         assert_eq!(
             plain("https://notgoogle.com/url?q=https://evil.example/", "").host,
             "notgoogle.com"
+        );
+    }
+
+    #[test]
+    fn a_link_opens_at_once_only_when_approved_and_unwarned() {
+        let t = Targets::default();
+        let approved = sites(&["example.org"], None);
+        assert!(
+            judge("https://www.example.org/a", "", &approved, None, &t)
+                .unwrap()
+                .opens_at_once()
+        );
+        let warned = judge(
+            "https://www.example.org/wp-admin/x",
+            "",
+            &approved,
+            None,
+            &t,
+        )
+        .unwrap();
+        assert!(warned.approved);
+        assert!(!warned.opens_at_once());
+        assert!(
+            !judge("https://garden.example/a", "", &approved, None, &t)
+                .unwrap()
+                .opens_at_once()
         );
     }
 

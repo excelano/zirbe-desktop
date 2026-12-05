@@ -52,10 +52,9 @@ impl Button {
     }
 }
 
-pub fn buttons(link: &Link) -> Vec<Button> {
-    let warned = !link.warnings.is_empty();
+pub fn buttons(link: &Link, warned: bool) -> Vec<Button> {
     let mut buttons = Vec::new();
-    if link.approve.is_some() {
+    if link.approve.is_some() && !warned {
         buttons.push(Button::Approve);
     }
     if !warned {
@@ -86,6 +85,7 @@ pub fn show(
     ui: &mut Ui,
     link: &Link,
     sender: Option<(&str, &[Warning])>,
+    warned: bool,
     refusal: Option<&str>,
     focus_cancel: bool,
     palette: &Palette,
@@ -131,7 +131,7 @@ pub fn show(
     ui.add_space(10.0);
     let mut act = None;
     ui.horizontal_wrapped(|ui| {
-        let buttons = buttons(link);
+        let buttons = buttons(link, warned);
         for (button, gap) in buttons.iter().zip(gaps(&buttons)) {
             if gap {
                 ui.add_space(24.0);
@@ -179,7 +179,10 @@ mod tests {
     use super::{Button, buttons, gaps};
 
     fn labels(link: &Link) -> Vec<&'static str> {
-        buttons(link).into_iter().map(Button::label).collect()
+        buttons(link, !link.warnings.is_empty())
+            .into_iter()
+            .map(Button::label)
+            .collect()
     }
 
     fn judged(href: &str) -> Link {
@@ -220,6 +223,25 @@ mod tests {
     }
 
     #[test]
+    fn a_warned_sender_s_clean_link_offers_no_approval_and_opens_only_anyway() {
+        let clean = judged("https://garden.example/seeds?utm_source=mail");
+        assert!(clean.warnings.is_empty() && clean.approve.is_some());
+        let labels: Vec<&str> = buttons(&clean, true)
+            .into_iter()
+            .map(Button::label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Copy Address",
+                "Cancel",
+                "Open Without Tracking",
+                "Open Anyway"
+            ]
+        );
+    }
+
+    #[test]
     fn opening_without_tracking_is_offered_when_the_address_has_tracking() {
         let tagged = labels(&judged("https://garden.example/seeds?utm_source=mail"));
         assert!(tagged.contains(&"Open Without Tracking"));
@@ -232,7 +254,7 @@ mod tests {
 
     #[test]
     fn one_gap_sets_the_opening_buttons_apart_after_cancel() {
-        let warned = buttons(&judged("http://192.0.2.7/login?utm_source=mail"));
+        let warned = buttons(&judged("http://192.0.2.7/login?utm_source=mail"), true);
         let gapped: Vec<Button> = warned
             .iter()
             .zip(gaps(&warned))
@@ -240,7 +262,10 @@ mod tests {
             .map(|(button, _)| *button)
             .collect();
         assert_eq!(gapped, [Button::WithoutTracking]);
-        let clean = buttons(&judged("https://garden.example/seeds?utm_source=mail"));
+        let clean = buttons(
+            &judged("https://garden.example/seeds?utm_source=mail"),
+            false,
+        );
         assert!(gaps(&clean).iter().all(|gap| !gap));
     }
 }

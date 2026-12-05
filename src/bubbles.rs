@@ -12,8 +12,8 @@ use eframe::egui::{
     TextFormat, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use zirbe_store::{
-    Account, CardState, Conversation, Message, Method, Moment, Person, Sites, Warning,
-    address_domain, destination, shown_address, shown_host,
+    Account, CardState, Conversation, Message, Method, Moment, Person, Warning, address_domain,
+    shown_address, shown_host,
 };
 
 use crate::audio::{self, Sound};
@@ -21,6 +21,7 @@ use crate::contacts::Faces;
 use crate::dates;
 use crate::list;
 use crate::media::{is_audio, is_video};
+use crate::page::Marks;
 use crate::palette::Palette;
 use crate::sender_panel::{self, Act};
 use crate::settings::Settings;
@@ -1172,6 +1173,11 @@ fn thumbnail(
     attachment_choice(&response, index)
 }
 
+fn chip(link: &str, marks: &Marks) -> Option<(String, bool)> {
+    let judged = marks.judge(link, "")?;
+    Some((shown_host(&judged.host), judged.opens_at_once()))
+}
+
 fn qr_chips(
     ui: &mut Ui,
     message: &Message,
@@ -1182,28 +1188,16 @@ fn qr_chips(
     if links.is_empty() {
         return None;
     }
-    let sites = Sites {
-        approved: view
-            .settings
-            .approved_entries()
-            .map(str::to_string)
-            .collect(),
-        vouched: trust::vouched(message, view.trust),
-    };
+    let marks = Marks::new(view.settings, Some(message), view.trust);
     let mut chosen = None;
     for link in links {
-        let Some(host) = destination(link, "").and_then(|to| to.host_str().map(str::to_string))
-        else {
+        let Some((host, opens)) = chip(link, &marks) else {
             continue;
         };
-        let color = if sites.approves(&host) {
-            palette.text
-        } else {
-            palette.failure
-        };
+        let color = if opens { palette.text } else { palette.failure };
         let chip = ui
             .add(egui::Button::new(
-                RichText::new(format!("⧉ {}", shown_host(&host))).color(color),
+                RichText::new(format!("⧉ {host}")).color(color),
             ))
             .on_hover_text("A web address read from a QR code in this image");
         if chip.clicked() {
@@ -1562,7 +1556,38 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Alert, Conversation, Invite, Message, Person, Warning};
 
-    use super::{folds_more, judged_copy, notes};
+    use super::{chip, folds_more, judged_copy, notes};
+    use crate::page::Marks;
+    use crate::settings::Settings;
+    use crate::trust::Trust;
+
+    #[test]
+    fn a_qr_chip_is_red_unless_its_link_opens_at_once() {
+        let mut settings = Settings::default();
+        settings.approve("example.org").expect("a narrow site");
+        let trust = Trust::new(&settings, &[]);
+        let message = Message {
+            from: Some(Person {
+                name: None,
+                address: "ana@vendor.example".into(),
+                claimed: None,
+            }),
+            ..invitation("")
+        };
+        let marks = Marks::new(&settings, Some(&message), &trust);
+        assert_eq!(
+            chip("https://www.example.org/a", &marks),
+            Some(("www.example.org".to_string(), true))
+        );
+        assert_eq!(
+            chip("https://www.example.org/wp-admin/x", &marks),
+            Some(("www.example.org".to_string(), false))
+        );
+        assert_eq!(
+            chip("https://garden.example/", &marks),
+            Some(("garden.example".to_string(), false))
+        );
+    }
 
     fn invitation(text: &str) -> Message {
         Message {

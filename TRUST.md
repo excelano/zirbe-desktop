@@ -238,21 +238,22 @@ raises no sender warning.
 In a message drawn as HTML, in its bubble or in Web View, each link that leads
 to an `https` or `http` address is drawn by where it leads; a `mailto:` link,
 and a link that is not judged, is left as the sender drew it. A link to an
-approved site is left as the sender styled it. Any other link's text is drawn in
-red (`#C62828`) and bold and is followed by its host in parentheses in the same
-style, unless the link holds only text, with no element inside it, and that text
-is itself an address on the host's site by the rule above. A link that holds an
-image and no text gets a yellow lock badge over the image's top left corner in
-place of the host, and no badge while the image is not shown; a link with
-neither text nor an image is followed by its host. With "Show links as their
-addresses" on, each link with text is written as the host and path it leads to,
-the path cut to 60 characters, and a link that holds only an image keeps its
-image. The page is drawn again when Approved sites, the setting or the sender's
-vouching changes. The marking resists a sender's styling: its colour, size,
-spacing and generated text cannot be overridden, and marks a message writes
-itself are removed before the page is marked. A message can still cover or clip
-part of its own page, so the marking is not the guarantee; the link panel,
-which every unapproved link opens, always shows the true host.
+approved site with no link warning is left as the sender styled it. Any other
+link's text is drawn in red (`#C62828`) and bold and is followed by its host in
+parentheses in the same style, unless the link holds only text, with no element
+inside it, and that text is itself an address on the host's site by the rule
+above. A link that holds an image and no text gets a yellow lock badge over the
+image's top left corner in place of the host, and no badge while the image is
+not shown; a link with neither text nor an image is followed by its host. With
+"Show links as their addresses" on, each link with text is written as the host
+and path it leads to, the path cut to 60 characters, and a link that holds only
+an image keeps its image. The page is drawn again when Approved sites, the
+setting or the sender's vouching changes. The marking resists a sender's
+styling: its colour, size, spacing and generated text cannot be overridden, and
+marks a message writes itself are removed before the page is marked. A message
+can still cover or clip part of its own page, so the marking is not the
+guarantee; the link panel, which every link that does not open at once opens,
+always shows the true host.
 
 A link is checked for six warnings, about the host it leads to. A numeric
 address warning is given when the host is an IPv4 or IPv6 address. An
@@ -281,19 +282,20 @@ the user chooses Show Images and it has loaded), each QR code whose content is
 an `https` or `http` address with a host becomes a chip under the picture that
 names the host it leads to; a code holding anything else, such as text or a
 phone number, is ignored. An attachment's chip is drawn in red unless its site
-is approved, and a chip in a page is marked like any other link there. A chip
-is judged as a link in a message drawn as HTML is, with the same warnings.
-Codes are read on the device, nothing is fetched to read them, and a picture of
-more than 40 million pixels is not read.
+is approved and it has no link warning, and a chip in a page is marked like any
+other link there. A chip is judged as a link in a message drawn as HTML is, with
+the same warnings. Codes are read on the device, nothing is fetched to read
+them, and a picture of more than 40 million pixels is not read.
 
 Approving a link's site approves the registrable domain of its host, which on a
-platform that gives customers their own subdomains, such as `github.io`, is
-that customer's subdomain. It is not offered for a numeric address, a host
-where anyone can publish, a click-tracking service, a domain the rules refuse as
-too broad, or a link with any warning.
+platform that gives customers their own subdomains, such as `github.io`, is that
+customer's subdomain. It is not offered for a numeric address, a host where
+anyone can publish, a click-tracking service, a domain the rules refuse as too
+broad, a link with any warning, or a link in a message with a sender warning.
 
 Clicking a link in a message drawn as HTML, or a QR code's chip, opens it at
-once when its site is approved and it has no warning. Any other link, and every
+once when its site is approved and it has no link warning, even when its sender
+has a warning, since the user approved where it leads. Any other link, and every
 other web link Zirbe offers outside a message's page (a meeting's join link, a
 list's unsubscribe page), opens the link panel first, and nothing opens until
 the user chooses. The panel shows the sender's address and the message's sender
@@ -303,9 +305,10 @@ site it opens, the host the message linked to instead; that the host is a
 click-tracking service, or one where anyone can publish, when it is; and each
 link warning. It offers Approve Site and Open when approving the site is
 offered, Open Once, Open Without Tracking when the address holds tracking
-parameters, Copy Address and Cancel. When a link warning applies, Open Once
-reads Open Anyway, and it and Open Without Tracking stand apart after Cancel,
-which holds the keyboard focus.
+parameters, Copy Address and Cancel. When a link warning or a sender warning
+applies, Approve Site and Open is not offered, Open Once reads Open Anyway, and
+it and Open Without Tracking stand apart after Cancel, which holds the keyboard
+focus.
 
 ## How trust is granted
 
