@@ -1,3 +1,27 @@
+zirbe (0.26.0) unstable; urgency=medium
+
+  * A link can't clip its own address or restyle its first letter, and the site named after a link grows with the text around it
+  * A large photo shows its thumbnail again, and reading QR codes in a message's pictures no longer holds up drawing the page
+  * Google redirects written as /url/ or /URL are followed, and a list naming two brands keeps its name only once both have posted to it
+  * A link in mail with a sender warning can't approve its site, and a page or QR chip marks every link that won't open at once
+  * A list named after a brand is judged by its newest poster other than you, and keeps its name once the brand itself posts to it
+  * A brand named in any case is caught, and a list naming itself after a brand is titled by its sender's domain
+  * A brand spelled with a capital I for an l is caught, and an address mixing alphabets writes out the letters that don't belong
+  * A brand spelled in look-alike letters, a list naming itself a brand, and an address mixing alphabets are all caught
+  * A picture that breaks the image reader no longer stops later thumbnails from showing
+  * A huge or hostile picture in a message no longer ties up memory while its thumbnail is made
+  * A web address in a QR code becomes a link you can check before opening
+  * The link panel keeps the keyboard and Escape, and opens nothing when a site can't be approved
+  * A link to a site you haven't approved opens a panel that says where it goes
+  * A message's own styling can't hide where a link goes
+  * Links in a message show where they go until you approve the site
+  * A redirect Zirbe can't follow is never treated as the site it goes to
+  * A link that hides behind too many redirects or a click tracker can't be approved
+  * A link can't hide its host behind a trailing dot, a user name, or nested redirects
+  * A site anyone can publish on can't be approved
+
+ -- David M. Anderson <david.anderson@excelano.com>  Sat, 05 Dec 2026 10:57:39 -0600
+
 zirbe (0.25.0) unstable; urgency=medium
 
   * A hidden character in a domain is shown and judged, never dropped
