@@ -547,6 +547,7 @@ impl Demo {
                 LINKS,
                 vec![garden.clone()],
                 vec![Line {
+                    attachments: &[QR_ATTACHMENT],
                     seen: false,
                     ..line(
                         garden.clone(),
@@ -921,6 +922,8 @@ impl MailSource for Demo {
         let name = message.attachments.get(index).cloned().unwrap_or_default();
         let bytes = if name.ends_with(".wav") {
             chime()
+        } else if name == QR_ATTACHMENT {
+            DEMO_QR_PNG.to_vec()
         } else {
             format!("A sample attachment named {name}.\n").into_bytes()
         };
@@ -964,6 +967,7 @@ impl MailSource for Demo {
 const NEWSLETTER: &str = "Trail notes: December";
 const BUTTON_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAcCAIAAAARGi3VAAAAQElEQVR42u3QMQ0AAAgDsPlBCzrw7wAHPLxNqqCpaQ5RIEiQIEGCBAkShCBBggQJEiRIEIIECRIkSJAgQQgS9LPgVyYIBm+ZEAAAAABJRU5ErkJggg==";
 const LINKS: &str = "Spring offers at Lindenmoor";
+const QR_ATTACHMENT: &str = "pre-order-qr.png";
 
 pub(crate) const DEMO_QR_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,

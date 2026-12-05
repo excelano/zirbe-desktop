@@ -27,6 +27,7 @@ mod palette;
 mod paths;
 mod people;
 mod people_and_sites;
+mod qr;
 #[cfg(feature = "screenshot")]
 mod screenshot;
 mod sender_panel;

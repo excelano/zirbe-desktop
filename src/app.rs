@@ -322,6 +322,35 @@ fn view_choice(ui: &mut Ui, view: View, unread: usize, searching: bool) -> Optio
     chosen
 }
 
+enum Picture {
+    Image,
+    Video(String),
+    Poster,
+}
+
+type Decoded = (egui::ColorImage, Vec<String>);
+
+fn thumbnail(bytes: Vec<u8>, scan: bool) -> Reply<Decoded> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let decoded = image::load_from_memory(&bytes)
+            .map_err(|error| error.to_string())
+            .map(|image| {
+                let small = image.thumbnail(480, 480).to_rgba8();
+                let size = [small.width() as usize, small.height() as usize];
+                let pixels = egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());
+                let links = if scan {
+                    crate::qr::links_in(&image)
+                } else {
+                    Vec::new()
+                };
+                (pixels, links)
+            });
+        let _ = sender.send(decoded);
+    });
+    receiver
+}
+
 fn judged_message<'a>(conversation: &'a Conversation, message: &'a Message) -> &'a Message {
     conversation
         .messages
@@ -435,7 +464,8 @@ pub struct App {
     opener: Box<dyn FnMut(&str)>,
     unsubscribing: Option<Unsubscribing>,
     thumbs: HashMap<String, bubbles::Thumb>,
-    thumb_loads: Vec<(String, Option<String>, Reply<Vec<u8>>)>,
+    thumb_loads: Vec<(String, Picture, Reply<Vec<u8>>)>,
+    thumb_decodes: Vec<(String, Reply<Decoded>)>,
     audio: Audio,
     audio_load: Option<AudioLoad>,
     hearing: Option<Hearing>,
@@ -513,6 +543,7 @@ impl App {
             unsubscribing: None,
             thumbs: HashMap::new(),
             thumb_loads: Vec::new(),
+            thumb_decodes: Vec::new(),
             audio: Audio::default(),
             audio_load: None,
             hearing: None,
@@ -703,33 +734,38 @@ impl App {
 
     fn poll_thumbs(&mut self, ctx: &egui::Context) {
         let mut waiting = Vec::new();
-        for (key, video, reply) in std::mem::take(&mut self.thumb_loads) {
-            match arrived(&reply, ctx) {
-                None => waiting.push((key, video, reply)),
-                Some(Ok(bytes)) if let Some(name) = &video => {
-                    waiting.push((key, None, media::poster(name, bytes)));
+        for (key, picture, reply) in std::mem::take(&mut self.thumb_loads) {
+            match (arrived(&reply, ctx), picture) {
+                (None, picture) => waiting.push((key, picture, reply)),
+                (Some(Ok(bytes)), Picture::Video(name)) => {
+                    waiting.push((key, Picture::Poster, media::poster(&name, bytes)));
                 }
-                Some(result) => {
-                    let thumb = result
-                        .ok()
-                        .and_then(|bytes| image::load_from_memory(&bytes).ok())
-                        .map(|image| {
-                            let small = image.thumbnail(480, 480).to_rgba8();
-                            let size = [small.width() as usize, small.height() as usize];
-                            let pixels =
-                                egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());
-                            bubbles::Thumb::Ready(ctx.load_texture(
-                                &key,
-                                pixels,
-                                egui::TextureOptions::LINEAR,
-                            ))
-                        })
-                        .unwrap_or(bubbles::Thumb::Failed);
-                    self.thumbs.insert(key, thumb);
+                (Some(Ok(bytes)), picture) => {
+                    let scan = matches!(picture, Picture::Image);
+                    self.thumb_decodes.push((key, thumbnail(bytes, scan)));
+                }
+                (Some(Err(_)), _) => {
+                    self.thumbs.insert(key, bubbles::Thumb::Failed);
                 }
             }
         }
         self.thumb_loads = waiting;
+        let mut decoding = Vec::new();
+        for (key, reply) in std::mem::take(&mut self.thumb_decodes) {
+            match arrived(&reply, ctx) {
+                None => decoding.push((key, reply)),
+                Some(result) => {
+                    let thumb = result.map_or(bubbles::Thumb::Failed, |(pixels, links)| {
+                        bubbles::Thumb::Ready {
+                            texture: ctx.load_texture(&key, pixels, egui::TextureOptions::LINEAR),
+                            links,
+                        }
+                    });
+                    self.thumbs.insert(key, thumb);
+                }
+            }
+        }
+        self.thumb_decodes = decoding;
     }
 
     fn poll_audio(&mut self, ctx: &egui::Context) {
@@ -2835,14 +2871,13 @@ impl App {
                     let key = bubbles::thumb_key(&message, index);
                     if !self.thumbs.contains_key(&key) {
                         self.thumbs.insert(key.clone(), bubbles::Thumb::Loading);
-                        let video = message
-                            .attachments
-                            .get(index)
-                            .filter(|name| media::is_video(name))
-                            .cloned();
+                        let picture = match message.attachments.get(index) {
+                            Some(name) if media::is_video(name) => Picture::Video(name.clone()),
+                            _ => Picture::Image,
+                        };
                         self.thumb_loads.push((
                             key,
-                            video,
+                            picture,
                             self.source
                                 .mail()
                                 .attachment(&conversation.account, &message, index),
@@ -2862,6 +2897,7 @@ impl App {
                             });
                         }
                         Choice::Join(address) => self.follow(&address, "", None),
+                        Choice::Link(address) => self.follow(&address, "", Some(&message)),
                         Choice::Sender(act) => self.act_on_sender(act),
                         Choice::OpenInCalendar => {
                             if let Some(invite) = &message.invite {
@@ -3265,6 +3301,7 @@ impl App {
             Choice::Web { .. }
             | Choice::React(_)
             | Choice::Join(_)
+            | Choice::Link(_)
             | Choice::OpenInCalendar
             | Choice::Sender(_)
             | Choice::ReplyTo
@@ -5182,6 +5219,39 @@ mod tests {
         );
         pane_frame(&mut app, &ctx);
         assert!(approves(&app));
+    }
+
+    #[test]
+    fn a_large_image_is_decoded_off_the_ui_thread() {
+        let mut app = demo_app();
+        let ctx = egui::Context::default();
+        let image = crate::qr::tests::code_image(&["https://big.example/scan"], 4000);
+        let (reply, receiver) = std::sync::mpsc::channel();
+        reply
+            .send(Ok(crate::qr::tests::png(&image)))
+            .expect("the bytes");
+        app.thumbs
+            .insert("scan".into(), crate::bubbles::Thumb::Loading);
+        app.thumb_loads
+            .push(("scan".into(), super::Picture::Image, receiver));
+        let started = std::time::Instant::now();
+        app.poll_thumbs(&ctx);
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(matches!(
+            app.thumbs.get("scan"),
+            Some(crate::bubbles::Thumb::Loading)
+        ));
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while matches!(app.thumbs.get("scan"), Some(crate::bubbles::Thumb::Loading)) {
+            assert!(std::time::Instant::now() < deadline, "never decoded");
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll_thumbs(&ctx);
+        }
+        let Some(crate::bubbles::Thumb::Ready { texture, links }) = app.thumbs.get("scan") else {
+            panic!("no thumbnail");
+        };
+        assert_eq!(links, &["https://big.example/scan"]);
+        assert_eq!(texture.size(), [480, 480]);
     }
 
     fn demo_app() -> App {

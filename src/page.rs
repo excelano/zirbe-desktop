@@ -24,7 +24,7 @@ use eframe::egui::{
 };
 use style::computed_values::overflow_x::T as Overflow;
 use style::values::computed::Size;
-use zirbe_store::{Sites, judge, names_site, shown_host};
+use zirbe_store::{Sites, destination, judge, names_site, shown_host};
 
 pub const PROBE: f32 = 320.0;
 pub const FLUID: f32 = 720.0;
@@ -77,6 +77,7 @@ const MARKS_CSS: &str = "\
   background: #212121 !important;
 }
 ";
+const QR_STYLE: &str = "display: block; margin: 4px 0; font: 15px sans-serif";
 const BLOCKED_STYLE: &str = "display: inline-block; border: 1px solid #c8c8c8; padding: 2px 6px; \
      color: #666; font: 12px sans-serif; word-break: normal; overflow-wrap: normal";
 
@@ -373,6 +374,8 @@ struct Renderer {
     marked: Marked,
     built: Option<(u32, f32, bool)>,
     fetched: Fetched,
+    scanned: Scanned,
+    chipped: usize,
     size: Option<(u32, f32, bool)>,
     natural: Option<f32>,
     grown: bool,
@@ -396,6 +399,8 @@ impl Renderer {
             marked: Marked::default(),
             built: None,
             fetched: Fetched::default(),
+            scanned: Scanned::default(),
+            chipped: 0,
             size: None,
             natural: None,
             grown: false,
@@ -452,7 +457,8 @@ impl Renderer {
 
     fn document(&mut self, width: u32, scale: f32, fetch: bool) -> &mut HtmlDocument {
         if self.built != Some((width, scale, fetch)) {
-            let parse = |allowed: HashSet<String>| {
+            let mut scans = self.scanned.lock().expect("scanned lock").clone();
+            let mut parse = |allowed: HashSet<String>| {
                 let config = DocumentConfig {
                     viewport: Some(Viewport::new(width, 800, scale, ColorScheme::Light)),
                     base_url: Some(BASE_URL.into()),
@@ -460,6 +466,7 @@ impl Renderer {
                     net_provider: Some(Arc::new(Provider {
                         allowed,
                         fetched: Arc::clone(&self.fetched),
+                        scanned: Arc::clone(&self.scanned),
                         wake: self.wake.clone(),
                         fetches: OnceLock::new(),
                     })),
@@ -469,6 +476,7 @@ impl Renderer {
                 if !self.images {
                     label_blocked_images(&mut document);
                 }
+                add_qr_links(&mut document, &mut scans);
                 let marked = mark_links(&mut document, &self.marks);
                 (document, marked)
             };
@@ -491,6 +499,11 @@ impl Renderer {
             self.document = Some(document);
             self.marked = marked;
             self.built = Some((width, scale, fetch));
+            self.chipped = scans.values().filter(|links| !links.is_empty()).count();
+            let mut scanned = self.scanned.lock().expect("scanned lock");
+            for (source, links) in scans {
+                scanned.entry(source).or_insert(links);
+            }
         }
         self.document.as_mut().expect("a document")
     }
@@ -501,6 +514,9 @@ impl Renderer {
             self.natural = Some(content_width(self.document(probe, scale, false)));
         }
         let natural = self.natural;
+        if scanned_links(&self.scanned) != self.chipped {
+            self.built = None;
+        }
         self.document(width, scale, true);
         let document = self.document.as_mut().expect("a document");
         document.handle_messages();
@@ -742,6 +758,89 @@ fn label_blocked_images(document: &mut BaseDocument) {
         mutator.append_children(label, &[text]);
         mutator.replace_node_with(id, &[label]);
     }
+}
+
+fn scanned_links(scanned: &Scanned) -> usize {
+    scanned
+        .lock()
+        .expect("scanned lock")
+        .values()
+        .filter(|links| !links.is_empty())
+        .count()
+}
+
+fn add_qr_links(document: &mut BaseDocument, scans: &mut HashMap<String, Vec<String>>) {
+    let sources: Vec<(NodeId, String)> = document
+        .tree()
+        .iter()
+        .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("img")))
+        .filter_map(|(id, node)| Some((id, node.data.attr(local_name!("src"))?.trim().to_string())))
+        .collect();
+    let mut found = Vec::new();
+    for (image, source) in sources {
+        let key = if remote(&source) {
+            match url::Url::parse(&source) {
+                Ok(url) => url.to_string(),
+                Err(_) => continue,
+            }
+        } else {
+            source
+        };
+        let links = match scans.get(&key) {
+            Some(links) => links.clone(),
+            None if !remote(&key) => {
+                let links = crate::qr::links(&data_url(&key));
+                scans.insert(key, links.clone());
+                links
+            }
+            None => continue,
+        };
+        if !links.is_empty() {
+            found.push((outermost_link(document, image).unwrap_or(image), links));
+        }
+    }
+    let mut mutator = document.mutate();
+    for (after, links) in found {
+        let chips: Vec<NodeId> = links
+            .iter()
+            .filter_map(|link| {
+                let host = destination(link, "")?.host_str()?.to_string();
+                let chip = mutator.create_element(
+                    QualName::new(None, ns!(html), local_name!("span")),
+                    vec![Attribute {
+                        name: style(),
+                        value: QR_STYLE.into(),
+                    }],
+                );
+                let anchor = mutator.create_element(
+                    QualName::new(None, ns!(html), local_name!("a")),
+                    vec![Attribute {
+                        name: QualName::new(None, ns!(), local_name!("href")),
+                        value: link.as_str().into(),
+                    }],
+                );
+                let symbol = mutator.create_text_node("⧉ ");
+                let named = mutator.create_text_node(&shown_host(&host));
+                mutator.append_children(anchor, &[named]);
+                mutator.append_children(chip, &[symbol, anchor]);
+                Some(chip)
+            })
+            .collect();
+        mutator.insert_nodes_after(after, &chips);
+    }
+}
+
+fn outermost_link(document: &BaseDocument, id: NodeId) -> Option<NodeId> {
+    let mut outermost = None;
+    let mut parent = document.get_node(id)?.parent;
+    while let Some(ancestor) = parent {
+        let node = document.get_node(ancestor)?;
+        if node.data.is_element_with_tag_name(&local_name!("a")) {
+            outermost = Some(ancestor);
+        }
+        parent = node.parent;
+    }
+    outermost
 }
 
 fn marks_sheet() -> UserAgentStylesheet {
@@ -1069,10 +1168,12 @@ fn add_cells(document: &mut BaseDocument, runs: &[Vec<Vec<usize>>]) {
 }
 
 type Fetched = Arc<Mutex<HashMap<String, Bytes>>>;
+type Scanned = Arc<Mutex<HashMap<String, Vec<String>>>>;
 
 struct Provider {
     allowed: HashSet<String>,
     fetched: Fetched,
+    scanned: Scanned,
     wake: Sender<Command>,
     fetches: OnceLock<Sender<Fetch>>,
 }
@@ -1090,6 +1191,7 @@ impl Provider {
                 let queue = Arc::clone(&queue);
                 let wake = self.wake.clone();
                 let fetched = Arc::clone(&self.fetched);
+                let scanned = Arc::clone(&self.scanned);
                 std::thread::spawn(move || {
                     loop {
                         let next = queue.lock().map(|queue| queue.recv());
@@ -1097,6 +1199,10 @@ impl Provider {
                             return;
                         };
                         let bytes = Bytes::from(fetch_image(&url).unwrap_or_default());
+                        scanned
+                            .lock()
+                            .expect("scanned lock")
+                            .insert(url.clone(), crate::qr::links(&bytes));
                         fetched
                             .lock()
                             .expect("fetched lock")
@@ -1606,6 +1712,122 @@ mod tests {
         assert_eq!(
             document.resolved_style_value(own, "color"),
             "rgb(0, 0, 238)"
+        );
+    }
+
+    fn qr_links(document: &BaseDocument) -> Vec<(NodeId, String)> {
+        document
+            .tree()
+            .iter()
+            .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("a")))
+            .filter_map(|(id, node)| Some((id, node.data.attr(local_name!("href"))?.to_string())))
+            .filter(|(_, href)| href == "https://pay-portal.example/q")
+            .collect()
+    }
+
+    fn inline_qr() -> String {
+        use base64::Engine;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(crate::demo::DEMO_QR_PNG);
+        format!("<img src=\"data:image/png;base64,{encoded}\" width=\"222\" height=\"222\">")
+    }
+
+    #[test]
+    fn a_qr_code_in_an_inline_image_adds_a_link_after_it() {
+        let mut renderer = link_finder(&format!("<p>Scan to pay:</p>{}<p>Thanks</p>", inline_qr()));
+        let document = renderer.document.as_ref().expect("a document");
+        let links = qr_links(document);
+        assert_eq!(links.len(), 1);
+        let (link, _) = links[0];
+        let image = document
+            .tree()
+            .iter()
+            .find(|(_, node)| node.data.is_element_with_tag_name(&local_name!("img")))
+            .map(|(id, _)| id)
+            .expect("the image");
+        let image_rect = document.get_client_bounding_rect(image).expect("the image");
+        let link_rect = document.get_client_bounding_rect(link).expect("the link");
+        assert!(
+            link_rect.y >= image_rect.y + image_rect.height - 1.0,
+            "{link_rect:?}"
+        );
+        assert_eq!(document.resolved_style_value(link, "color"), RED);
+        let text = page_text(document);
+        assert!(text.contains("pay-portal.example"), "{text}");
+        assert!(!text.contains("(pay-portal.example)"), "{text}");
+        let found = renderer
+            .link_at(
+                (link_rect.x + link_rect.width / 2.0) as f32,
+                (link_rect.y + link_rect.height / 2.0) as f32,
+            )
+            .expect("the link where it is drawn");
+        assert_eq!(found.href, "https://pay-portal.example/q");
+        renderer.render(400, 1.0, true);
+        assert_eq!(
+            qr_links(renderer.document.as_ref().expect("a document")).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_qr_code_to_an_approved_site_keeps_the_page_style() {
+        let renderer = marked(&inline_qr(), approving("pay-portal.example"));
+        let document = renderer.document.as_ref().expect("a document");
+        let (link, _) = qr_links(document)[0];
+        assert_ne!(document.resolved_style_value(link, "color"), RED);
+    }
+
+    #[test]
+    fn a_qr_code_inside_a_link_adds_its_link_after_that_link() {
+        let renderer = link_finder(&format!(
+            "<p><a href=\"https://other.example/\">{}</a></p>",
+            inline_qr()
+        ));
+        let document = renderer.document.as_ref().expect("a document");
+        let (link, _) = qr_links(document)[0];
+        let mut parent = document.get_node(link).and_then(|node| node.parent);
+        while let Some(id) = parent {
+            let node = document.get_node(id).expect("a node");
+            assert!(!node.data.is_element_with_tag_name(&local_name!("a")));
+            parent = node.parent;
+        }
+    }
+
+    #[test]
+    fn a_qr_code_in_a_remote_image_adds_its_link_once_shown_and_loaded() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 1024]);
+                let body = crate::demo::DEMO_QR_PNG;
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        let html = format!(
+            "<p><img width=222 height=222 alt=\"Scan\" src=\"http://127.0.0.1:{port}/qr.png\"></p>"
+        );
+        let (wake, _keep) = mpsc::channel();
+        let mut hidden = Renderer::new(html.clone(), false, Marks::default(), wake, answers());
+        hidden.render(400, 1.0, true);
+        assert!(qr_links(hidden.document.as_ref().expect("a document")).is_empty());
+        let (wake, loads) = mpsc::channel();
+        let mut renderer = Renderer::new(html, true, Marks::default(), wake, answers());
+        renderer.render(400, 1.0, true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !matches!(loads.try_recv(), Ok(Command::Loaded)) {
+            assert!(Instant::now() < deadline, "never loaded");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        renderer.render(400, 1.0, true);
+        assert_eq!(
+            qr_links(renderer.document.as_ref().expect("a document")).len(),
+            1
         );
     }
 

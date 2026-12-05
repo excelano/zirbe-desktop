@@ -95,11 +95,13 @@ excelano/whisper.cpp-model-small's README, `demo.rs` the sample conversations
 behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,
 `link_panel.rs` the panel a link to a site the user has not approved opens (its
 true host, the facts and warnings about it, Approve Site and the ways to open
-it), and `page.rs` the Email View:
+it), `qr.rs` the web addresses read offline from the QR codes in a picture,
+and `page.rs` the Email View:
 Blitz (`blitz-html`, pinned to an exact beta) lays out and paints a message's
-HTML on its own thread into tiles the reading pane draws, after marking each
-link to a site the user has not approved, and its `NetProvider` is the only
-way the page reaches anything outside the message.
+HTML on its own thread into tiles the reading pane draws, after adding a link
+after each image holding a QR code and marking each link to a site the user
+has not approved, and its `NetProvider` is the only way the page reaches
+anything outside the message.
 
 ## Platforms
 

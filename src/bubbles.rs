@@ -12,8 +12,8 @@ use eframe::egui::{
     TextFormat, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use zirbe_store::{
-    Account, CardState, Conversation, Message, Method, Moment, Person, Warning, address_domain,
-    shown_address,
+    Account, CardState, Conversation, Message, Method, Moment, Person, Sites, Warning,
+    address_domain, destination, shown_address, shown_host,
 };
 
 use crate::audio::{self, Sound};
@@ -56,6 +56,7 @@ pub enum Choice {
     Join(String),
     OpenInCalendar,
     Sender(Act),
+    Link(String),
 }
 
 pub const REACTIONS: [&str; 6] = ["👍", "👎", "❤", "😂", "‼", "❓"];
@@ -64,7 +65,10 @@ const PLAYER: f32 = 280.0;
 
 pub enum Thumb {
     Loading,
-    Ready(egui::TextureHandle),
+    Ready {
+        texture: egui::TextureHandle,
+        links: Vec<String>,
+    },
     Failed,
 }
 
@@ -399,7 +403,7 @@ pub fn show(
             };
             choice = choice.or(invitation(ui, message, &around, None));
         }
-        let extra = extras(ui, message, mine, shape, view);
+        let extra = extras(ui, message, mine, shape, view, palette);
         if let Some(choice) = choice.or(extra).or(act.map(Choice::Sender)) {
             action = Some(Action {
                 message: message.clone(),
@@ -1087,6 +1091,7 @@ fn extras(
     mine: bool,
     shape: Rect,
     view: &View<'_>,
+    palette: &Palette,
 ) -> Option<Choice> {
     let mut chosen = None;
     let place = |ui: &mut Ui, width: f32, add: &mut dyn FnMut(&mut Ui)| {
@@ -1109,29 +1114,16 @@ fn extras(
             ui.set_max_width(THUMB * 2.0 + 12.0);
             for (index, name) in &images {
                 match view.thumbs.get(&thumb_key(message, *index)) {
-                    Some(Thumb::Ready(texture)) => {
-                        let size = texture.size_vec2();
-                        let scale = (THUMB / size.x.max(size.y)).min(1.0);
-                        let image = egui::Image::new((texture.id(), size * scale))
-                            .corner_radius(10.0)
-                            .sense(Sense::click());
-                        let response = ui
-                            .add(image)
-                            .on_hover_text(format!("{name}: click to open, right-click to save"));
-                        if is_video(name) {
-                            let center = response.rect.center();
-                            let painter = ui.painter();
-                            painter.circle_filled(center, 22.0, Color32::from_black_alpha(150));
-                            painter.text(
-                                center + vec2(2.0, 0.0),
-                                Align2::CENTER_CENTER,
-                                "▶",
-                                FontId::proportional(20.0),
-                                Color32::WHITE,
-                            );
-                        }
-                        if let Some(choice) = attachment_choice(&response, *index) {
-                            chosen = Some(choice);
+                    Some(Thumb::Ready { texture, links }) => {
+                        let choice = ui
+                            .vertical(|ui| {
+                                let opened = thumbnail(ui, texture, name, *index);
+                                let followed = qr_chips(ui, message, links, view, palette);
+                                opened.or(followed)
+                            })
+                            .inner;
+                        if choice.is_some() {
+                            chosen = choice;
                         }
                     }
                     Some(Thumb::Loading) => {
@@ -1148,6 +1140,76 @@ fn extras(
             }
         });
     });
+    chosen
+}
+
+fn thumbnail(
+    ui: &mut Ui,
+    texture: &egui::TextureHandle,
+    name: &str,
+    index: usize,
+) -> Option<Choice> {
+    let size = texture.size_vec2();
+    let scale = (THUMB / size.x.max(size.y)).min(1.0);
+    let image = egui::Image::new((texture.id(), size * scale))
+        .corner_radius(10.0)
+        .sense(Sense::click());
+    let response = ui
+        .add(image)
+        .on_hover_text(format!("{name}: click to open, right-click to save"));
+    if is_video(name) {
+        let center = response.rect.center();
+        let painter = ui.painter();
+        painter.circle_filled(center, 22.0, Color32::from_black_alpha(150));
+        painter.text(
+            center + vec2(2.0, 0.0),
+            Align2::CENTER_CENTER,
+            "▶",
+            FontId::proportional(20.0),
+            Color32::WHITE,
+        );
+    }
+    attachment_choice(&response, index)
+}
+
+fn qr_chips(
+    ui: &mut Ui,
+    message: &Message,
+    links: &[String],
+    view: &View<'_>,
+    palette: &Palette,
+) -> Option<Choice> {
+    if links.is_empty() {
+        return None;
+    }
+    let sites = Sites {
+        approved: view
+            .settings
+            .approved_entries()
+            .map(str::to_string)
+            .collect(),
+        vouched: trust::vouched(message, view.trust),
+    };
+    let mut chosen = None;
+    for link in links {
+        let Some(host) = destination(link, "").and_then(|to| to.host_str().map(str::to_string))
+        else {
+            continue;
+        };
+        let color = if sites.approves(&host) {
+            palette.text
+        } else {
+            palette.failure
+        };
+        let chip = ui
+            .add(egui::Button::new(
+                RichText::new(format!("⧉ {}", shown_host(&host))).color(color),
+            ))
+            .on_hover_text("A web address read from a QR code in this image");
+        if chip.clicked() {
+            chosen = Some(Choice::Link(link.clone()));
+        }
+    }
     chosen
 }
 

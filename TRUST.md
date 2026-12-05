@@ -251,25 +251,37 @@ anyone can publish gets no warning, because links to one are common in
 legitimate mail; the link is marked as shared instead, a plain fact that who
 wrote the page is unknown.
 
+A QR code in a picture is read as a link. In an image attachment, and in an
+image in a message drawn as HTML (one the message holds, or a remote one once
+the user chooses Show Images and it has loaded), each QR code whose content is
+an `https` or `http` address with a host becomes a chip under the picture that
+names the host it leads to; a code holding anything else, such as text or a
+phone number, is ignored. An attachment's chip is drawn in red unless its site
+is approved, and a chip in a page is marked like any other link there. A chip
+is judged as a link in a message drawn as HTML is, with the same warnings.
+Codes are read on the device, nothing is fetched to read them, and a picture of
+more than 40 million pixels is not read.
+
 Approving a link's site approves the registrable domain of its host, which on a
 platform that gives customers their own subdomains, such as `github.io`, is
 that customer's subdomain. It is not offered for a numeric address, a host
 where anyone can publish, a click-tracking service, a domain the rules refuse as
 too broad, or a link with any warning.
 
-Clicking a link in a message drawn as HTML opens it at once when its site is
-approved and it has no warning. Any other link, and every web link Zirbe offers
-outside a message's page (a meeting's join link, a list's unsubscribe page),
-opens the link panel first, and nothing opens until the user chooses. The panel
-shows the sender's address and the message's sender warnings; the host the link
-leads to, its registrable domain larger than the rest; the full address, cut to
-300 characters; when the link's text named the site it opens, the host the
-message linked to instead; that the host is a click-tracking service, or one
-where anyone can publish, when it is; and each link warning. It offers Approve
-Site and Open when approving the site is offered, Open Once, Open Without
-Tracking when the address holds tracking parameters, Copy Address and Cancel.
-When a link warning applies, Open Once reads Open Anyway, and it and Open
-Without Tracking stand apart after Cancel, which holds the keyboard focus.
+Clicking a link in a message drawn as HTML, or a QR code's chip, opens it at
+once when its site is approved and it has no warning. Any other link, and every
+other web link Zirbe offers outside a message's page (a meeting's join link, a
+list's unsubscribe page), opens the link panel first, and nothing opens until
+the user chooses. The panel shows the sender's address and the message's sender
+warnings; the host the link leads to, its registrable domain larger than the
+rest; the full address, cut to 300 characters; when the link's text named the
+site it opens, the host the message linked to instead; that the host is a
+click-tracking service, or one where anyone can publish, when it is; and each
+link warning. It offers Approve Site and Open when approving the site is
+offered, Open Once, Open Without Tracking when the address holds tracking
+parameters, Copy Address and Cancel. When a link warning applies, Open Once
+reads Open Anyway, and it and Open Without Tracking stand apart after Cancel,
+which holds the keyboard focus.
 
 ## How trust is granted
 
