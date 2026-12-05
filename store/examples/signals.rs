@@ -4,11 +4,17 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use zirbe_store::{Account, Judge, Message, Warning};
+use zirbe_store::{Account, BRANDS, Judge, Message, Warning, registrable};
 
 const USAGE: &str =
     "usage: signals --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]";
-const KINDS: [&str; 4] = ["Brand", "Invisible", "Address in name", "Fake reply"];
+const KINDS: [&str; 5] = [
+    "Brand",
+    "Invisible",
+    "Address in name",
+    "Fake reply",
+    "Look-alike",
+];
 const EXAMPLES: usize = 10;
 
 struct Options {
@@ -45,12 +51,25 @@ fn main() {
         sent.len(),
         written_to.len()
     );
+    let mut targets: Vec<String> = std::iter::once(options.me.as_str())
+        .chain(written_to.iter().map(String::as_str))
+        .filter_map(|address| registrable(address.rsplit_once('@')?.1))
+        .chain(
+            BRANDS
+                .iter()
+                .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string())),
+        )
+        .collect();
+    targets.sort();
+    targets.dedup();
+    println!("targets: {} domains", targets.len());
     let nobody = |_: &str| false;
     let own = |address: &str| account.owns(address);
     let judge = Judge {
         known: &nobody,
         own: &own,
         written_to: &written_to,
+        targets: &targets,
     };
     let folders = [
         ("inbox", Some(options.inbox.as_str()), "INBOX"),
@@ -171,5 +190,6 @@ fn kind(warning: &Warning) -> usize {
         Warning::Invisible => 1,
         Warning::AddressInName { .. } => 2,
         Warning::FakeReply => 3,
+        Warning::LookAlike { .. } => 4,
     }
 }

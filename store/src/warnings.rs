@@ -3,10 +3,15 @@
 
 use std::collections::HashSet;
 
+use unicode_security::{MixedScript, skeleton};
+
 use crate::brands::BRANDS;
+use crate::broad::FREE_MAIL;
 use crate::host::{registrable, shown_host};
 use crate::model::{Conversation, Message};
 use crate::subject::is_reply;
+
+const SHORTEST_EDITED: usize = 5;
 
 const FORMAT: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),
@@ -35,6 +40,7 @@ pub enum Warning {
     Invisible,
     AddressInName { domain: String },
     FakeReply,
+    LookAlike { domain: String, like: String },
 }
 
 impl Warning {
@@ -52,6 +58,11 @@ impl Warning {
             Warning::FakeReply => {
                 "Looks like a reply, but you never wrote in this conversation.".into()
             }
+            Warning::LookAlike { domain, like } => format!(
+                "Writes from {}, which looks like {}.",
+                shown_host(domain),
+                shown_host(like)
+            ),
         }
     }
 }
@@ -60,6 +71,7 @@ pub struct Judge<'a> {
     pub known: &'a dyn Fn(&str) -> bool,
     pub own: &'a dyn Fn(&str) -> bool,
     pub written_to: &'a HashSet<String>,
+    pub targets: &'a [String],
 }
 
 pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -> Vec<Warning> {
@@ -93,6 +105,12 @@ pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -
     }
     if fake_reply(conversation, message, judge) {
         found.push(Warning::FakeReply);
+    }
+    if let Some(like) = look_alike(&domain, judge.targets) {
+        found.push(Warning::LookAlike {
+            domain,
+            like: like.to_string(),
+        });
     }
     found
 }
@@ -184,6 +202,63 @@ fn fake_reply(conversation: &Conversation, message: &Message, judge: &Judge) -> 
     is_reply(&message.subject) && to_user && !user_wrote && !vouched && !listed
 }
 
+fn look_alike<'a>(domain: &str, targets: &'a [String]) -> Option<&'a str> {
+    if targets.iter().any(|target| target == domain) {
+        return None;
+    }
+    let (label, suffix) = split_domain(domain)?;
+    let free = FREE_MAIL.contains(&domain);
+    let peers: Vec<(&str, String)> = targets
+        .iter()
+        .filter(|target| !(free && FREE_MAIL.contains(&target.as_str())))
+        .filter_map(|target| {
+            let (target_label, target_suffix) = split_domain(target)?;
+            (target_suffix == suffix).then_some((target.as_str(), target_label))
+        })
+        .collect();
+    let shown = unicode(domain);
+    let resembles = peers.iter().find(|(target, target_label)| {
+        let both_long = label.chars().count() >= SHORTEST_EDITED
+            && target_label.chars().count() >= SHORTEST_EDITED;
+        (both_long && one_edit(&label, target_label))
+            || skeleton(&shown).eq(skeleton(&unicode(target)))
+    });
+    let mixed = !label.as_str().is_single_script();
+    resembles
+        .or(peers.first().filter(|_| mixed))
+        .map(|(target, _)| *target)
+}
+
+fn split_domain(domain: &str) -> Option<(String, String)> {
+    let shown = unicode(domain);
+    let (label, suffix) = shown.split_once('.')?;
+    Some((label.to_string(), suffix.to_string()))
+}
+
+fn unicode(domain: &str) -> String {
+    idna::domain_to_unicode(domain).0
+}
+
+fn one_edit(a: &str, b: &str) -> bool {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[common..], &b[common..]);
+    let ending = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
+        .min(a.len().min(b.len()));
+    let (a, b) = (&a[..a.len() - ending], &b[..b.len() - ending]);
+    match (a.len(), b.len()) {
+        (1, 1) | (0, 1) | (1, 0) => true,
+        (2, 2) => a[0] == b[1] && a[1] == b[0],
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeSet, HashSet};
@@ -213,10 +288,16 @@ mod tests {
         let written_to: HashSet<String> = written_to.iter().map(|a| a.to_string()).collect();
         let known = |address: &str| known.contains(&address);
         let own = |address: &str| address == ME;
+        let targets: Vec<String> = BRANDS
+            .iter()
+            .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string()))
+            .chain(["example.org".to_string(), "gmail.com".to_string()])
+            .collect();
         let judge = Judge {
             known: &known,
             own: &own,
             written_to: &written_to,
+            targets: &targets,
         };
         warnings(&conversation, &newest, &judge)
     }
@@ -416,6 +497,75 @@ mod tests {
         assert_eq!(
             Warning::FakeReply.text(),
             "Looks like a reply, but you never wrote in this conversation."
+        );
+    }
+
+    fn look_alike(domain: &str, like: &str) -> Warning {
+        Warning::LookAlike {
+            domain: domain.into(),
+            like: like.into(),
+        }
+    }
+
+    #[test]
+    fn a_domain_one_edit_from_a_target_looks_like_it() {
+        assert_eq!(
+            judge_one(from("Billing", "service@paypa1.com")),
+            [look_alike("paypa1.com", "paypal.com")]
+        );
+        assert_eq!(
+            judge_one(from("Billing", "service@mail.paypai.com")),
+            [look_alike("paypai.com", "paypal.com")]
+        );
+        assert_eq!(
+            judge_one(from("Billing", "service@papyal.com")),
+            [look_alike("papyal.com", "paypal.com")]
+        );
+        assert_eq!(
+            judge_one(from("Billing", "service@paypall.com")),
+            [look_alike("paypall.com", "paypal.com")]
+        );
+        assert_eq!(
+            judge_one(from("Ana", "ana@exampl.org")),
+            [look_alike("exampl.org", "example.org")]
+        );
+    }
+
+    #[test]
+    fn a_confusable_or_mixed_script_domain_looks_like_its_target() {
+        assert_eq!(
+            judge_one(from("Billing", "billing@xn--pple-43d.com")),
+            [look_alike("xn--pple-43d.com", "apple.com")]
+        );
+        assert_eq!(
+            judge_one(from("Billing", "billing@rnicrosoft.com")),
+            [look_alike("rnicrosoft.com", "microsoft.com")]
+        );
+    }
+
+    #[test]
+    fn short_names_other_suffixes_and_targets_never_look_alike() {
+        assert!(judge_one(from("Shipping", "track@aps.com")).is_empty());
+        assert!(judge_one(from("Shipping", "track@ups.com")).is_empty());
+        assert!(judge_one(from("Billing", "service@paypal.com")).is_empty());
+        assert!(judge_one(from("Billing", "service@paypa1.org")).is_empty());
+        assert!(judge_one(from("Ana", "ana@example.org")).is_empty());
+    }
+
+    #[test]
+    fn a_free_mail_domain_never_looks_like_another() {
+        assert!(judge_one(from("Ana", "ana@ymail.com")).is_empty());
+        assert_eq!(
+            judge_one(from("Ana", "ana@gmai1.com")),
+            [look_alike("gmai1.com", "gmail.com")]
+        );
+    }
+
+    #[test]
+    fn a_look_alike_reads_as_a_sentence() {
+        assert_eq!(
+            look_alike("xn--pple-43d.com", "apple.com").text(),
+            "Writes from xn--pple-43d.com, which looks like apple.com."
         );
     }
 

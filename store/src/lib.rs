@@ -169,6 +169,7 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio::sync::mpsc;
 
+pub use brands::{BRANDS, Brand};
 pub use broad::{Broad, FREE_MAIL, too_broad_sender, too_broad_site};
 pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
