@@ -4,7 +4,7 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.25.0"
+version = "0.26.0"
 
 [locales."en-us"]
 whats-new = """
@@ -13,4 +13,7 @@ People and Sites, opened from Settings, keeps the senders you know, your favorit
 A sender is shown by address until you accept the name it gives or have it in your address book. Hover over the address to see that name and accept it, or to add the sender to Known senders.
 Mail that imitates a brand, hides characters in an address, writes another address into its name, pretends to answer a message you never sent, or comes from a domain that imitates one you know is marked with a warning that says why.
 The conversation list shows senders you know, with everyone else one click away under Unknown. Notifications can be limited to known senders.
+Links in a message show the site they really go to until you approve it, and clicking one opens a panel that names the site and warns about tricks before anything opens. A setting shows every link as its address.
+A web address in a QR code, in a picture or an attachment, becomes a link you can check the same way.
+Brands spelled with look-alike letters, mailing lists that name themselves after a brand, and addresses that mix alphabets are caught too.
 """
