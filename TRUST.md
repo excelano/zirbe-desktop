@@ -56,7 +56,8 @@ address, and again above any message with a warning or a note. Below the
 address, two facts are noted without alarm: where replies go, when the message's
 Reply-To is at another registrable domain than the sender's, and that it is the
 first message from that address Zirbe holds, which is never noted on the user's
-own mail. Email View, and a message's HTML maximized in the reading pane, show
+own mail or on a copy in the Drafts folder from one of the account's own
+addresses. Email View, and a message's HTML maximized in the reading pane, show
 the same address, warnings and notes above the page.
 
 Hovering over a sender's address opens a panel with the name the sender claims,
@@ -90,7 +91,10 @@ conversation, with its address above it.
 
 A message from an address that is not a known sender, and not from the user, is
 checked for six warnings, unless it is a reaction. The sender's domain in these
-rules is the registrable domain of its address.
+rules is the registrable domain of its address. A domain holding a hidden
+character, such as a zero-width space or a soft hyphen, is shown with that
+character written out and judged as written, never with the character dropped,
+so `pay<U+200B>pal.com` is not `paypal.com`.
 
 A brand warning is given when the name the sender claims holds the name of a
 brand as a whole word, ignoring case, and the sender's domain is neither one of
@@ -138,13 +142,14 @@ Known view.
 A conversation is known when one of its own messages is from a known sender or
 from the user, and none of its own messages has a warning. A copy in the Drafts
 folder from one of the account's own addresses counts as from the user for this
-rule alone, since the user started that conversation; it does not make its
-recipients people the user has written to, and its bubble is drawn as anyone
-else's. The post that a private reply answers, shown at the top of its
-conversation, is not one of the conversation's own messages. Replying in an
-unknown conversation makes that conversation known unless one of its own
-messages has a warning, and makes neither the sender nor the sender's next
-conversation known.
+rule alone, and only when no message from anyone else in the conversation is
+older, since then the user started it; an unsent reply in someone else's
+conversation does not count. A draft does not make its recipients people the
+user has written to, and its bubble is drawn as anyone else's. The post that a
+private reply answers, shown at the top of its conversation, is not one of the
+conversation's own messages. Replying in an unknown conversation makes that
+conversation known unless one of its own messages has a warning, and makes
+neither the sender nor the sender's next conversation known.
 
 The conversation list shows known conversations. A choice at its top, in All
 Inboxes and in each folder, switches it between Known and Unknown, and the

@@ -3,9 +3,12 @@
 
 use unicode_security::MixedScript;
 
-use crate::warnings::visible;
+use crate::warnings::{invisible, visible};
 
 pub fn shown_host(host: &str) -> String {
+    if invisible(host) {
+        return visible(&host.to_lowercase());
+    }
     let (unicode, decoded) = idna::domain_to_unicode(host);
     if decoded.is_err() || !unicode.split('.').all(MixedScript::is_single_script) {
         return idna::domain_to_ascii(host).unwrap_or_else(|_| host.to_string());
@@ -48,7 +51,12 @@ pub fn is_public_suffix(host: &str) -> bool {
 }
 
 fn ascii_host(host: &str) -> Option<String> {
-    let ascii = idna::domain_to_ascii(host.trim_end_matches('.')).ok()?;
+    let host = host.trim_end_matches('.');
+    let ascii = if invisible(host) {
+        host.to_lowercase()
+    } else {
+        idna::domain_to_ascii(host).ok()?
+    };
     (!ascii.is_empty()).then_some(ascii)
 }
 
@@ -114,5 +122,21 @@ mod tests {
         );
         assert_eq!(shown_address("news.example"), "news.example");
         assert_eq!(shown_address("xn--bcher-kva.de"), "bücher.de");
+    }
+
+    #[test]
+    fn a_hidden_character_in_a_domain_is_shown_and_kept() {
+        for hidden in ['\u{00AD}', '\u{200B}', '\u{2060}', '\u{FEFF}', '\u{200E}'] {
+            let host = format!("Pay{hidden}Pal.com");
+            let written = format!("pay<U+{:04X}>pal.com", hidden as u32);
+            assert_eq!(shown_address(&format!("x@{host}")), format!("x@{written}"));
+            let judged = registrable(&host).unwrap();
+            assert_ne!(judged, "paypal.com");
+            assert_eq!(judged, host.to_lowercase());
+            assert_eq!(
+                address_domain(&format!("x@mail.{host}")),
+                host.to_lowercase()
+            );
+        }
     }
 }

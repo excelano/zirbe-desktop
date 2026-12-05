@@ -428,6 +428,16 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_character_in_the_domain_does_not_make_it_the_brand_s() {
+        let found = judge_one(from("PayPal", "x@pay\u{200B}pal.com"));
+        assert!(
+            found.contains(&brand("PayPal", "pay\u{200B}pal.com")),
+            "{found:?}"
+        );
+        assert!(found.contains(&Warning::Invisible), "{found:?}");
+    }
+
+    #[test]
     fn a_name_is_judged_on_its_own_whoever_sends_it() {
         assert_eq!(
             name_warnings("DocuSign", "docs.signing@gmail.com"),

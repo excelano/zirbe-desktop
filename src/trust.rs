@@ -122,7 +122,8 @@ pub fn judge(
     let written_to = written_to(conversations, &mine);
     let targets = trust.targets(accounts);
     let judge = Judge::new(&known, &own, &mine, &written_to, &targets);
-    let firsts = firsts(conversations, &mine);
+    let written = |message: &Message| mine(message) || drafted(message);
+    let firsts = firsts(conversations, &written);
     let rename = |person: &mut Person| {
         person.claimed = person.name.take();
         person.name = trust.shown(&person.address, accounts);
@@ -132,7 +133,7 @@ pub fn judge(
         conversation.members.iter_mut().for_each(rename);
         let warned = warnings(raw, &judge);
         for (message, warnings) in conversation.messages.iter_mut().zip(warned) {
-            message.first_from = !mine(message)
+            message.first_from = !written(message)
                 && message
                     .from
                     .as_ref()
@@ -153,9 +154,15 @@ pub fn judge(
                 }
             }
         }
+        let starts = |draft: &Message| {
+            raw.own_messages().iter().all(|other| {
+                other.date >= draft.date
+                    || other.from.as_ref().is_some_and(|from| own(&from.address))
+            })
+        };
         let vouched = raw.own_messages().iter().any(|message| {
             mine(message)
-                || drafted(message)
+                || (drafted(message) && starts(message))
                 || message
                     .from
                     .as_ref()
@@ -205,13 +212,13 @@ fn written_to(conversations: &[Conversation], mine: &dyn Fn(&Message) -> bool) -
 
 fn firsts(
     conversations: &[Conversation],
-    mine: &dyn Fn(&Message) -> bool,
+    written: &dyn Fn(&Message) -> bool,
 ) -> HashMap<String, DateTime<Utc>> {
     let mut earliest: HashMap<String, DateTime<Utc>> = HashMap::new();
     for message in conversations
         .iter()
         .flat_map(|conversation| &conversation.messages)
-        .filter(|message| !mine(message))
+        .filter(|message| !written(message))
     {
         if let Some(from) = &message.from {
             let first = earliest.entry(key(&from.address)).or_insert(message.date);
@@ -796,5 +803,34 @@ mod tests {
         let judged = judge(&conversations, &mut trust, &accounts());
         assert!(judged[0].known);
         assert_eq!(judged[1].messages[0].warnings, vec![Warning::FakeReply]);
+    }
+
+    #[test]
+    fn an_unsent_reply_in_a_stranger_s_conversation_does_not_make_it_known() {
+        let mut stranger = conversation(reply_from("cy@stranger.example", "Offer", 2));
+        let mut draft = message(
+            person(Some("Sam"), "me@example.com"),
+            vec![person(None, "cy@stranger.example")],
+        );
+        draft.mailbox = "Drafts".into();
+        draft.in_drafts = true;
+        draft.subject = "Re: Offer".into();
+        draft.date = Utc::now() - Duration::days(1);
+        stranger.messages.push(draft);
+        let mut trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(&[stranger], &mut trust, &accounts());
+        assert!(!judged[0].known);
+    }
+
+    #[test]
+    fn a_draft_is_never_noted_as_a_first_message() {
+        let mut draft = message(
+            person(Some("Sam"), "me@example.com"),
+            vec![person(None, "ana@vendor.example")],
+        );
+        draft.in_drafts = true;
+        let mut trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(&[conversation(draft)], &mut trust, &accounts());
+        assert!(!judged[0].messages[0].first_from);
     }
 }

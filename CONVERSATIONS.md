@@ -59,14 +59,14 @@ its own.
 A message carrying a `List-Id` header (RFC 2919) belongs to the conversation of
 its list, one per list and account, whatever its threading headers say. So does
 a message without one that is addressed, in `To` or `Cc`, to the list's posting
-address from `List-Post` (RFC 2369), which is how the user's own posts join.
-The conversation's title is the list's name from the `List-Id` phrase, or its
+address from `List-Post` (RFC 2369), which is how the user's own posts join. The
+conversation's title is the list's name from the `List-Id` phrase, or its
 identifier when the phrase is empty, read from the newest of its messages that
 has `List-Id` in any copy held, so a post the user sent keeps the list's name
-when its Sent copy, which has no `List-Id`, is the copy shown. Its members are everyone on `From`, `To`
-and `Cc` across its messages, the posting address and the account's own
-addresses aside; a list conversation shows no notes of people joining or
-leaving, and no reply inside it splits off.
+when its Sent copy, which has no `List-Id`, is the copy shown. Its members are
+everyone on `From`, `To` and `Cc` across its messages, the posting address and
+the account's own addresses aside; a list conversation shows no notes of people
+joining or leaving, and no reply inside it splits off.
 
 A reply to the conversation goes to the list's posting address, with the
 subject of the message it answers. A reaction goes only to the person who wrote
