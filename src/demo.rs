@@ -437,7 +437,7 @@ impl Demo {
         let lisa = person("Lisa Chen", "billing@cedarworks.example");
         let club = person("Priya Nair", "priya@example.org");
         let outfitter = person("Fernweh Outfitters", "news@fernweh.example");
-        let theo = person("Theo Brandt", "theo@fenwick-lane.example");
+        let mason = person("Harrowgate Masonry", "office@harrowgate-masonry.example");
         let parcel = person(
             "Tidewell\u{200b} Parcel Desk",
             "desk@tidewell-parcel.example",
@@ -540,11 +540,11 @@ impl Demo {
             conversation(
                 "wall-quote",
                 "Re: Quote for the garden wall",
-                vec![theo.clone()],
+                vec![mason.clone()],
                 vec![Line {
                     seen: false,
                     ..line(
-                        theo.clone(),
+                        mason.clone(),
                         at(2, 11, 15),
                         "Thanks for confirming the quote. To hold the stone for you, please transfer the deposit by Friday. The account details are below.",
                     )
@@ -1092,5 +1092,20 @@ mod tests {
         assert!(!known("wall-quote"));
         assert!(!known("missed-delivery"));
         assert!(!known("statement"));
+    }
+
+    #[test]
+    fn only_the_sample_senders_trip_warnings() {
+        let samples = ["wall-quote", "missed-delivery", "statement"];
+        for conversation in judged()
+            .iter()
+            .filter(|conversation| !samples.contains(&conversation.key.as_str()))
+        {
+            assert!(
+                warnings_of(std::slice::from_ref(conversation), &conversation.key).is_empty(),
+                "{}",
+                conversation.title
+            );
+        }
     }
 }
