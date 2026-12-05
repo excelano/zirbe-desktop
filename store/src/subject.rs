@@ -1,8 +1,8 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-const REPLY: &[&str] = &["antw", "odp", "ynt", "rif", "re", "aw", "sv", "vs"];
-const FORWARD: &[&str] = &["fwd", "fw", "wg"];
+pub const REPLY: &[&str] = &["antw", "odp", "ynt", "rif", "re", "aw", "sv", "vs"];
+pub const FORWARD: &[&str] = &["fwd", "fw", "wg"];
 
 pub fn normalize(subject: &str) -> String {
     prefixes(subject).1.to_string()

@@ -256,7 +256,7 @@ fn sent_by(me: &Account, message: &Message, held: &[&Message]) -> bool {
             .any(|copy| copy.in_sent && copy.message_id == message.message_id)
 }
 
-fn list_title(list: &List, deciding: Option<&Message>, listed: &[&Message]) -> String {
+pub fn list_title(list: &List, deciding: Option<&Message>, listed: &[&Message]) -> String {
     if list.name == list.id {
         return shown_host(&list.id);
     }

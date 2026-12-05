@@ -142,6 +142,8 @@ what a macOS lane would still need.
     cargo run -- --demo
     ZIRBE_PASSWORD=... cargo run --example sync -p zirbe-store -- <address>
     cargo run --example signals -p zirbe-store -- --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]
+    cargo run --example parity -p zirbe-store -- tables <dir>
+    cargo run --example parity -p zirbe-store -- vectors <file>
     ./packaging/debian/build-deb.sh
     ./packaging/linux/check-libraries.sh
 
@@ -156,7 +158,15 @@ manager on `Xvfb`, clicks go to the window under the pointer, but keys reach
 nothing until `xdotool windowfocus` gives the window the keyboard. The `sync` example signs in, syncs, prints the conversations and signs
 out again in a scratch profile. The `signals` example reads folders of `.eml`
 files, threads them with the newest sent messages, and prints how often each
-sender warning fires in the inbox and in spam, with examples. Point `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` at a scratch directory to
+sender warning fires in the inbox and in spam, with examples. The `parity`
+example writes what zirbe-ios checks its trust rules against: `tables` writes
+`Tables.swift` and `UnicodeData.swift` (the brand, free mail, shared host,
+click tracker and other rule tables, and the Unicode skeleton and script data
+the rules use) into a directory, and `vectors` writes a JSON file of inputs
+with the answers this crate's rules give them; it reaches items this crate
+keeps internal through the hidden `zirbe_store::parity` module. After a change
+to any table or rule, rerun both and bring the output to zirbe-ios before its
+next build. Point `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` at a scratch directory to
 run against a live account without touching the real profile.
 
 ## Rules

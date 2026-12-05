@@ -15,9 +15,9 @@ use crate::host::{address_domain, host_of, registrable, shown_address, shown_hos
 use crate::model::{Conversation, Message};
 use crate::subject::is_reply;
 
-const SHORTEST_EDITED: usize = 5;
+pub const SHORTEST_EDITED: usize = 5;
 
-const FORMAT: &[(u32, u32)] = &[
+pub const FORMAT: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),
     (0x0600, 0x0605),
     (0x061C, 0x061C),
@@ -264,7 +264,7 @@ pub(crate) fn written_out(text: &str, hidden: impl Fn(char) -> bool) -> String {
         .collect()
 }
 
-pub(crate) fn is_format(c: char) -> bool {
+pub fn is_format(c: char) -> bool {
     let code = c as u32;
     FORMAT
         .iter()
@@ -280,7 +280,7 @@ fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
         .map(|(_, name, _)| *name)
 }
 
-pub(crate) fn brand_names() -> &'static [(&'static Brand, &'static str, Folded)] {
+pub fn brand_names() -> &'static [(&'static Brand, &'static str, Folded)] {
     static NAMES: OnceLock<Vec<(&'static Brand, &'static str, Folded)>> = OnceLock::new();
     NAMES.get_or_init(|| {
         BRANDS
@@ -295,13 +295,13 @@ pub(crate) fn brand_names() -> &'static [(&'static Brand, &'static str, Folded)]
     })
 }
 
-pub(crate) struct Folded {
-    by_shape: String,
-    by_letter: String,
+pub struct Folded {
+    pub by_shape: String,
+    pub by_letter: String,
 }
 
 impl Folded {
-    pub(crate) fn new(text: &str) -> Folded {
+    pub fn new(text: &str) -> Folded {
         let text: String = text.nfkc().filter(|c| !is_format(*c)).collect();
         let fold = |each: &dyn Fn(&str) -> String| {
             text.split_whitespace()
@@ -319,7 +319,7 @@ impl Folded {
         }
     }
 
-    pub(crate) fn names(&self, brand_name: &Folded) -> bool {
+    pub fn names(&self, brand_name: &Folded) -> bool {
         holds_word(&self.by_shape, &brand_name.by_shape)
             || holds_word(&self.by_letter, &brand_name.by_letter)
     }
@@ -402,7 +402,7 @@ fn mixed_script_sender(address: &str, sender: &Domain) -> Option<String> {
     }
 }
 
-fn mixed_script(domain: &str) -> bool {
+pub fn mixed_script(domain: &str) -> bool {
     unicode(domain)
         .split_once('.')
         .is_some_and(|(label, _)| !label.is_single_script())
@@ -412,7 +412,7 @@ fn unicode(domain: &str) -> String {
     idna::domain_to_unicode(domain).0
 }
 
-fn one_edit(a: &str, b: &str) -> bool {
+pub fn one_edit(a: &str, b: &str) -> bool {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();

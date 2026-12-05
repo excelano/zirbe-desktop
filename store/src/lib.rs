@@ -193,6 +193,19 @@ pub use subject::normalize as subject_of;
 pub use warnings::{Judge, Targets, Warning, name_warnings, visible, warnings};
 pub use zone::Moment;
 
+#[doc(hidden)]
+pub mod parity {
+    pub use crate::broad::FREE_MAIL;
+    pub use crate::host::{host_of, is_public_suffix};
+    pub use crate::links::{SAFE_LINKS, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WORDPRESS_FOLDERS};
+    pub use crate::model::List;
+    pub use crate::subject::{FORWARD, REPLY, is_reply};
+    pub use crate::thread::list_title;
+    pub use crate::warnings::{
+        FORMAT, Folded, SHORTEST_EDITED, brand_names, invisible, is_format, mixed_script, one_edit,
+    };
+}
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cache::{AccountData, Mailbox, UnsentCopy};

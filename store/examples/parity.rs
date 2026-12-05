@@ -1,0 +1,2469 @@
+// Author: David M. Anderson
+// Built with AI assistance (Claude, Anthropic)
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization;
+use unicode_security::mixed_script::AugmentedScriptSet;
+use unicode_security::{MixedScript, skeleton};
+use url::form_urlencoded::byte_serialize;
+use zirbe_store::parity::{
+    FORMAT, FORWARD, FREE_MAIL, Folded, List, REPLY, SAFE_LINKS, SHORTEST_EDITED,
+    TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WORDPRESS_FOLDERS, brand_names, host_of, invisible,
+    is_public_suffix, is_reply, list_title, mixed_script, one_edit,
+};
+use zirbe_store::{
+    Account, BRANDS, Broad, CLICK_TRACKERS, Judge, Link, LinkWarning, Message, SHARED_HOSTS, Sites,
+    Targets, Warning, address_domain, brand_named, destination, is_click_tracker, is_shared_host,
+    judge, name_warnings, names_site, registrable, shown_address, shown_host, site_matches,
+    subject_of, thread, too_broad_sender, too_broad_site, visible, warnings,
+};
+
+const ME: &str = "me@example.org";
+const HIDDEN: [char; 5] = ['\u{00AD}', '\u{200B}', '\u{2060}', '\u{FEFF}', '\u{200E}'];
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let written = match arguments[..] {
+        ["tables", dir] => write_tables(Path::new(dir)),
+        ["vectors", file] => std::fs::write(file, vectors()),
+        _ => {
+            eprintln!("usage: parity tables <dir> | parity vectors <file>");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = written {
+        eprintln!("parity: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn write_tables(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for (name, text) in tables() {
+        std::fs::write(dir.join(name), text)?;
+    }
+    Ok(())
+}
+
+fn source() -> String {
+    let git = |arguments: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(env!("CARGO_MANIFEST_DIR"))
+            .args(arguments)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+    };
+    let commit = git(&["rev-parse", "--short=12", "HEAD"])
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_else(|| "unknown commit".into());
+    let modified = if git(&["diff", "--quiet", "HEAD"]).is_some() {
+        ""
+    } else {
+        ", modified"
+    };
+    format!(
+        "zirbe-desktop {} ({commit}{modified})",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn unicode_version() -> String {
+    let (major, minor, patch) = unicode_security::UNICODE_VERSION;
+    format!("{major}.{minor}.{patch}")
+}
+
+fn tables() -> Vec<(&'static str, String)> {
+    vec![
+        ("Tables.swift", rule_tables()),
+        ("UnicodeData.swift", unicode_tables()),
+    ]
+}
+
+fn swift_file(name: &str, members: &[String]) -> String {
+    let mut text = format!(
+        "// Author: David M. Anderson\n// Built with AI assistance (Claude, Anthropic)\n// Written by zirbe-desktop's parity example from {}; rerun it instead of editing.\n\nenum {name} {{\n",
+        source()
+    );
+    text += &members.join("\n");
+    text += "}\n";
+    text
+}
+
+fn constant(name: &str, value: impl std::fmt::Display) -> String {
+    format!("    static let {name} = {value}\n")
+}
+
+fn string(name: &str, value: &str) -> String {
+    constant(name, format!("\"{}\"", escaped(value)))
+}
+
+fn lines(name: &str, lines: impl IntoIterator<Item = String>) -> String {
+    let mut text = format!("    static let {name} = \"\"\"\n");
+    for line in lines {
+        text += "    ";
+        text += &escaped(&line);
+        text += "\n";
+    }
+    text += "    \"\"\"\n";
+    text
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn owned(table: &[&str]) -> Vec<String> {
+    table.iter().map(|entry| entry.to_string()).collect()
+}
+
+fn rule_tables() -> String {
+    let brands = BRANDS.iter().map(|brand| {
+        assert!(brand.names.iter().all(|name| !name.contains(['|', ';'])));
+        assert!(
+            brand
+                .domains
+                .iter()
+                .all(|domain| !domain.contains(['|', ' ']))
+        );
+        format!("{}|{}", brand.names.join(";"), brand.domains.join(" "))
+    });
+    let reasons = [
+        Broad::PublicSuffix,
+        Broad::FreeMail,
+        Broad::SharedHost,
+        Broad::Forwarder,
+    ]
+    .map(|broad| format!("{broad:?}|{}", broad.reason()));
+    swift_file(
+        "GeneratedTables",
+        &[
+            string("source", &source()),
+            constant("shortestEdited", SHORTEST_EDITED),
+            constant("unwrappedLevels", UNWRAPPED_LEVELS),
+            string("safeLinks", SAFE_LINKS),
+            lines("brands", brands),
+            lines("freeMail", owned(FREE_MAIL)),
+            lines("sharedHosts", owned(SHARED_HOSTS)),
+            lines("clickTrackers", owned(CLICK_TRACKERS)),
+            lines("trackingParameters", owned(TRACKING_PARAMETERS)),
+            lines("wordpressFolders", owned(WORDPRESS_FOLDERS)),
+            lines(
+                "formatRanges",
+                FORMAT
+                    .iter()
+                    .map(|(first, last)| format!("{first:04X} {last:04X}")),
+            ),
+            lines("replyPrefixes", owned(REPLY)),
+            lines("forwardPrefixes", owned(FORWARD)),
+            lines("broadReasons", reasons),
+        ],
+    )
+}
+
+fn unicode_tables() -> String {
+    let mut skeletons = Vec::new();
+    let mut ignorable: Vec<(u32, u32, String)> = Vec::new();
+    let mut scripts: Vec<(u32, u32, String)> = Vec::new();
+    for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        let code = c as u32;
+        let alone = c.to_string();
+        if alone.nfd().eq([c]) {
+            let shape: Vec<char> = skeleton(&alone).collect();
+            if shape.is_empty() {
+                extend(&mut ignorable, code, String::new());
+            } else if shape != [c] {
+                skeletons.push(format!("{code:04X} {}", hex(&shape)));
+            }
+        }
+        let set = AugmentedScriptSet::for_char(c);
+        if !set.is_all() {
+            extend(&mut scripts, code, script_names(set).join(" "));
+        }
+    }
+    let ranges = |ranges: Vec<(u32, u32, String)>| {
+        ranges.into_iter().map(|(first, last, names)| {
+            format!("{first:04X} {last:04X} {names}")
+                .trim_end()
+                .to_string()
+        })
+    };
+    swift_file(
+        "GeneratedUnicode",
+        &[
+            string("version", &unicode_version()),
+            lines("skeletons", skeletons),
+            lines("ignorable", ranges(ignorable)),
+            lines("scripts", ranges(scripts)),
+        ],
+    )
+}
+
+fn extend(ranges: &mut Vec<(u32, u32, String)>, code: u32, value: String) {
+    match ranges.last_mut() {
+        Some((_, last, held)) if *last + 1 == code && *held == value => *last = code,
+        _ => ranges.push((code, code, value)),
+    }
+}
+
+fn hex(text: &[char]) -> String {
+    text.iter()
+        .map(|c| format!("{:04X}", *c as u32))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn script_names(set: AugmentedScriptSet) -> Vec<&'static str> {
+    if set.is_empty() {
+        return Vec::new();
+    }
+    if set.is_all() {
+        return vec!["All"];
+    }
+    [(set.hanb, "Hanb"), (set.jpan, "Jpan"), (set.kore, "Kore")]
+        .into_iter()
+        .filter_map(|(held, name)| held.then_some(name))
+        .chain(set.base.iter().map(|script| script.short_name()))
+        .collect()
+}
+
+fn vectors() -> String {
+    let mut cases = BTreeMap::new();
+    cases.insert("source", json!(source()));
+    cases.insert("unicode", json!(unicode_version()));
+    cases.insert("target_sets", target_sets_json());
+    cases.insert("hosts", hosts());
+    cases.insert("addresses", addresses());
+    cases.insert("texts", texts());
+    cases.insert("one_edit", one_edits());
+    cases.insert("look_alike", look_alikes());
+    cases.insert("name_warnings", name_warning_cases());
+    cases.insert("sender_warnings", sender_warnings());
+    cases.insert("sites", site_cases());
+    cases.insert("site_matches", site_match_cases());
+    cases.insert("links", link_cases());
+    cases.insert("names_site", names_site_cases());
+    cases.insert("link_warning_texts", link_warning_texts());
+    cases.insert("warning_texts", warning_texts());
+    cases.insert("broad_reasons", broad_reasons());
+    cases.insert("subjects", subjects());
+    cases.insert("list_titles", list_titles());
+    cases.insert("list_conversations", list_conversations());
+    let mut text = serde_json::to_string_pretty(&cases).expect("the cases are JSON");
+    text.push('\n');
+    text
+}
+
+fn unique(items: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| seen.insert(item.clone()))
+        .collect()
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| item.to_string()).collect()
+}
+
+fn brand_domains() -> Vec<String> {
+    BRANDS
+        .iter()
+        .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string()))
+        .collect()
+}
+
+fn brand_name_list() -> Vec<String> {
+    BRANDS
+        .iter()
+        .flat_map(|brand| brand.names.iter().map(|name| name.to_string()))
+        .collect()
+}
+
+fn target_sets() -> Vec<(&'static str, Vec<String>)> {
+    let mut standard = brand_domains();
+    standard.extend(strings(&[
+        "example.org",
+        "gmail.com",
+        "mel.org",
+        "bücher.de",
+    ]));
+    vec![
+        ("none", Vec::new()),
+        ("paypal", strings(&["paypal.com"])),
+        ("small", strings(&["paypal.com", "ana@example.org"])),
+        ("standard", standard),
+    ]
+}
+
+fn targets(name: &str) -> Targets {
+    let (_, entries) = target_sets()
+        .into_iter()
+        .find(|(set, _)| *set == name)
+        .expect("a target set");
+    Targets::new(entries)
+}
+
+fn target_sets_json() -> Value {
+    target_sets()
+        .into_iter()
+        .map(|(name, entries)| (name.to_string(), json!(entries)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+fn broad(found: Option<Broad>) -> Value {
+    found.map_or(Value::Null, |broad| json!(format!("{broad:?}")))
+}
+
+fn host_list() -> Vec<String> {
+    let mut hosts = brand_domains();
+    hosts.extend(owned(FREE_MAIL));
+    hosts.extend(owned(SHARED_HOSTS));
+    hosts.extend(owned(CLICK_TRACKERS));
+    hosts.extend(strings(&[
+        "Mail.Example.COM",
+        "example.com",
+        "EXAMPLE.COM",
+        "example.com.",
+        "example.org",
+        "www.example.org",
+        "Www.Example.org",
+        "www.example.org.",
+        "badexample.com",
+        "example..com",
+        "",
+        ".",
+        ".com",
+        "-example.com",
+        "exa_mple.com",
+        "example.c",
+        "example.123",
+        "localhost",
+        "localhost.",
+        "localhost.localdomain",
+        "router",
+        "com",
+        "COM",
+        "net",
+        "co.uk",
+        "co.uk.",
+        "uk",
+        "mail.example.co.uk",
+        "a.b.c.d.example.co.uk",
+        "gov.uk",
+        "service.gov.uk",
+        "co.jp",
+        "example.co.jp",
+        "com.au",
+        "example.com.au",
+        "kawasaki.jp",
+        "foo.kawasaki.jp",
+        "bar.foo.kawasaki.jp",
+        "city.kawasaki.jp",
+        "www.city.kawasaki.jp",
+        "ck",
+        "foo.ck",
+        "www.ck",
+        "www.www.ck",
+        "pvt.k12.ma.us",
+        "a.pvt.k12.ma.us",
+        "github.io",
+        "alice.github.io",
+        "shop.alice.github.io",
+        "gitlab.io",
+        "x.gitlab.io",
+        "github.com",
+        "blogspot.com",
+        "x.blogspot.com",
+        "appspot.com",
+        "my.appspot.com",
+        "herokuapp.com",
+        "app.herokuapp.com",
+        "cloudfront.net",
+        "x.cloudfront.net",
+        "vercel.app",
+        "x.vercel.app",
+        "netlify.app",
+        "x.netlify.app",
+        "pages.dev",
+        "workers.dev",
+        "web.app",
+        "firebaseapp.com",
+        "azurewebsites.net",
+        "x.azurewebsites.net",
+        "bucket.s3.amazonaws.com",
+        "amazonaws.com",
+        "Docs.Google.com",
+        "docs.google.com.",
+        "www.google.com",
+        "google.com.br",
+        "www.google.com.br",
+        "google.co.uk",
+        "www.google.co.uk",
+        "google.de",
+        "www.google.de",
+        "notgoogle.com",
+        "amazon.com.evil.example",
+        "nam02.safelinks.protection.outlook.com",
+        "eur01.safelinks.protection.outlook.com",
+        "u123.ct.sendgrid.net",
+        "u1.ct.sendgrid.net.",
+        "Click.List-Manage.com",
+        "notsendgrid.net",
+        "iterable.com",
+        "evil.example",
+        "shop.example",
+        "garden.example",
+        "example",
+        "192.0.2.7",
+        "192.168.1.1",
+        "3232235777",
+        "[::1]",
+        "::1",
+        "1.2.3.4.example",
+        "home.arpa",
+        "x.home.arpa",
+        "in-addr.arpa",
+        "1.0.0.127.in-addr.arpa",
+        "onion",
+        "x.onion",
+        "example.test",
+        "example.invalid",
+        "example.local",
+        "museum",
+        "example.museum",
+        "me",
+        "app",
+        "lt",
+        "mp",
+        "gle",
+        "co",
+        "x.co",
+        "ly",
+        "xn--bcher-kva.de",
+        "bücher.de",
+        "BÜCHER.DE",
+        "bucher.de",
+        "news.xn--bcher-kva.example",
+        "xn--e1afmkfd.xn--p1ai",
+        "пример.рф",
+        "рф",
+        "xn--p1ai",
+        "example.рф",
+        "москва.рф",
+        "中国",
+        "xn--fiqs8s",
+        "example.中国",
+        "公司.cn",
+        "xn--pple-43d.com",
+        "\u{0430}pple.com",
+        "b\u{00fc}cher.\u{0430}pple.de",
+        "xn--80ak6aa92e.com",
+        "\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}.com",
+        "xn--pypal-4ve.com",
+        "p\u{0430}ypal.com",
+        "xn--ktzen-4ve.com",
+        "k\u{0430}tzen.com",
+        "xn--caf-dma.de",
+        "café.de",
+        "ümlaut.de",
+        "faß.de",
+        "xn--fa-hia.de",
+        "straße.de",
+        "ﬁle.com",
+        "ｅｘａｍｐｌｅ．ｃｏｍ",
+        "example\u{3002}com",
+        "ex\u{200D}ample.com",
+        "xn--example-.com",
+        "xn--.com",
+        "xn--vi8h.ws",
+        "i\u{2764}\u{FE0F}.ws",
+        "\u{03B1}\u{03B2}\u{03B3}.gr",
+        "\u{05E9}\u{05DC}\u{05D5}\u{05DD}.co.il",
+        "\u{0645}\u{062B}\u{0627}\u{0644}.\u{0645}\u{0635}\u{0631}",
+        "\u{D55C}\u{AD6D}.kr",
+        "\u{65E5}\u{672C}.jp",
+        "\u{3072}\u{3089}\u{304C}\u{306A}.jp",
+        "rnel.org",
+        "mel.org",
+        "rnicrosoft.com",
+        "paypa1.com",
+        "paypai.com",
+        "mail.paypai.com",
+        "papyal.com",
+        "paypall.com",
+        "exampl.org",
+        "gmai1.com",
+        "aps.com",
+        "paypa1.org",
+        "contoso.example",
+        "glenmoor-pay.example",
+        "quillmoor.example",
+        "selfiexmedia.com",
+        "example.net",
+        "billing.example.net",
+    ]));
+    for hidden in HIDDEN {
+        hosts.push(format!("Pay{hidden}Pal.com"));
+        hosts.push(format!("mail.Pay{hidden}Pal.com"));
+    }
+    unique(hosts)
+}
+
+fn hosts() -> Value {
+    host_list()
+        .into_iter()
+        .map(|host| {
+            json!({
+                "host": host,
+                "registrable": registrable(&host),
+                "is_public_suffix": is_public_suffix(&host),
+                "shown_host": shown_host(&host),
+                "host_of": host_of(&host),
+                "address_domain": address_domain(&host),
+                "mixed_script": mixed_script(&host),
+                "invisible": invisible(&host),
+                "too_broad_sender": broad(too_broad_sender(&host)),
+                "too_broad_site": broad(too_broad_site(&host)),
+                "is_shared_host": is_shared_host(&host),
+                "is_click_tracker": is_click_tracker(&host),
+            })
+        })
+        .collect()
+}
+
+fn address_list() -> Vec<String> {
+    let mut list = strings(&[
+        "Ana@Mail.Example.COM",
+        "desk@xn--bcher-kva.de",
+        "root@localhost.",
+        "j\u{043E}e@example.com",
+        "j\u{03BF}e@example.com",
+        "jo\u{200D}e@example.com",
+        "\u{0438}v\u{0430}\u{043D}@example.com",
+        "\u{0438}\u{0432}\u{0430}\u{043D}.2@example.com",
+        "\u{0438}\u{0432}\u{0430}\u{043D}@example.com",
+        "joe.smith@example.com",
+        "\u{5C71}\u{7530}\u{305F}\u{308D}\u{3046}jo@example.com",
+        "\u{5C71}\u{305F}\u{D55C}@example.com",
+        "\u{5C71}\u{7530}\u{30AB}\u{30BF}@example.jp",
+        "\u{97D3}\u{570B}\u{D55C}\u{AD6D}@example.kr",
+        "\u{D55C}\u{AD6D}@example.kr",
+        "\u{3072}\u{3089}\u{304C}\u{306A}a@example.jp",
+        "\u{03B1}\u{03BB}\u{03AD}\u{03BE}\u{03B7}\u{03C2}@example.gr",
+        "\u{03B1}lex@example.com",
+        "\u{FF4A}\u{FF4F}\u{FF45}@example.com",
+        "\u{FF4A}oe@example.com",
+        "\u{05E9}\u{05DC}\u{05D5}\u{05DD}@example.co.il",
+        "\u{05E9}a@example.co.il",
+        "\u{0645}a@example.com",
+        "\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}@example.com",
+        "\u{0585}x@example.com",
+        "123@example.com",
+        "user+tag@example.com",
+        "\"quoted name\"@example.com",
+        "billing@xn--pple-43d.com",
+        "anna@xn--bcher-kva.de",
+        "anna@bücher.de",
+        "x@\u{0430}pple.com",
+        "d\u{200B}esk@xn--bcher-kva.example",
+        "ana\u{202E}@example.com",
+        "a\u{200B}na@example.com",
+        "news.example",
+        "xn--bcher-kva.de",
+        "no-at-sign",
+        "@example.com",
+        "a@",
+        "a@b@c.com",
+        "Joe@EXAMPLE.com.",
+        " spaced@example.com ",
+        "x@[192.0.2.1]",
+        "x@192.0.2.1",
+        "ana@ymail.com",
+        "ana@gmai1.com",
+        ME,
+    ]);
+    for hidden in HIDDEN {
+        list.push(format!("x@Pay{hidden}Pal.com"));
+        list.push(format!("x@mail.Pay{hidden}Pal.com"));
+    }
+    unique(list)
+}
+
+fn addresses() -> Value {
+    address_list()
+        .into_iter()
+        .map(|address| {
+            let local = address.rsplit_once('@').map_or("", |(local, _)| local);
+            json!({
+                "address": address,
+                "shown_address": shown_address(&address),
+                "address_domain": address_domain(&address),
+                "host_of": host_of(&address),
+                "local_single_script": local.is_single_script(),
+                "invisible": invisible(&address),
+            })
+        })
+        .collect()
+}
+
+fn swapped(text: &str, swaps: &[(char, char)], all: bool) -> Option<String> {
+    let mut changed = false;
+    let result: String = text
+        .chars()
+        .map(|c| match swaps.iter().find(|(from, _)| *from == c) {
+            Some((_, to)) if all || !changed => {
+                changed = true;
+                *to
+            }
+            _ => c,
+        })
+        .collect();
+    changed.then_some(result)
+}
+
+const CYRILLIC: &[(char, char)] = &[
+    ('a', '\u{0430}'),
+    ('e', '\u{0435}'),
+    ('o', '\u{043E}'),
+    ('p', '\u{0440}'),
+    ('c', '\u{0441}'),
+    ('x', '\u{0445}'),
+    ('y', '\u{0443}'),
+    ('i', '\u{0456}'),
+    ('A', '\u{0410}'),
+    ('B', '\u{0412}'),
+    ('C', '\u{0421}'),
+    ('E', '\u{0415}'),
+    ('H', '\u{041D}'),
+    ('K', '\u{041A}'),
+    ('M', '\u{041C}'),
+    ('O', '\u{041E}'),
+    ('P', '\u{0420}'),
+    ('S', '\u{0405}'),
+    ('T', '\u{0422}'),
+    ('X', '\u{0425}'),
+];
+
+const GREEK: &[(char, char)] = &[
+    ('A', '\u{0391}'),
+    ('B', '\u{0392}'),
+    ('E', '\u{0395}'),
+    ('H', '\u{0397}'),
+    ('I', '\u{0399}'),
+    ('K', '\u{039A}'),
+    ('M', '\u{039C}'),
+    ('N', '\u{039D}'),
+    ('O', '\u{039F}'),
+    ('P', '\u{03A1}'),
+    ('T', '\u{03A4}'),
+    ('X', '\u{03A7}'),
+    ('Y', '\u{03A5}'),
+    ('Z', '\u{0396}'),
+    ('o', '\u{03BF}'),
+    ('v', '\u{03BD}'),
+    ('i', '\u{03B9}'),
+    ('u', '\u{03C5}'),
+];
+
+const LOOK_ALIKE_LATIN: &[(char, char)] = &[('l', 'I'), ('o', '0'), ('i', '1'), ('m', 'n')];
+
+fn disguises(name: &str) -> Vec<String> {
+    let full_width: String = name
+        .chars()
+        .map(|c| match c {
+            '!'..='~' => char::from_u32(c as u32 + 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .collect();
+    let mut chars = name.chars();
+    let first: String = chars.next().into_iter().collect();
+    let rest: String = chars.collect();
+    let middle = name.len() / 2;
+    let split = (0..=middle)
+        .rev()
+        .find(|at| name.is_char_boundary(*at))
+        .unwrap_or(0);
+    let mut found = vec![
+        name.to_uppercase(),
+        name.to_lowercase(),
+        full_width,
+        format!("{first}\u{200D}{rest}"),
+        format!("{}\u{200B}{}", &name[..split], &name[split..]),
+        format!("{name} Support"),
+        format!("Your{name}"),
+        format!("{name}s"),
+        name.replace('m', "rn"),
+    ];
+    for (swaps, all) in [
+        (CYRILLIC, false),
+        (CYRILLIC, true),
+        (GREEK, false),
+        (GREEK, true),
+        (LOOK_ALIKE_LATIN, false),
+    ] {
+        found.extend(swapped(name, swaps, all));
+    }
+    found
+}
+
+fn text_list() -> Vec<String> {
+    let names = brand_name_list();
+    let mut list = names.clone();
+    for name in &names {
+        list.extend(disguises(name));
+    }
+    list.extend(strings(&[
+        "P\u{0430}yPal",
+        "\u{FF30}\u{FF41}\u{FF59}\u{FF30}\u{FF41}\u{FF4C}",
+        "Pay\u{200D}Pal",
+        "PAYPAI",
+        "PayPaI",
+        "Paypal Holdings",
+        "NETFLIX",
+        "COINBASE",
+        "irs",
+        "AMAZON",
+        "Modern Times",
+        "Purchase Desk",
+        "Upstairs",
+        "Chat&Talk",
+        "PayPal&Co",
+        "Chase Lee",
+        "Chase Bank",
+        "Office 365 Admin",
+        "AT&T Billing",
+        "Microsoft 365",
+        "OneDrive Notice",
+        "Microsofty",
+        "paypal support",
+        "Ana Lopez",
+        "Ana López",
+        "Ana\u{200B} Lopez",
+        "\u{0418}\u{0432}\u{0430}\u{043D}",
+        "DocuSign\u{200B} ana@example.net",
+        "support@billing.example.net",
+        "ana@example.com",
+        "Ana (ana@mail.example.com)",
+        "write service@paypal.com!",
+        "(ana@example.com).",
+        "notices@glenmoor-pay.example",
+        "Outlook Users",
+        "Microsoft PayPal",
+        "Hiking Club",
+        "x\u{E0041}",
+        "\u{FEFF}x\u{E0041}",
+        "A\u{200B}B",
+        "ﬁ",
+        "\u{2167}",
+        "\u{1D40F}\u{1D41A}\u{1D432}\u{1D40F}\u{1D41A}\u{1D425}",
+        "\u{0130}stanbul",
+        "\u{03A3}\u{039F}\u{03A6}\u{0399}\u{0391}\u{03A3}",
+        "Stra\u{00DF}e",
+        "\u{212A}elvin",
+        "Pay  Pal",
+        "Pay\u{00A0}Pal",
+        "Pay\u{3000}Pal",
+        "  PayPal  ",
+        "\u{5C71}\u{7530}\u{305F}\u{308D}\u{3046}",
+        "\u{5C71}\u{305F}\u{D55C}",
+        "",
+    ]));
+    unique(list)
+}
+
+fn texts() -> Value {
+    text_list()
+        .into_iter()
+        .map(|text| {
+            let folded = Folded::new(&text);
+            let named: Vec<&str> = brand_names()
+                .iter()
+                .filter(|(_, _, name)| folded.names(name))
+                .map(|(_, name, _)| *name)
+                .collect();
+            json!({
+                "text": text,
+                "lowercase": text.to_lowercase(),
+                "skeleton": skeleton(&text).collect::<String>(),
+                "single_script": text.is_single_script(),
+                "scripts": script_names(AugmentedScriptSet::for_str(&text)),
+                "invisible": invisible(&text),
+                "visible": visible(&text),
+                "folded_by_shape": folded.by_shape,
+                "folded_by_letter": folded.by_letter,
+                "brand_names_matched": named,
+                "brand_named": brand_named(&text).map(|brand| brand.names[0]),
+            })
+        })
+        .collect()
+}
+
+fn typos(word: &str) -> Vec<String> {
+    let letters: Vec<char> = word.chars().collect();
+    let mut found = Vec::new();
+    for at in 0..letters.len() {
+        let mut dropped = letters.clone();
+        dropped.remove(at);
+        found.push(dropped.into_iter().collect());
+        let mut doubled = letters.clone();
+        doubled.insert(at, letters[at]);
+        found.push(doubled.into_iter().collect());
+        let mut changed = letters.clone();
+        changed[at] = if letters[at] == 'x' { 'y' } else { 'x' };
+        found.push(changed.into_iter().collect());
+        if at + 1 < letters.len() {
+            let mut turned = letters.clone();
+            turned.swap(at, at + 1);
+            found.push(turned.into_iter().collect());
+        }
+    }
+    found
+}
+
+fn one_edits() -> Value {
+    let mut pairs: Vec<(String, String)> = [
+        ("paypa1", "paypal"),
+        ("paypai", "paypal"),
+        ("papyal", "paypal"),
+        ("paypall", "paypal"),
+        ("exampl", "example"),
+        ("rnicrosoft", "microsoft"),
+        ("bucher", "bücher"),
+        ("пример", "прнмер"),
+        ("", ""),
+        ("", "a"),
+        ("a", ""),
+        ("a", "a"),
+        ("a", "b"),
+        ("ab", "ba"),
+        ("abc", "acb"),
+        ("abcd", "abdc"),
+        ("abcd", "badc"),
+        ("abc", "abcde"),
+        ("aa", "a"),
+        ("aaa", "aa"),
+        ("aaaa", "aa"),
+        ("abca", "abda"),
+        ("abc", "xyz"),
+        ("abab", "baba"),
+        ("aab", "abb"),
+        ("abcabc", "abcab"),
+        ("abcabc", "abcbc"),
+        ("abba", "baab"),
+        ("p\u{0430}ypal", "paypal"),
+        ("e\u{0301}x", "\u{00E9}x"),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    for domain in brand_domains() {
+        let label = domain.split('.').next().unwrap_or("").to_string();
+        for typo in typos(&label) {
+            pairs.push((typo, label.clone()));
+        }
+    }
+    let mut seen = HashSet::new();
+    pairs
+        .into_iter()
+        .filter(|pair| seen.insert(pair.clone()))
+        .map(|(a, b)| json!({"a": a, "b": b, "one_edit": one_edit(&a, &b)}))
+        .collect()
+}
+
+fn tested_look_alikes() -> Vec<String> {
+    strings(&[
+        "paypa1.com",
+        "paypai.com",
+        "papyal.com",
+        "paypall.com",
+        "paypal.com",
+        "paypa1.org",
+        "exampl.org",
+        "example.org",
+        "xn--pple-43d.com",
+        "\u{0430}pple.com",
+        "rnicrosoft.com",
+        "xn--ktzen-4ve.com",
+        "xn--caf-dma.de",
+        "rnel.org",
+        "mel.org",
+        "xn--bcher-kva.de",
+        "bücher.de",
+        "bucher.de",
+        "aps.com",
+        "ups.com",
+        "ymail.com",
+        "gmai1.com",
+        "gmail.com",
+        "unrelated.com",
+        "xn--pypal-4ve.com",
+        "PayPal.com",
+        "paypal",
+        "",
+        "evil.example",
+    ])
+}
+
+fn look_alike_domains() -> Vec<String> {
+    let mut domains = tested_look_alikes();
+    for domain in brand_domains() {
+        let Some((label, suffix)) = domain.split_once('.') else {
+            continue;
+        };
+        for typo in typos(label) {
+            domains.push(format!("{typo}.{suffix}"));
+        }
+        for (swaps, all) in [(CYRILLIC, false), (CYRILLIC, true), (GREEK, false)] {
+            if let Some(swapped) = swapped(label, swaps, all) {
+                let host = format!("{swapped}.{suffix}");
+                domains.push(idna::domain_to_ascii(&host).unwrap_or(host.clone()));
+                domains.push(host);
+            }
+        }
+    }
+    domains.extend(host_list().iter().filter_map(|host| registrable(host)));
+    unique(domains)
+}
+
+fn look_alikes() -> Value {
+    let mut found = Vec::new();
+    for (set, _) in target_sets() {
+        let targets = targets(set);
+        let domains = if set == "standard" {
+            look_alike_domains()
+        } else {
+            tested_look_alikes()
+        };
+        for domain in &domains {
+            found.push(json!({
+                "targets": set,
+                "domain": domain,
+                "like": targets.look_alike(domain),
+            }));
+        }
+    }
+    found.into()
+}
+
+fn warnings_json(found: &[Warning]) -> Value {
+    found.iter().map(warning_json).collect()
+}
+
+fn warning_json(warning: &Warning) -> Value {
+    let mut value = match warning {
+        Warning::Brand { brand, domain } => {
+            json!({"kind": "Brand", "brand": brand, "domain": domain})
+        }
+        Warning::Invisible => json!({"kind": "Invisible"}),
+        Warning::AddressInName { domain } => json!({"kind": "AddressInName", "domain": domain}),
+        Warning::FakeReply => json!({"kind": "FakeReply"}),
+        Warning::LookAlike { domain, like } => {
+            json!({"kind": "LookAlike", "domain": domain, "like": like})
+        }
+        Warning::MixedScript { from } => json!({"kind": "MixedScript", "from": from}),
+    };
+    value["text"] = json!(warning.text());
+    value
+}
+
+fn name_warning_cases() -> Value {
+    let mut pairs: Vec<(String, String)> = [
+        ("DocuSign", "docs.signing@gmail.com"),
+        ("Ana\u{200B} Lopez", "ana@example.com"),
+        ("notices@glenmoor-pay.example", "mail@quillmoor.example"),
+        ("Ana Lopez", "a\u{200B}na@example.com"),
+        ("Chase Lee", "chase@chase.com"),
+        ("Chase Lee", "chase@example.com"),
+        ("Chase", "alerts@alerts.chase.com"),
+        ("Ana Lopez", "ana@example.com"),
+        ("Office 365 Admin", "admin@example.com"),
+        ("AT&T Billing", "billing@example.com"),
+        ("Paypal Holdings", "news@paypal.com"),
+        ("support@billing.example.net", "x@example.com"),
+        ("ana@example.com", "ana@example.com"),
+        ("Ana (ana@mail.example.com)", "ana@example.com"),
+        ("write service@paypal.com!", "x@paypal.com"),
+        ("(ana@example.com).", "ana@example.com"),
+        ("DocuSign", "alerts@xn--bcher-kva.example"),
+        ("DocuSign", "news@docusign.com"),
+        ("Outlook Users", "ana@contoso.example"),
+        ("Microsoft PayPal", "news@microsoft.com"),
+        ("PayPal", "x@pay\u{200B}pal.com"),
+        ("PayPal", "x"),
+        ("PayPal", ""),
+    ]
+    .iter()
+    .map(|(name, address)| (name.to_string(), address.to_string()))
+    .collect();
+    for text in text_list() {
+        for address in ["billing@evil.example", "service@paypal.com"] {
+            pairs.push((text.clone(), address.to_string()));
+        }
+    }
+    let mut seen = HashSet::new();
+    pairs
+        .into_iter()
+        .filter(|pair| seen.insert(pair.clone()))
+        .map(|(name, address)| {
+            json!({
+                "name": name,
+                "address": address,
+                "warnings": warnings_json(&name_warnings(&name, &address)),
+            })
+        })
+        .collect()
+}
+
+fn account() -> Account {
+    Account {
+        address: ME.into(),
+        ..Account::default()
+    }
+}
+
+fn message(id: &str, refs: &[&str], from: &str, minute: u32) -> Message {
+    serde_json::from_value(json!({
+        "mailbox": "INBOX",
+        "uid": minute,
+        "message_id": format!("<{id}>"),
+        "in_reply_to": refs.last().map(|r| format!("<{r}>")),
+        "references": refs.iter().map(|r| format!("<{r}>")).collect::<Vec<_>>(),
+        "from": {"name": null, "address": from},
+        "to": [{"name": null, "address": ME}],
+        "cc": [],
+        "subject": if refs.is_empty() { "Lunch" } else { "Re: Lunch" },
+        "date": format!("2026-11-09T12:{minute:02}:00Z"),
+        "text": "",
+        "attachments": [],
+        "seen": false,
+        "partial": false,
+    }))
+    .expect("a message")
+}
+
+fn named(name: &str, address: &str) -> Message {
+    let mut message = message("a", &[], address, 1);
+    if let Some(from) = message.from.as_mut() {
+        from.name = Some(name.to_string());
+    }
+    message
+}
+
+fn person(address: &str) -> zirbe_store::Person {
+    zirbe_store::Person {
+        name: None,
+        address: address.into(),
+        claimed: None,
+    }
+}
+
+fn mailing_list(id: &str, name: &str, post: Option<&str>) -> List {
+    List {
+        id: id.into(),
+        name: name.into(),
+        post: post.map(str::to_string),
+    }
+}
+
+fn describe(message: &Message) -> Value {
+    let people = |people: &[zirbe_store::Person]| -> Vec<String> {
+        people.iter().map(|person| person.address.clone()).collect()
+    };
+    json!({
+        "message_id": message.message_id,
+        "in_reply_to": message.in_reply_to,
+        "references": message.references,
+        "mailbox": message.mailbox,
+        "in_sent": message.in_sent,
+        "date": message.date.to_rfc3339(),
+        "subject": message.subject,
+        "from": message.from.as_ref().map(|from| json!({
+            "name": from.name,
+            "claimed": from.claimed,
+            "address": from.address,
+        })),
+        "to": people(&message.to),
+        "cc": people(&message.cc),
+        "list": message.list,
+        "mailing_list": message.mailing_list.as_ref().map(|list| json!({
+            "id": list.id,
+            "name": list.name,
+            "post": list.post,
+        })),
+        "reaction": message.reaction,
+    })
+}
+
+struct Scene {
+    name: String,
+    messages: Vec<Message>,
+    known: Vec<&'static str>,
+    written_to: Vec<&'static str>,
+}
+
+fn scene(name: &str, messages: Vec<Message>) -> Scene {
+    Scene {
+        name: name.into(),
+        messages,
+        known: Vec::new(),
+        written_to: Vec::new(),
+    }
+}
+
+fn stranger_reply() -> Message {
+    let mut reply = message("b", &["a"], "sam@example.com", 2);
+    if let Some(from) = reply.from.as_mut() {
+        from.name = Some("Sam".into());
+    }
+    reply
+}
+
+fn sender_scenes() -> Vec<Scene> {
+    let mut scenes = Vec::new();
+    for (name, address) in [
+        ("PayPal", "x@pay\u{200B}pal.com"),
+        ("Chase", "alerts@alerts.chase.com"),
+        ("Chase Lee", "chase@chase.com"),
+        ("Chase Lee", "chase@example.com"),
+        ("DocuSign", "docs.signing@gmail.com"),
+        ("Office 365 Admin", "admin@example.com"),
+        ("AT&T Billing", "billing@example.com"),
+        ("Purchase Desk", "desk@example.com"),
+        ("Upstairs", "up@example.com"),
+        ("Chat&Talk", "talk@example.com"),
+        ("PayPal&Co", "co@example.com"),
+        ("Paypal Holdings", "news@paypal.com"),
+        ("Modern Times", "news@evil.example"),
+        ("Joe", "j\u{043E}e@example.com"),
+        ("Joe", "joe@example.com"),
+        (
+            "\u{0418}\u{0432}\u{0430}\u{043D}",
+            "\u{0438}\u{0432}\u{0430}\u{043D}@example.com",
+        ),
+        ("Ana\u{200B} Lopez", "ana@example.com"),
+        ("Ana Lopez", "ana\u{202E}@example.com"),
+        ("support@billing.example.net", "x@example.com"),
+        ("ana@example.com", "ana@example.com"),
+        ("Ana (ana@mail.example.com)", "ana@example.com"),
+        ("write service@paypal.com!", "x@paypal.com"),
+        ("(ana@example.com).", "ana@example.com"),
+        ("DocuSign", ME),
+        ("Billing", "service@paypa1.com"),
+        ("Billing", "service@mail.paypai.com"),
+        ("Billing", "service@papyal.com"),
+        ("Billing", "service@paypall.com"),
+        ("Ana", "ana@exampl.org"),
+        ("Billing", "billing@xn--pple-43d.com"),
+        ("Billing", "billing@\u{0430}pple.com"),
+        ("Billing", "billing@rnicrosoft.com"),
+        ("Ana", "ana@xn--ktzen-4ve.com"),
+        ("Ana", "ana@k\u{0430}tzen.com"),
+        ("Anna", "anna@xn--caf-dma.de"),
+        ("Mel", "mel@rnel.org"),
+        ("Anna", "anna@xn--bcher-kva.de"),
+        ("Anna", "anna@bücher.de"),
+        ("Anna", "anna@bucher.de"),
+        ("Shipping", "track@aps.com"),
+        ("Shipping", "track@ups.com"),
+        ("Billing", "service@paypal.com"),
+        ("Billing", "service@paypa1.org"),
+        ("Ana", "ana@example.org"),
+        ("Ana", "ana@ymail.com"),
+        ("Ana", "ana@gmai1.com"),
+        ("Yamada", "\u{5C71}\u{305F}\u{D55C}@example.com"),
+        ("PayPal", "billing@mail.Pay\u{00AD}Pal.com"),
+    ] {
+        scenes.push(scene(
+            &format!("{name} <{address}>"),
+            vec![named(name, address)],
+        ));
+    }
+    for name in [
+        "P\u{0430}yPal",
+        "\u{FF30}\u{FF41}\u{FF59}\u{FF30}\u{FF41}\u{FF4C}",
+        "Pay\u{200D}Pal",
+        "PAYPAI",
+        "PayPaI",
+        "NETFLIX",
+        "COINBASE",
+        "irs",
+        "AMAZON",
+    ] {
+        scenes.push(scene(
+            &format!("{name} <billing@evil.example>"),
+            vec![named(name, "billing@evil.example")],
+        ));
+    }
+    let mut claimed = named("chase@example.com", "chase@example.com");
+    if let Some(from) = claimed.from.as_mut() {
+        from.claimed = Some("Chase Bank".into());
+    }
+    scenes.push(scene("a claimed name replaced by the view", vec![claimed]));
+    scenes.push(scene("a stranger's reply", vec![stranger_reply()]));
+    let mut subject_only = named("Sam", "sam@example.com");
+    subject_only.subject = "RE: Invoice".into();
+    scenes.push(scene("a reply subject alone", vec![subject_only]));
+    let mut reaction = message("b", &["a"], "sam@example.com", 2);
+    if let Some(from) = reaction.from.as_mut() {
+        from.name = Some("DocuSign".into());
+    }
+    reaction.reaction = Some("\u{1F44D}".into());
+    scenes.push(scene(
+        "a reaction",
+        vec![named("Sam", "sam@example.com"), reaction],
+    ));
+    scenes.push(scene(
+        "a reply to the sender's own earlier message",
+        vec![message("a", &[], "sam@example.com", 1), stranger_reply()],
+    ));
+    let mut group = stranger_reply();
+    group.to = vec![person("parents@example.net")];
+    scenes.push(scene("a group reply not naming the user", vec![group]));
+    let mut cc = stranger_reply();
+    cc.to = vec![person("parents@example.net")];
+    cc.cc = vec![person(ME)];
+    scenes.push(scene("a reply copying the user", vec![cc]));
+    let mut forward = stranger_reply();
+    forward.subject = "Fwd: Lunch".into();
+    scenes.push(scene("a forward", vec![forward]));
+    let mut fresh = stranger_reply();
+    fresh.subject = "Lunch".into();
+    scenes.push(scene("headers without a reply subject", vec![fresh]));
+    let mut mine = message("a", &[], ME, 1);
+    mine.in_sent = true;
+    mine.mailbox = "INBOX.Sent".into();
+    mine.to = vec![person("sam@example.com")];
+    scenes.push(scene(
+        "a reply after the user wrote",
+        vec![mine, stranger_reply()],
+    ));
+    let mut written = scene("a reply from someone written to", vec![stranger_reply()]);
+    written.written_to = vec!["sam@example.com"];
+    scenes.push(written);
+    let mut known = scene("a reply from a known sender", vec![stranger_reply()]);
+    known.known = vec!["sam@example.com"];
+    scenes.push(known);
+    let mut listed = stranger_reply();
+    listed.list = true;
+    scenes.push(scene("list mail", vec![listed]));
+    let mut posted = stranger_reply();
+    posted.mailing_list = Some(mailing_list("dev.example.com", "dev", None));
+    scenes.push(scene("a mailing list post", vec![posted]));
+    let mut own = named("DocuSign\u{200B} ana@example.net", ME);
+    own.subject = "Re: Lunch".into();
+    own.in_sent = true;
+    scenes.push(scene("the user's own mail", vec![own]));
+    let mut known_sender = scene(
+        "a known sender",
+        vec![named("DocuSign", "docs.signing@gmail.com")],
+    );
+    known_sender.known = vec!["docs.signing@gmail.com"];
+    scenes.push(known_sender);
+    scenes
+}
+
+fn sender_warnings() -> Value {
+    let targets = targets("standard");
+    sender_scenes()
+        .into_iter()
+        .map(|scene| {
+            let newest = scene.messages.last().and_then(|m| m.message_id.clone());
+            let inputs: Vec<Value> = scene.messages.iter().map(describe).collect();
+            let found = thread(scene.messages, &account());
+            let conversation = found.iter().find(|conversation| {
+                conversation
+                    .messages
+                    .iter()
+                    .any(|held| held.message_id == newest)
+            });
+            let written_to: HashSet<String> =
+                scene.written_to.iter().map(|a| a.to_string()).collect();
+            let known = |address: &str| scene.known.contains(&address);
+            let own = |address: &str| account().owns(address);
+            let mine = |message: &Message| message.in_sent;
+            let judge = Judge::new(&known, &own, &mine, &written_to, &targets);
+            let judged = conversation.map(|conversation| {
+                let found = warnings(conversation, &judge);
+                json!({
+                    "members": conversation
+                        .members
+                        .iter()
+                        .map(|member| member.address.clone())
+                        .collect::<Vec<_>>(),
+                    "messages": conversation
+                        .messages
+                        .iter()
+                        .zip(&found)
+                        .map(|(message, warnings)| {
+                            let mut held = describe(message);
+                            held["mine"] = json!(mine(message));
+                            held["warnings"] = warnings_json(warnings);
+                            held
+                        })
+                        .collect::<Vec<_>>(),
+                })
+            });
+            json!({
+                "name": scene.name,
+                "account": ME,
+                "own": [ME],
+                "known": scene.known,
+                "written_to": scene.written_to,
+                "targets": "standard",
+                "mine": "in_sent",
+                "messages": inputs,
+                "conversation": judged,
+            })
+        })
+        .collect()
+}
+
+fn sites(approved: &[&str], vouched: Option<&str>) -> Sites {
+    Sites {
+        approved: strings(approved),
+        vouched: vouched.map(str::to_string),
+    }
+}
+
+fn site_cases() -> Value {
+    let tested: Vec<(Vec<&str>, Option<&str>, &str)> = vec![
+        (vec![], Some("amazon.com"), "www.amazon.com"),
+        (vec![], Some("amazon.com"), "amazon.com.evil.example"),
+        (vec!["docs.google.com"], None, "docs.google.com"),
+        (vec![], Some("google.com"), "docs.google.com"),
+        (vec!["example.org"], None, "Www.Example.org"),
+        (vec!["example.org"], None, "badexample.org"),
+        (vec![], None, "example.org"),
+        (vec![], Some("gmail.com"), "mail.gmail.com"),
+        (vec![], Some("github.io"), "alice.github.io"),
+        (vec![], Some("dropbox.com"), "www.dropbox.com"),
+        (vec!["dropbox.com"], Some("gmail.com"), "example.org"),
+        (vec!["example.org"], None, "www.example.org."),
+        (
+            vec!["nam02.safelinks.protection.outlook.com"],
+            None,
+            "nam02.safelinks.protection.outlook.com",
+        ),
+        (vec!["sendgrid.net"], None, "u1.ct.sendgrid.net"),
+        (vec!["iterable.com"], None, "links.iterable.com"),
+        (vec![], Some("sendgrid.net"), "u1.ct.sendgrid.net"),
+        (vec![], Some("Amazon.com."), "www.amazon.com"),
+        (vec![], Some("amazon.com"), "amazon.com"),
+        (vec![], Some("mail.amazon.com"), "www.amazon.com"),
+        (vec![], Some("ana@amazon.com"), "www.amazon.com"),
+        (vec![], Some("com"), "example.com"),
+        (vec![], Some("co.uk"), "example.co.uk"),
+        (vec![], Some("example.co.uk"), "shop.example.co.uk"),
+        (vec!["co.uk"], None, "example.co.uk"),
+        (vec!["EXAMPLE.ORG."], None, "example.org"),
+        (vec!["www.example.org"], None, "example.org"),
+        (vec!["bücher.de"], None, "xn--bcher-kva.de"),
+        (vec!["xn--bcher-kva.de"], None, "xn--bcher-kva.de"),
+        (vec![], Some("bücher.de"), "www.xn--bcher-kva.de"),
+        (vec![], Some("xn--bcher-kva.de"), "www.xn--bcher-kva.de"),
+        (vec!["192.0.2.7"], None, "192.0.2.7"),
+    ];
+    let mut cases: Vec<(Vec<String>, Option<String>, String)> = tested
+        .into_iter()
+        .map(|(approved, vouched, host)| {
+            (
+                strings(&approved),
+                vouched.map(str::to_string),
+                host.to_string(),
+            )
+        })
+        .collect();
+    for host in host_list() {
+        cases.push((vec!["example.org".into(), host.clone()], None, host.clone()));
+        cases.push((Vec::new(), Some(host.clone()), host));
+    }
+    cases
+        .into_iter()
+        .map(|(approved, vouched, host)| {
+            let sites = Sites {
+                approved: approved.clone(),
+                vouched: vouched.clone(),
+            };
+            json!({
+                "approved": approved,
+                "vouched": vouched,
+                "host": host,
+                "approves": sites.approves(&host),
+            })
+        })
+        .collect()
+}
+
+fn site_match_cases() -> Value {
+    [
+        ("example.com", "example.com"),
+        ("example.com", "www.Example.com"),
+        ("example.com", "badexample.com"),
+        ("www.example.com", "example.com"),
+        ("example.com.", "www.example.com"),
+        ("Example.COM", "example.com."),
+        ("", "example.com"),
+        ("", ""),
+        ("com", "example.com"),
+        ("bücher.de", "www.bücher.de"),
+        ("bücher.de", "www.xn--bcher-kva.de"),
+    ]
+    .iter()
+    .map(
+        |(entry, host)| json!({"entry": entry, "host": host, "matches": site_matches(entry, host)}),
+    )
+    .collect()
+}
+
+fn link_json(link: &Link) -> Value {
+    json!({
+        "address": link.address,
+        "host": link.host,
+        "written": link.written,
+        "approved": link.approved,
+        "approve": link.approve,
+        "tracking": link.tracking,
+        "shared": link.shared,
+        "cleaned": link.cleaned,
+        "opens_at_once": link.opens_at_once(),
+        "warnings": link
+            .warnings
+            .iter()
+            .map(|warning| link_warning_json(warning, &link.host))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn link_warning_json(warning: &LinkWarning, host: &str) -> Value {
+    let mut value = match warning {
+        LinkWarning::Numeric => json!({"kind": "Numeric"}),
+        LinkWarning::Encoded { shown } => json!({"kind": "Encoded", "shown": shown}),
+        LinkWarning::WordPress => json!({"kind": "WordPress"}),
+        LinkWarning::LookAlike { like } => json!({"kind": "LookAlike", "like": like}),
+        LinkWarning::OutsideBrand { brand, tracking } => {
+            json!({"kind": "OutsideBrand", "brand": brand, "tracking": tracking})
+        }
+        LinkWarning::Unfollowed => json!({"kind": "Unfollowed"}),
+    };
+    value["text"] = json!(warning.text(host));
+    value
+}
+
+fn encoded(inner: &str) -> String {
+    byte_serialize(inner.as_bytes()).collect()
+}
+
+fn google(inner: &str) -> String {
+    format!("https://www.google.com/url?q={}", encoded(inner))
+}
+
+fn safelink(inner: &str) -> String {
+    format!(
+        "https://nam02.safelinks.protection.outlook.com/?url={}&data=x",
+        encoded(inner)
+    )
+}
+
+fn nested(levels: usize, start: &str, wrap: fn(&str) -> String) -> String {
+    (0..levels).fold(start.to_string(), |inner, _| wrap(&inner))
+}
+
+struct LinkCase {
+    href: String,
+    text: &'static str,
+    approved: Vec<&'static str>,
+    vouched: Option<&'static str>,
+    claimed: Option<&'static str>,
+    targets: &'static str,
+}
+
+fn link(href: impl Into<String>, text: &'static str) -> LinkCase {
+    LinkCase {
+        href: href.into(),
+        text,
+        approved: Vec::new(),
+        vouched: None,
+        claimed: None,
+        targets: "none",
+    }
+}
+
+impl LinkCase {
+    fn approved(mut self, approved: &[&'static str]) -> LinkCase {
+        self.approved = approved.to_vec();
+        self
+    }
+
+    fn vouched(mut self, vouched: &'static str) -> LinkCase {
+        self.vouched = Some(vouched);
+        self
+    }
+
+    fn claimed(mut self, claimed: &'static str) -> LinkCase {
+        self.claimed = Some(claimed);
+        self
+    }
+
+    fn targets(mut self, targets: &'static str) -> LinkCase {
+        self.targets = targets;
+        self
+    }
+}
+
+fn wrapper_hrefs() -> Vec<String> {
+    let mut hrefs = strings(&[
+        "https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.example.org%2Fa&data=x",
+        "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.org%2Fdoc%3Futm_medium%3Demail&data=x",
+        "https://nam02.safelinks.protection.outlook.com/?url=evil.example%2Flogin&data=x",
+        "https://nam02.safelinks.protection.outlook.com/?url=%2F%2Fevil.example%2Flogin",
+        "https://nam02.safelinks.protection.outlook.com/?data=x",
+        "https://nam02.safelinks.protection.outlook.com/?url=javascript%3Aalert(1)",
+        "https://nam02.safelinks.protection.outlook.com/?url=ftp%3A%2F%2Fevil.example%2F",
+        "https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2F",
+        "https://nam02.safelinks.protection.outlook.com/?URL=https%3A%2F%2Fevil.example%2F",
+        "https://nam02.safelinks.protection.outlook.com/?url=https://evil.example/a?b=1&c=2",
+        "https://NAM02.SafeLinks.Protection.Outlook.com./?url=https%3A%2F%2Fevil.example%2F",
+        "https://safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.example%2F",
+        "https://evil.safelinks.protection.outlook.com.evil.example/?url=https%3A%2F%2Fexample.org%2F",
+        "https://www.google.com/url?q=https://xn--pple-43d.com/login",
+        "https://www.google.co.uk/url?q=evil.example",
+        "https://google.com/url?sa=t",
+        "https://google.com/url?q=https://evil.example/",
+        "https://www.google.co.uk/url?q=https://evil.example/",
+        "https://www.google.de/url?url=https://evil.example/",
+        "https://www.google.com/url/?q=https://evil.example/",
+        "https://www.google.com/URL?q=https://evil.example/",
+        "https://www.google.com/Url//?q=https://evil.example/",
+        "https://www.google.com/url?q=&url=https://evil.example/",
+        "https://www.google.com/url?url=https://example.org/&q=https://evil.example/",
+        "https://www.google.com/url?q=https%3A%2F%2Fevil.example%2F%3Fa%3D1%26b%3D2",
+        "https://www.google.com/url?q=http://evil.example/",
+        "https://www.google.com/url?q=HTTPS://EVIL.EXAMPLE/",
+        "https://www.google.com/search?q=https://evil.example/",
+        "https://www.google.com/url/x?q=https://evil.example/",
+        "https://notgoogle.com/url?q=https://evil.example/",
+        "https://google.evil.example/url?q=https://example.org/",
+        "https://mail.google.com/url?q=https://evil.example/",
+        "https://www.google.com.br/url?q=https://evil.example/",
+        "https://google/url?q=https://evil.example/",
+        "https://googleusercontent.com/url?q=https://evil.example/",
+    ]);
+    hrefs.push(nested(5, "https://evil.example/login", google));
+    hrefs.push(nested(6, "https://evil.example/login", google));
+    hrefs.push(nested(5, "https://evil.example/login", safelink));
+    hrefs.push(nested(6, "https://evil.example/login", safelink));
+    hrefs.push(nested(5, "https://example.org/end", google));
+    hrefs.push(nested(50, "https://example.org/end", google));
+    hrefs.push(google(&safelink(&google("https://evil.example/mixed"))));
+    hrefs
+}
+
+fn plain_hrefs() -> Vec<String> {
+    strings(&[
+        "https://evil.example/x",
+        "https://www.paypal.com/signin?x=1",
+        "https://login.example.net/",
+        "https://click.mybank.com/x",
+        "https://example.com/",
+        "https://www.example.com/account",
+        "https://www.example.org/a",
+        "https://www.example.org/",
+        "https://www.example.org/wp-admin/x",
+        "https://garden.example/a",
+        "http://192.0.2.7/login",
+        "http://192.0.2.7/",
+        "http://3232235777/login",
+        "http://0x7f.1/",
+        "http://[::1]/",
+        "http://[2001:db8::1]:8080/a",
+        "https://xn--pypal-4ve.com/",
+        "https://xn--pple-43d.com/",
+        "https://аpple.com/",
+        "https://bücher.de/",
+        "https://xn--e1afmkfd.xn--p1ai/",
+        "https://shop.example/wp-content/uploads/a.html",
+        "https://shop.example/blog/WP-Admin/x",
+        "https://shop.example/wp-contented/a",
+        "https://shop.example/wp-includes",
+        "https://shop.example/a/wp-admin%2Fx",
+        "https://shop.example/wp-admin/",
+        "https://paypa1.com/",
+        "https://www.paypal.com/",
+        "https://docs.google.com/forms/d/x",
+        "https://docs.google.com./forms/x",
+        "https://login.microsoftonline.com/",
+        "https://login.microsoftonline.com./",
+        "https://u123.ct.sendgrid.net/ls/click?x",
+        "https://u1.ct.sendgrid.net./ls/click",
+        "https://u1.ct.sendgrid.net/a",
+        "https://links.iterable.com/a",
+        "https://shop.alice.github.io/x",
+        "https://alice.github.io/",
+        "https://github.io/",
+        "https://bit.ly/x",
+        "https://Evil.Example./x",
+        "https://shop.example/a",
+        "https://shop.example/item?id=7&utm_source=mail&fbclid=abc",
+        "https://shop.example/item?UTM_Source=mail&FBCLID=abc",
+        "https://shop.example/item?utm_source=mail",
+        "https://shop.example/item?q=a+b&utm_source=x",
+        "https://shop.example/item?q=a%20b&utm_source=x",
+        "https://shop.example/item?q=%C3%A9&gclid=1",
+        "https://shop.example/item?a=1&a=2&mc_eid=x#frag",
+        "https://shop.example/item?&&utm_campaign=x&",
+        "https://shop.example/item?x",
+        "https://shop.example/item?",
+        "https://user:pass@shop.example/a",
+        "https://shop.example:8443/a",
+        "HTTPS://SHOP.EXAMPLE/A",
+        "  https://shop.example/padded  ",
+        "https://shop.example/a b",
+        "https://shop.example/é",
+        "https://www.amazon.com/gp/x",
+        "https://amazon.com.evil.example/",
+        "https://www.microsoft.com.evil.example/",
+        "https://account.microsoft.com/",
+        "https://evil.example/",
+        "https://example.co.uk/",
+        "https://co.uk/",
+        "https://localhost/",
+        "http://localhost:8080/",
+        "https://example/",
+        "mailto:a@example.com",
+        "javascript:alert(1)",
+        "not a link",
+        "",
+        "file:///etc/passwd",
+        "data:text/html,hi",
+        "ftp://files.example/a",
+        "//evil.example/a",
+        "https://",
+        "https:///path",
+    ])
+}
+
+fn link_case_list() -> Vec<LinkCase> {
+    let mut cases = vec![
+        link("https://evil.example/x", "www.paypal.com"),
+        link("https://www.paypal.com/signin?x=1", "paypal.com"),
+        link("https://login.example.net/", "https://www.mybank.com/login"),
+        link("https://click.mybank.com/x", "mybank.com."),
+        link("https://example.com/", "here."),
+        link("https://example.com/", "Read the story"),
+        link(
+            "https://example.com/",
+            "javascript://evil.example/%0Aalert(1)",
+        ),
+        link(
+            "https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.example.org%2Fa&data=x",
+            "Read more",
+        )
+        .approved(&["example.org"]),
+        link(
+            "https://www.google.com/url?q=https://xn--pple-43d.com/login",
+            "Sign in",
+        ),
+        link("https://docs.google.com/forms/d/x", "").approved(&["docs.google.com"]),
+        link("https://www.example.org/", "").approved(&["docs.google.com"]),
+        link("https://docs.google.com./forms/x", ""),
+        link("https://login.microsoftonline.com./", "").claimed("Microsoft 365"),
+        link("https://shop.example/a", "paypal.com@evil.example"),
+        link("https://shop.example/a", "paypal.com%2F@evil.example"),
+        link("https://shop.example/a", "paypal.com:443@evil.example"),
+        link("https://shop.example/a", "https://paypal.com@evil.example/login"),
+        link("https://evil.example/x", "(paypal.com)"),
+        link("https://Evil.Example./x", "www.paypal.com"),
+        link("https://www.example.com/account", "example.com"),
+        link("https://www.example.org/a", "").approved(&["example.org"]),
+        link("https://www.example.org/wp-admin/x", "").approved(&["example.org"]),
+        link("https://garden.example/a", "").approved(&["example.org"]),
+        link("https://evil.example/", "").claimed("Microsoft 365").targets("paypal"),
+        link("https://evil.example/", "").claimed("OneDrive Notice").targets("paypal"),
+        link("https://login.microsoftonline.com/", "")
+            .claimed("Microsoft 365")
+            .targets("paypal"),
+        link("https://evil.example/", "").claimed("Microsofty").targets("paypal"),
+        link("https://u123.ct.sendgrid.net/ls/click?x", "")
+            .claimed("Microsoft 365")
+            .targets("paypal"),
+        link("https://www.amazon.com/gp/x", "").vouched("amazon.com"),
+        link("https://www.amazon.com/gp/x", "").vouched("Amazon.com."),
+        link("https://docs.google.com/forms/d/x", "").vouched("google.com"),
+        link("https://evil.example/x", "Visit www.paypal.com today"),
+        link("https://evil.example/x", "https://paypal.com/login"),
+        link("https://evil.example/x", "http://paypal.com"),
+        link("https://evil.example/x", "ftp://paypal.com"),
+        link("https://evil.example/x", "paypal.c"),
+        link("https://evil.example/x", "paypal.c0m"),
+        link("https://evil.example/x", "xn--pple-43d.com"),
+        link("https://evil.example/x", "аpple.com"),
+        link("https://evil.example/x", "bücher.de"),
+        link("https://evil.example/x", "evil.example"),
+        link("https://www.evil.example/x", "evil.example"),
+        link("https://evil.example/x", "www.evil.example"),
+        link("https://evil.example/x", "login.evil.example"),
+        link("https://evil.example/x", "192.0.2.7"),
+        link("https://evil.example/x", "paypal.com."),
+        link("https://evil.example/x", "(paypal.com),"),
+        link("https://evil.example/x", "paypal.com;"),
+        link("https://evil.example/x", "PAYPAL.COM"),
+        link(
+            "https://evil.example/x",
+            "https://www.paypal.com/?utm_source=x",
+        ),
+        link("https://evil.example/x", "www.paypal.com/wp-admin/"),
+        link(google("https://evil.example/x"), "www.paypal.com").approved(&["paypal.com"]),
+        link(nested(6, "https://evil.example/login", google), "www.paypal.com"),
+        link(nested(6, "https://evil.example/login", google), "")
+            .approved(&["google.com"]),
+        link(nested(6, "https://evil.example/login", google), "").vouched("google.com"),
+        link(nested(6, "https://evil.example/login", safelink), "")
+            .approved(&["outlook.com"]),
+        link(nested(5, "https://evil.example/login", google), "")
+            .approved(&["google.com"]),
+    ];
+    for href in [
+        "https://nam02.safelinks.protection.outlook.com/?url=evil.example%2Flogin&data=x",
+        "https://nam02.safelinks.protection.outlook.com/?url=%2F%2Fevil.example%2Flogin",
+        "https://nam02.safelinks.protection.outlook.com/?data=x",
+        "https://nam02.safelinks.protection.outlook.com/?url=javascript%3Aalert(1)",
+    ] {
+        cases.push(link(href, "").approved(&["outlook.com"]));
+    }
+    for href in [
+        "https://www.google.co.uk/url?q=evil.example",
+        "https://google.com/url?sa=t",
+        "https://google.com/url?q=https://evil.example/",
+        "https://www.google.co.uk/url?q=https://evil.example/",
+        "https://www.google.de/url?url=https://evil.example/",
+        "https://www.google.com/url/?q=https://evil.example/",
+        "https://www.google.com/URL?q=https://evil.example/",
+    ] {
+        cases.push(link(href, "").approved(&["google.com", "google.co.uk"]));
+    }
+    for href in wrapper_hrefs().into_iter().chain(plain_hrefs()) {
+        cases.push(link(href.clone(), ""));
+        cases.push(link(href.clone(), "").targets("standard"));
+        cases.push(
+            link(href, "")
+                .approved(&["example.org", "evil.example"])
+                .vouched("paypal.com")
+                .claimed("PayPal")
+                .targets("standard"),
+        );
+    }
+    cases
+}
+
+fn link_cases() -> Value {
+    link_case_list()
+        .into_iter()
+        .map(|case| {
+            let sites = sites(&case.approved, case.vouched);
+            let targets = targets(case.targets);
+            let judged = judge(&case.href, case.text, &sites, case.claimed, &targets);
+            json!({
+                "href": case.href,
+                "text": case.text,
+                "approved": case.approved,
+                "vouched": case.vouched,
+                "claimed": case.claimed,
+                "targets": case.targets,
+                "destination": destination(&case.href, case.text).map(String::from),
+                "link": judged.as_ref().map(link_json),
+            })
+        })
+        .collect()
+}
+
+fn names_site_cases() -> Value {
+    [
+        ("www.evil.example", "evil.example"),
+        ("evil.example", "www.evil.example"),
+        ("https://evil.example/a", "login.evil.example"),
+        ("login.evil.example", "evil.example"),
+        ("Click here", "evil.example"),
+        ("paypal.com@evil.example", "evil.example"),
+        ("EVIL.EXAMPLE.", "evil.example"),
+        ("(evil.example)", "evil.example"),
+        ("evil.example,", "evil.example"),
+        ("http://evil.example", "evil.example"),
+        ("ftp://evil.example", "evil.example"),
+        ("evil.e", "evil.e"),
+        ("evil.e1", "evil.e1"),
+        ("bücher.de", "xn--bcher-kva.de"),
+        ("xn--bcher-kva.de", "bücher.de"),
+        ("www.www.evil.example", "evil.example"),
+        ("", "evil.example"),
+        ("192.0.2.7", "192.0.2.7"),
+        ("evil.xn--p1ai", "evil.xn--p1ai"),
+    ]
+    .iter()
+    .map(|(text, host)| json!({"text": text, "host": host, "names_site": names_site(text, host)}))
+    .collect()
+}
+
+fn link_warning_texts() -> Value {
+    let mut cases = vec![
+        (LinkWarning::Numeric, "192.0.2.7"),
+        (
+            LinkWarning::Encoded {
+                shown: "\u{0430}pple.com".into(),
+            },
+            "xn--pple-43d.com",
+        ),
+        (
+            LinkWarning::Encoded {
+                shown: "пример.рф".into(),
+            },
+            "xn--e1afmkfd.xn--p1ai",
+        ),
+        (LinkWarning::WordPress, "shop.example"),
+        (
+            LinkWarning::LookAlike {
+                like: "paypal.com".into(),
+            },
+            "paypa1.com",
+        ),
+        (
+            LinkWarning::LookAlike {
+                like: "paypal.com".into(),
+            },
+            "xn--pypal-4ve.com",
+        ),
+        (
+            LinkWarning::LookAlike {
+                like: "xn--bcher-kva.de".into(),
+            },
+            "bucher.de",
+        ),
+        (
+            LinkWarning::OutsideBrand {
+                brand: "Microsoft".into(),
+                tracking: false,
+            },
+            "evil.example",
+        ),
+        (
+            LinkWarning::OutsideBrand {
+                brand: "Microsoft".into(),
+                tracking: true,
+            },
+            "u1.ct.sendgrid.net",
+        ),
+        (LinkWarning::Unfollowed, "www.google.com"),
+    ];
+    for host in [
+        "xn--bcher-kva.de",
+        "pay\u{200B}pal.com",
+        "[::1]",
+        "xn--pple-43d.com",
+    ] {
+        cases.push((LinkWarning::Numeric, host));
+        cases.push((
+            LinkWarning::OutsideBrand {
+                brand: "AT&T".into(),
+                tracking: true,
+            },
+            host,
+        ));
+        cases.push((
+            LinkWarning::LookAlike {
+                like: "bücher.de".into(),
+            },
+            host,
+        ));
+        cases.push((
+            LinkWarning::Encoded {
+                shown: "b\u{200B}ücher.de".into(),
+            },
+            host,
+        ));
+    }
+    cases
+        .iter()
+        .map(|(warning, host)| json!({"host": host, "warning": link_warning_json(warning, host)}))
+        .collect()
+}
+
+fn warning_texts() -> Value {
+    let mut found = vec![
+        Warning::Brand {
+            brand: "DocuSign".into(),
+            domain: "selfiexmedia.com".into(),
+        },
+        Warning::Invisible,
+        Warning::AddressInName {
+            domain: "example.net".into(),
+        },
+        Warning::FakeReply,
+        Warning::LookAlike {
+            domain: "xn--pple-43d.com".into(),
+            like: "apple.com".into(),
+        },
+        Warning::MixedScript {
+            from: "xn--ktzen-4ve.com".into(),
+        },
+        Warning::MixedScript {
+            from: "j\u{043E}e@example.com".into(),
+        },
+    ];
+    for domain in [
+        "xn--bcher-kva.de",
+        "bücher.de",
+        "pay\u{200B}pal.com",
+        "\u{0430}pple.com",
+        "xn--e1afmkfd.xn--p1ai",
+        "\u{5C71}\u{305F}\u{D55C}@example.com",
+        "d\u{200B}esk@xn--bcher-kva.example",
+    ] {
+        found.push(Warning::Brand {
+            brand: "AT&T".into(),
+            domain: domain.into(),
+        });
+        found.push(Warning::AddressInName {
+            domain: domain.into(),
+        });
+        found.push(Warning::LookAlike {
+            domain: domain.into(),
+            like: "xn--bcher-kva.de".into(),
+        });
+        found.push(Warning::MixedScript {
+            from: domain.into(),
+        });
+    }
+    warnings_json(&found)
+}
+
+fn broad_reasons() -> Value {
+    [
+        Broad::PublicSuffix,
+        Broad::FreeMail,
+        Broad::SharedHost,
+        Broad::Forwarder,
+    ]
+    .iter()
+    .map(|broad| json!({"broad": format!("{broad:?}"), "reason": broad.reason()}))
+    .collect()
+}
+
+fn subjects() -> Value {
+    [
+        "Re: Lunch",
+        "SV: Möte",
+        "Antw: Afspraak",
+        "Fwd: Re: Lunch",
+        "Lunch",
+        "Review: draft",
+        "SV: VS: Möte",
+        "Re: RE: Fwd: Lunch",
+        "Re[2]: Lunch",
+        "AW: Termin",
+        "Fwd lunch",
+        "   ",
+        "",
+        "Re:Lunch",
+        "RE : Lunch",
+        "Re[x]: Lunch",
+        "Re[]: Lunch",
+        "Re[12]:",
+        "Re[2: Lunch",
+        "Fwd:Re: x",
+        "re: re:",
+        "AW:",
+        "Odp: a",
+        "YNT: a",
+        "RIF: a",
+        "VS: a",
+        "WG: a",
+        "FW: a",
+        "Fw: Re: a",
+        "Réponse: a",
+        "Re: Ünïcödé",
+        "  Re:   spaced  ",
+        "Re\u{FF1A} x",
+        "\u{FF32}\u{FF45}: x",
+        "Antwort: x",
+        "Re",
+        "Sv:Sv:Sv: a",
+        "Re: [list] topic",
+        "[list] Re: topic",
+        "Fwd[3]: a",
+    ]
+    .iter()
+    .map(|subject| {
+        json!({
+            "subject": subject,
+            "normalized": subject_of(subject),
+            "is_reply": is_reply(subject),
+        })
+    })
+    .collect()
+}
+
+fn poster(from: Option<&str>) -> Message {
+    let mut message = message("p", &[], from.unwrap_or("nobody@example.invalid"), 1);
+    if from.is_none() {
+        message.from = None;
+    }
+    message
+}
+
+fn list_titles() -> Value {
+    struct Case {
+        id: &'static str,
+        name: String,
+        deciding: Option<Option<&'static str>>,
+        posted: Vec<Option<&'static str>>,
+    }
+    let case = |id, name: &str, deciding: Option<Option<&'static str>>, posted| Case {
+        id,
+        name: name.to_string(),
+        deciding,
+        posted,
+    };
+    let mut cases = vec![
+        case(
+            "alerts.evil.example",
+            "DocuSign",
+            Some(Some("alerts@mail.evil.example")),
+            vec![Some("alerts@mail.evil.example")],
+        ),
+        case(
+            "docusign.com",
+            "DocuSign",
+            Some(Some("alerts@evil.example")),
+            vec![Some("alerts@evil.example")],
+        ),
+        case(
+            "docusign.com",
+            "DocuSign",
+            Some(Some("alerts@xn--bcher-kva.example")),
+            vec![Some("alerts@xn--bcher-kva.example")],
+        ),
+        case(
+            "news.docusign.com",
+            "DocuSign",
+            Some(Some("news@docusign.com")),
+            vec![Some("news@docusign.com")],
+        ),
+        case(
+            "news.xn--bcher-kva.example",
+            "news.xn--bcher-kva.example",
+            Some(Some("news@xn--bcher-kva.example")),
+            vec![Some("news@xn--bcher-kva.example")],
+        ),
+        case(
+            "outlook.groups.example",
+            "Outlook Users",
+            Some(Some("ana@contoso.example")),
+            vec![Some("ana@contoso.example"), Some(ME)],
+        ),
+        case(
+            "outlook.groups.example",
+            "Outlook Users",
+            Some(Some("ana@gmail.com")),
+            vec![Some("news@microsoft.com"), Some("ana@gmail.com")],
+        ),
+        case(
+            "deals.groups.example",
+            "Microsoft PayPal",
+            Some(Some("ana@gmail.com")),
+            vec![Some("news@microsoft.com"), Some("ana@gmail.com")],
+        ),
+        case(
+            "deals.groups.example",
+            "Microsoft PayPal",
+            Some(Some("ana@gmail.com")),
+            vec![
+                Some("news@microsoft.com"),
+                Some("service@paypal.com"),
+                Some("ana@gmail.com"),
+            ],
+        ),
+        case(
+            "deals.groups.example",
+            "Microsoft PayPal",
+            Some(Some("service@paypal.com")),
+            vec![Some("news@microsoft.com"), Some("service@paypal.com")],
+        ),
+        case("x.evil.example", "PayPal", Some(None), vec![None]),
+        case(
+            "x.evil.example",
+            "PayPal",
+            Some(Some("undisclosed-recipients")),
+            vec![Some("undisclosed-recipients")],
+        ),
+        case("hiking.example.org", "Hiking Club", None, vec![Some(ME)]),
+        case("x.evil.example", "PayPal", None, vec![Some(ME)]),
+        case(
+            "hiking.example.org",
+            "Hiking Club",
+            Some(Some("ana@example.com")),
+            vec![Some("ana@example.com")],
+        ),
+        case(
+            "deals.example",
+            "Pay\u{200B}ment Desk",
+            Some(Some("ana@example.com")),
+            vec![Some("ana@example.com")],
+        ),
+        case(
+            "deals.example",
+            "news@other.example",
+            Some(Some("ana@example.com")),
+            vec![Some("ana@example.com")],
+        ),
+        case(
+            "deals.example",
+            "news@example.com",
+            Some(Some("ana@example.com")),
+            vec![Some("ana@example.com")],
+        ),
+        case(
+            "deals.example",
+            "P\u{0430}yPal Deals",
+            Some(Some("ana@example.com")),
+            vec![Some("ana@example.com"), Some("service@paypal.com")],
+        ),
+        case(
+            "deals.example",
+            "PayPal Deals",
+            Some(Some("ana@example.com")),
+            vec![Some("service@paypal.com"), Some("ana@example.com")],
+        ),
+        case(
+            "deals.example",
+            "PayPal Deals",
+            Some(Some("ana@pay\u{200B}pal.com")),
+            vec![Some("service@paypal.com"), Some("ana@pay\u{200B}pal.com")],
+        ),
+        case(
+            "deals.example",
+            "PayPal Deals",
+            Some(Some("ana@example.com")),
+            vec![None, Some("ana@example.com")],
+        ),
+        case(
+            "DEALS.EXAMPLE",
+            "deals.example",
+            Some(Some("ana@example.com")),
+            vec![Some("ana@example.com")],
+        ),
+    ];
+    for name in brand_name_list() {
+        cases.push(case(
+            "brand.groups.example",
+            &name,
+            Some(Some("ana@example.com")),
+            vec![Some("ana@example.com")],
+        ));
+    }
+    cases
+        .into_iter()
+        .map(|case| {
+            let list = mailing_list(case.id, &case.name, None);
+            let deciding = case.deciding.map(poster);
+            let posted: Vec<Message> = case.posted.iter().map(|from| poster(*from)).collect();
+            let listed: Vec<&Message> = posted.iter().collect();
+            json!({
+                "id": case.id,
+                "name": case.name,
+                "deciding": case.deciding.map(|from| json!({"from": from})),
+                "posted_from": case.posted,
+                "title": list_title(&list, deciding.as_ref(), &listed),
+            })
+        })
+        .collect()
+}
+
+fn posted(id: &str, from: &str, minute: u32, name: &str, list_id: &str) -> Message {
+    let mut message = message(id, &[], from, minute);
+    message.mailing_list = Some(mailing_list(
+        list_id,
+        name,
+        Some(&format!("list@{list_id}")),
+    ));
+    message
+}
+
+fn sent(mut message: Message) -> Message {
+    message.mailbox = "INBOX.Sent".into();
+    message.in_sent = true;
+    message
+}
+
+fn list_conversations() -> Value {
+    let hiking = |message: Message| {
+        let mut message = message;
+        message.mailing_list = Some(mailing_list(
+            "hiking.example.org",
+            "Hiking Club",
+            Some("hiking@example.org"),
+        ));
+        message
+    };
+    let to_list = |mut message: Message, list: &str| {
+        message.to = vec![person(list)];
+        message
+    };
+    let mut scenes: Vec<(&str, Vec<Message>)> = Vec::new();
+    let mut mine = to_list(message("c", &["a"], ME, 3), "hiking@example.org");
+    mine.mailbox = "INBOX.Sent".into();
+    scenes.push((
+        "a mailing list reads as one conversation named for the list",
+        vec![
+            to_list(
+                hiking(message("a", &[], "ana@example.com", 1)),
+                "hiking@example.org",
+            ),
+            to_list(
+                hiking(message("b", &[], "ben@example.com", 2)),
+                "hiking@example.org",
+            ),
+            mine,
+        ],
+    ));
+    for (from, name, id) in [
+        (
+            "alerts@mail.evil.example",
+            "DocuSign",
+            "alerts.evil.example",
+        ),
+        ("alerts@evil.example", "DocuSign", "docusign.com"),
+        ("alerts@xn--bcher-kva.example", "DocuSign", "docusign.com"),
+        ("news@docusign.com", "DocuSign", "news.docusign.com"),
+        (
+            "news@xn--bcher-kva.example",
+            "news.xn--bcher-kva.example",
+            "news.xn--bcher-kva.example",
+        ),
+    ] {
+        let mut message = message("a", &[], from, 1);
+        message.mailing_list = Some(mailing_list(id, name, None));
+        scenes.push(("one post to a list", vec![message]));
+    }
+    let delivered = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        ..posted("b", ME, 2, "Outlook Users", "outlook.groups.example")
+    };
+    scenes.push((
+        "a brand-named list is judged by its newest poster other than the user",
+        vec![
+            posted(
+                "a",
+                "ana@contoso.example",
+                1,
+                "Outlook Users",
+                "outlook.groups.example",
+            ),
+            sent(to_list(
+                message("b", &[], ME, 2),
+                "list@outlook.groups.example",
+            )),
+            delivered,
+        ],
+    ));
+    scenes.push((
+        "a brand-named list keeps its name once the brand posted to it",
+        vec![
+            posted(
+                "a",
+                "news@microsoft.com",
+                1,
+                "Outlook Users",
+                "outlook.groups.example",
+            ),
+            posted(
+                "b",
+                "ana@gmail.com",
+                2,
+                "Outlook Users",
+                "outlook.groups.example",
+            ),
+        ],
+    ));
+    let deal = |id: &str, from: &str, minute: u32| {
+        posted(id, from, minute, "Microsoft PayPal", "deals.groups.example")
+    };
+    scenes.push((
+        "a list naming two brands, one posted",
+        vec![
+            deal("a", "news@microsoft.com", 1),
+            deal("b", "ana@gmail.com", 2),
+        ],
+    ));
+    scenes.push((
+        "a list naming two brands, both posted",
+        vec![
+            deal("a", "news@microsoft.com", 1),
+            deal("b", "service@paypal.com", 2),
+            deal("c", "ana@gmail.com", 3),
+        ],
+    ));
+    scenes.push((
+        "a list naming two brands, only they posted",
+        vec![
+            deal("a", "news@microsoft.com", 1),
+            deal("b", "service@paypal.com", 2),
+        ],
+    ));
+    let mut anonymous = posted("a", "x@evil.example", 1, "PayPal", "x.evil.example");
+    anonymous.from = None;
+    scenes.push(("a named list whose sender is unknown", vec![anonymous]));
+    let copy = sent(to_list(message("a", &[], ME, 1), "hiking@example.org"));
+    let delivered = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        ..hiking(copy.clone())
+    };
+    scenes.push((
+        "the user's Sent copy is the one shown",
+        vec![copy, delivered],
+    ));
+    let only_mine = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        ..posted("a", ME, 1, "PayPal", "x.evil.example")
+    };
+    scenes.push((
+        "the user's post delivered without a Sent copy",
+        vec![only_mine],
+    ));
+    let mut sent_mine = posted("a", ME, 1, "PayPal", "x.evil.example");
+    sent_mine.in_sent = true;
+    scenes.push(("the user's post with its Sent copy", vec![sent_mine]));
+    scenes
+        .into_iter()
+        .map(|(name, messages)| {
+            let inputs: Vec<Value> = messages.iter().map(describe).collect();
+            let found = thread(messages, &account());
+            json!({
+                "name": name,
+                "account": ME,
+                "messages": inputs,
+                "titles": found
+                    .iter()
+                    .filter(|conversation| conversation.list.is_some())
+                    .map(|conversation| conversation.title.clone())
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_run_writes_the_same_bytes() {
+        let first = (tables(), vectors());
+        let second = (tables(), vectors());
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn the_tables_are_swift_declarations_of_each_table() {
+        let tables = tables();
+        let names: Vec<&str> = tables.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["Tables.swift", "UnicodeData.swift"]);
+        let text = &tables[0].1;
+        for declaration in [
+            "enum GeneratedTables {",
+            "static let brands = \"\"\"",
+            "static let freeMail = \"\"\"",
+            "static let sharedHosts = \"\"\"",
+            "static let clickTrackers = \"\"\"",
+            "static let formatRanges = \"\"\"",
+        ] {
+            assert!(text.contains(declaration), "{declaration}");
+        }
+        assert!(text.contains("\n    DocuSign|docusign.com docusign.net\n"));
+        let unicode = &tables[1].1;
+        assert!(unicode.contains("enum GeneratedUnicode {"));
+        assert!(unicode.contains("\n    0430 0061\n"), "Cyrillic a is a");
+        assert!(unicode.contains("\n    0041 005A Latn\n"));
+    }
+
+    #[test]
+    fn the_cases_hold_each_rule_s_answers() {
+        let cases: serde_json::Value = serde_json::from_str(&vectors()).unwrap();
+        for rule in [
+            "hosts",
+            "addresses",
+            "texts",
+            "one_edit",
+            "look_alike",
+            "name_warnings",
+            "sender_warnings",
+            "sites",
+            "site_matches",
+            "links",
+            "names_site",
+            "link_warning_texts",
+            "warning_texts",
+            "broad_reasons",
+            "subjects",
+            "list_titles",
+            "list_conversations",
+        ] {
+            assert!(
+                cases[rule].as_array().is_some_and(|all| !all.is_empty()),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_cases_agree_with_the_desktop_s_own_tests() {
+        let cases: serde_json::Value = serde_json::from_str(&vectors()).unwrap();
+        let find = |rule: &str, key: &str, value: &str| {
+            cases[rule]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|case| case[key] == value)
+                .unwrap_or_else(|| panic!("{rule} {value}"))
+                .clone()
+        };
+        assert_eq!(
+            find("hosts", "host", "github.io")["registrable"],
+            Value::Null
+        );
+        assert_eq!(
+            find("hosts", "host", "xn--e1afmkfd.xn--p1ai")["shown_host"],
+            "пример.рф"
+        );
+        assert_eq!(
+            find(
+                "addresses",
+                "address",
+                "\u{5C71}\u{305F}\u{D55C}@example.com"
+            )["shown_address"],
+            "\u{5C71}\u{305F}<U+D55C>@example.com"
+        );
+        assert_eq!(find("texts", "text", "PayPaI")["brand_named"], "PayPal");
+        let google = find(
+            "links",
+            "href",
+            "https://www.google.com/URL?q=https://evil.example/",
+        );
+        assert_eq!(google["link"]["host"], "evil.example");
+        let titles = find(
+            "list_conversations",
+            "name",
+            "a list naming two brands, one posted",
+        );
+        assert_eq!(titles["titles"], json!(["gmail.com"]));
+    }
+}

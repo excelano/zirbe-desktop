@@ -78,7 +78,7 @@ pub fn address_domain(address: &str) -> String {
     registrable(&host).unwrap_or(host)
 }
 
-pub(crate) fn host_of(address: &str) -> String {
+pub fn host_of(address: &str) -> String {
     address
         .rsplit_once('@')
         .map_or(address, |(_, host)| host)

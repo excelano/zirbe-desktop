@@ -8,7 +8,7 @@ use crate::broad::{is_shared_host, listed, site_matches, too_broad_sender, too_b
 use crate::host::{registrable, shown_host};
 use crate::warnings::{Folded, Targets, brand_names, visible};
 
-const TRACKING_PARAMETERS: &[&str] = &[
+pub const TRACKING_PARAMETERS: &[&str] = &[
     "fbclid",
     "gclid",
     "dclid",
@@ -27,7 +27,7 @@ const TRACKING_PARAMETERS: &[&str] = &[
     "vero_id",
 ];
 
-const SAFE_LINKS: &str = "safelinks.protection.outlook.com";
+pub const SAFE_LINKS: &str = "safelinks.protection.outlook.com";
 
 pub const CLICK_TRACKERS: &[&str] = &[
     SAFE_LINKS,
@@ -57,9 +57,9 @@ pub const CLICK_TRACKERS: &[&str] = &[
     "app.link",
 ];
 
-const UNWRAPPED_LEVELS: usize = 5;
+pub const UNWRAPPED_LEVELS: usize = 5;
 
-const WORDPRESS_FOLDERS: &[&str] = &["wp-admin", "wp-content", "wp-includes"];
+pub const WORDPRESS_FOLDERS: &[&str] = &["wp-admin", "wp-content", "wp-includes"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sites {
