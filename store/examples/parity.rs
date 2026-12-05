@@ -1,11 +1,12 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::canonical_combining_class;
 use unicode_security::mixed_script::AugmentedScriptSet;
 use unicode_security::{MixedScript, skeleton};
 use url::form_urlencoded::byte_serialize;
@@ -58,6 +59,16 @@ fn unicode_version() -> String {
         (major, minor, patch),
         (rust_major.into(), rust_minor.into(), rust_patch.into()),
         "the standard library's letters and spaces follow another Unicode version than the skeletons and scripts"
+    );
+    let (normal_major, normal_minor, normal_patch) = unicode_normalization::UNICODE_VERSION;
+    assert_eq!(
+        (major, minor, patch),
+        (
+            normal_major.into(),
+            normal_minor.into(),
+            normal_patch.into()
+        ),
+        "normalization follows another Unicode version than the skeletons and scripts"
     );
     format!("{major}.{minor}.{patch}")
 }
@@ -155,6 +166,12 @@ fn unicode_tables() -> String {
     let mut scripts: Vec<(u32, u32, String)> = Vec::new();
     let mut alphanumeric: Vec<(u32, u32, String)> = Vec::new();
     let mut whitespace: Vec<(u32, u32, String)> = Vec::new();
+    let mut decompositions = Vec::new();
+    let mut compatibility = Vec::new();
+    let mut combining: Vec<(u32, u32, String)> = Vec::new();
+    let mut lowercase = Vec::new();
+    let mut ignorable_in_case: Vec<(u32, u32, String)> = Vec::new();
+    let mut cased: Vec<(u32, u32, String)> = Vec::new();
     for c in (0..=0x10FFFF).filter_map(char::from_u32) {
         let code = c as u32;
         let alone = c.to_string();
@@ -176,7 +193,33 @@ fn unicode_tables() -> String {
         if c.is_whitespace() {
             extend(&mut whitespace, code, String::new());
         }
+        if !is_hangul_syllable(c) {
+            let canonical: Vec<char> = alone.nfd().collect();
+            if canonical != [c] {
+                decompositions.push(format!("{code:04X} {}", hex(&canonical)));
+            }
+            let compatible: Vec<char> = alone.nfkd().collect();
+            if compatible != canonical {
+                compatibility.push(format!("{code:04X} {}", hex(&compatible)));
+            }
+        }
+        let class = canonical_combining_class(c);
+        if class != 0 {
+            extend(&mut combining, code, class.to_string());
+        }
+        let lower: Vec<char> = c.to_lowercase().collect();
+        if lower != [c] {
+            lowercase.push(format!("{code:04X} {}", hex(&lower)));
+        }
+        let classes = case_classes(c);
+        if classes.ignorable {
+            extend(&mut ignorable_in_case, code, String::new());
+        }
+        if classes.cased {
+            extend(&mut cased, code, String::new());
+        }
     }
+    let compositions = compositions().into_iter().map(|(a, b, c)| hex(&[a, b, c]));
     let ranges = |ranges: Vec<(u32, u32, String)>| {
         ranges.into_iter().map(|(first, last, names)| {
             format!("{first:04X} {last:04X} {names}")
@@ -193,8 +236,83 @@ fn unicode_tables() -> String {
             lines("scripts", ranges(scripts)),
             lines("alphanumeric", ranges(alphanumeric)),
             lines("whitespace", ranges(whitespace)),
+            lines("decompositions", decompositions),
+            lines("compatibility", compatibility),
+            lines("combiningClasses", ranges(combining)),
+            lines("compositions", compositions),
+            lines("lowercase", lowercase),
+            lines("caseIgnorable", ranges(ignorable_in_case)),
+            lines("cased", ranges(cased)),
         ],
     )
+}
+
+fn is_hangul_syllable(c: char) -> bool {
+    ('\u{AC00}'..='\u{D7A3}').contains(&c)
+}
+
+fn compositions() -> Vec<(char, char, char)> {
+    let mut by_nfd: HashMap<String, Vec<char>> = HashMap::new();
+    for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        by_nfd
+            .entry(c.to_string().nfd().collect())
+            .or_default()
+            .push(c);
+    }
+    let mut found = Vec::new();
+    for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        let parts: Vec<char> = c.to_string().nfd().collect();
+        if parts.len() < 2 || is_hangul_syllable(c) {
+            continue;
+        }
+        for at in 1..parts.len() {
+            let firsts = by_nfd.get(&parts[..at].iter().collect::<String>());
+            let seconds = by_nfd.get(&parts[at..].iter().collect::<String>());
+            for (&a, &b) in firsts
+                .into_iter()
+                .flatten()
+                .flat_map(|a| seconds.into_iter().flatten().map(move |b| (a, b)))
+            {
+                if unicode_normalization::char::compose(a, b) == Some(c) {
+                    found.push((a, b, c));
+                }
+            }
+        }
+    }
+    found
+}
+
+struct CaseClasses {
+    ignorable: bool,
+    cased: bool,
+}
+
+fn case_classes(c: char) -> CaseClasses {
+    let final_sigma = |text: String, at: usize| text.to_lowercase().chars().nth(at) == Some('ς');
+    let after = final_sigma(format!("AΣ{c}"), 1);
+    let lowered = format!("A{c}Σ").to_lowercase();
+    let before = lowered.ends_with('ς');
+    let ignorable = after && before;
+    CaseClasses {
+        ignorable,
+        cased: !ignorable && before,
+    }
+}
+
+fn changes(c: char) -> bool {
+    let alone = c.to_string();
+    !alone.nfd().eq([c]) || !alone.nfkc().eq([c]) || !c.to_lowercase().eq([c])
+}
+
+fn table_scalars() -> Vec<char> {
+    (0..=0x10FFFF)
+        .filter_map(char::from_u32)
+        .filter(|c| !is_hangul_syllable(*c))
+        .filter(|c| {
+            let classes = case_classes(*c);
+            changes(*c) || canonical_combining_class(*c) != 0 || classes.ignorable || classes.cased
+        })
+        .collect()
 }
 
 fn extend(ranges: &mut Vec<(u32, u32, String)>, code: u32, value: String) {
@@ -233,6 +351,7 @@ fn vectors() -> String {
     cases.insert("hosts", hosts());
     cases.insert("addresses", addresses());
     cases.insert("texts", texts());
+    cases.insert("normalization", normalization());
     cases.insert("one_edit", one_edits());
     cases.insert("look_alike", look_alikes());
     cases.insert("name_warnings", name_warning_cases());
@@ -782,6 +901,19 @@ fn text_list() -> Vec<String> {
         "  PayPal  ",
         "\u{5C71}\u{7530}\u{305F}\u{308D}\u{3046}",
         "\u{5C71}\u{305F}\u{D55C}",
+        "pay\u{10D4A}al",
+        "\u{10D4A}\u{10D4B}",
+        "\u{16D43}\u{16D44}",
+        "\u{16D68}",
+        "\u{11382}\u{113C9}",
+        "\u{1E5D0}\u{1E5D1}",
+        "a\u{1E5D1}",
+        "\u{16100}\u{16121}",
+        "\u{A7DD}",
+        "\u{AB6C}",
+        "\u{1DF95}",
+        "\u{0558}",
+        "\u{1CCD6}",
         "",
     ]));
     unique(list)
@@ -809,6 +941,115 @@ fn texts() -> Value {
                 "folded_by_letter": folded.by_letter,
                 "brand_names_matched": named,
                 "brand_named": brand_named(&text).map(|brand| brand.names[0]),
+            })
+        })
+        .collect()
+}
+
+fn normalization_list() -> Vec<String> {
+    let scalars = table_scalars();
+    let pieces = |scalars: Vec<char>, piece: &dyn Fn(char) -> String, size: usize| {
+        scalars
+            .chunks(size)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .map(|c| piece(*c))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+    };
+    let hangul = ('\u{AC00}'..='\u{D7A3}').step_by(97).chain(['\u{D7A3}']);
+    let changed = scalars
+        .iter()
+        .copied()
+        .filter(|c| changes(*c))
+        .chain(hangul)
+        .collect();
+    let marks = scalars
+        .iter()
+        .copied()
+        .filter(|c| canonical_combining_class(*c) != 0)
+        .collect();
+    let in_case = scalars
+        .iter()
+        .copied()
+        .filter(|c| {
+            let classes = case_classes(*c);
+            classes.ignorable || classes.cased
+        })
+        .collect();
+    let mut list = pieces(changed, &|c| c.to_string(), 48);
+    list.extend(pieces(
+        marks,
+        &|c| format!("q\u{0301}{c}\u{0316}\u{0334}"),
+        32,
+    ));
+    list.extend(pieces(
+        in_case,
+        &|c| format!("A\u{03A3}{c} A{c}\u{03A3}"),
+        32,
+    ));
+    list.extend(strings(&[
+        "e\u{0301}",
+        "E\u{0301}\u{0327}",
+        "a\u{0328}\u{0301}",
+        "a\u{0301}\u{0328}",
+        "\u{0045}\u{0302}\u{0301}",
+        "\u{1E9B}\u{0323}",
+        "\u{0958}",
+        "\u{0344}",
+        "\u{0F73}",
+        "\u{FB2C}",
+        "\u{212B}",
+        "A\u{030A}\u{0301}",
+        "\u{1100}\u{1161}",
+        "\u{1100}\u{1161}\u{11A8}",
+        "\u{AC00}\u{11A8}",
+        "\u{1100}\u{0301}\u{1161}",
+        "\u{3131}\u{314F}",
+        "\u{FB01}",
+        "\u{FB03}",
+        "\u{2167}",
+        "\u{1E9E}",
+        "Stra\u{00DF}e",
+        "\u{0130}stanbul",
+        "\u{01C5}",
+        "\u{039F}\u{0394}\u{039F}\u{03A3}",
+        "\u{039F}\u{0394}\u{039F}\u{03A3} \u{039F}\u{0394}\u{039F}\u{03A3}.",
+        "\u{03A3}\u{0391}",
+        "\u{03A3}",
+        "A\u{03A3}",
+        "A\u{03A3}'",
+        "A\u{03A3}'B",
+        "A'\u{03A3}",
+        "A\u{03A3}\u{0301}",
+        "A.\u{03A3}",
+        "1\u{03A3}",
+        "\u{03A3}\u{03A3}",
+        "\u{0558}",
+        "\u{A7DD}",
+        "\u{AB6C}",
+        "\u{1DF95}",
+        "\u{105C0}\u{105C9}",
+        "\u{11382}\u{113C9}",
+        "\u{16D67}\u{16D67}",
+        "\u{16121}",
+        "\u{1CCD6}",
+    ]));
+    unique(list)
+}
+
+fn normalization() -> Value {
+    normalization_list()
+        .into_iter()
+        .map(|text| {
+            json!({
+                "text": text,
+                "nfd": text.nfd().collect::<String>(),
+                "nfkc": text.nfkc().collect::<String>(),
+                "lowercase": text.to_lowercase(),
             })
         })
         .collect()
@@ -2458,12 +2699,105 @@ mod tests {
     }
 
     #[test]
+    fn the_tables_normalize_and_lowercase_as_rust_does() {
+        let unicode = &tables()[1].1;
+        for declaration in [
+            "decompositions",
+            "compatibility",
+            "combiningClasses",
+            "compositions",
+            "lowercase",
+            "caseIgnorable",
+            "cased",
+        ] {
+            assert!(
+                unicode.contains(&format!("static let {declaration} = \"\"\"")),
+                "{declaration}"
+            );
+        }
+        for (member, line) in [
+            ("decompositions", "00E9 0065 0301"),
+            ("decompositions", "1E69 0073 0323 0307"),
+            ("decompositions", "16D68 16D67 16D67"),
+            ("compatibility", "FB01 0066 0069"),
+            ("compatibility", "2167 0056 0049 0049 0049"),
+            ("combiningClasses", "0300 0314 230"),
+            ("compositions", "0065 0301 00E9"),
+            ("lowercase", "0130 0069 0307"),
+            ("lowercase", "0041 0061"),
+            ("caseIgnorable", "0027 0027"),
+            ("cased", "0041 005A"),
+        ] {
+            assert!(
+                member_lines(unicode, member).contains(&line),
+                "{member} {line}"
+            );
+        }
+        assert!(!member_lines(unicode, "cased").contains(&"0027 0027"));
+        assert!(
+            !unicode.contains("\n    AC00 1100 1161\n"),
+            "Hangul is computed"
+        );
+    }
+
+    fn member_lines<'a>(text: &'a str, member: &str) -> Vec<&'a str> {
+        let start = format!("static let {member} = \"\"\"\n");
+        let (_, after) = text.split_once(&start).unwrap();
+        let (block, _) = after.split_once("    \"\"\"\n").unwrap();
+        block.lines().map(str::trim).collect()
+    }
+
+    #[test]
+    fn every_primary_composite_has_its_pair() {
+        let pairs = compositions();
+        let composites: Vec<char> = (0..=0x10FFFF)
+            .filter_map(char::from_u32)
+            .filter(|c| !is_hangul_syllable(*c))
+            .filter(|c| c.to_string().nfd().count() > 1 && c.to_string().nfc().eq([*c]))
+            .collect();
+        let made: Vec<char> = pairs.iter().map(|(_, _, c)| *c).collect();
+        assert_eq!(made, composites);
+        for (a, b, c) in pairs {
+            assert_eq!(unicode_normalization::char::compose(a, b), Some(c));
+        }
+    }
+
+    #[test]
+    fn the_normalization_cases_reach_every_scalar_the_tables_hold() {
+        let cases: Value = serde_json::from_str(&vectors()).unwrap();
+        let all = cases["normalization"].as_array().unwrap();
+        let held: HashSet<char> = all
+            .iter()
+            .flat_map(|case| case["text"].as_str().unwrap().chars().collect::<Vec<_>>())
+            .collect();
+        for c in table_scalars() {
+            assert!(held.contains(&c), "U+{:04X}", c as u32);
+        }
+        for c in [
+            '\u{16D68}',
+            '\u{1DFCD}',
+            '\u{A7DD}',
+            '\u{0558}',
+            '\u{AC00}',
+            '\u{D7A3}',
+        ] {
+            assert!(held.contains(&c), "U+{:04X}", c as u32);
+        }
+        let first = &all[0];
+        let text = first["text"].as_str().unwrap();
+        assert_eq!(first["nfd"], text.nfd().collect::<String>());
+        assert_eq!(first["nfkc"], text.nfkc().collect::<String>());
+        assert_eq!(first["lowercase"], text.to_lowercase());
+    }
+
+    #[test]
     fn the_cases_hold_each_rule_s_answers() {
         let cases: serde_json::Value = serde_json::from_str(&vectors()).unwrap();
         for rule in [
             "hosts",
             "addresses",
             "texts",
+            "normalization",
             "one_edit",
             "look_alike",
             "name_warnings",

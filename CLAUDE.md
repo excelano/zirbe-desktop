@@ -161,10 +161,10 @@ files, threads them with the newest sent messages, and prints how often each
 sender warning fires in the inbox and in spam, with examples. The `parity`
 example writes what zirbe-ios checks its trust rules against: `tables` writes
 `Tables.swift` and `UnicodeData.swift` (the brand, free mail, shared host,
-click tracker and other rule tables, and the Unicode skeleton, script, letter
-and space data the rules use) into a directory, and `vectors` writes a JSON
-file of inputs with the answers this crate's rules give them, one case to a
-line. Neither names a commit, so the output changes only when a table or case
+click tracker and other rule tables, and the Unicode skeleton, script, letter,
+space, normalization and lowercase data the rules use) into a directory, and
+`vectors` writes a JSON file of inputs with the answers this crate's rules
+give them, one case to a line. Neither names a commit, so the output changes only when a table or case
 does. The example reaches items this crate
 keeps internal through the hidden `zirbe_store::parity` module. After a change
 to any table or rule, rerun both and bring the output to zirbe-ios before its
