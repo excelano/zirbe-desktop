@@ -66,7 +66,7 @@ pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -
     let Some(from) = &message.from else {
         return Vec::new();
     };
-    if (judge.known)(&from.address) {
+    if (judge.known)(&from.address) || (judge.own)(&from.address) {
         return Vec::new();
     }
     let claimed = from
@@ -146,7 +146,7 @@ fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
 fn holds_word(text: &str, word: &str) -> bool {
     let text = text.to_lowercase();
     let word = word.to_lowercase();
-    let part_of_word = |c: char| c.is_alphanumeric() || c == '&';
+    let part_of_word = char::is_alphanumeric;
     text.match_indices(&word).any(|(at, _)| {
         !text[..at].chars().next_back().is_some_and(part_of_word)
             && !text[at + word.len()..]
@@ -158,10 +158,11 @@ fn holds_word(text: &str, word: &str) -> bool {
 
 fn addresses_in(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| c.is_whitespace() || "<>()[]\"',;:".contains(c))
+        .map(|token| token.trim_end_matches(|c: char| !c.is_alphanumeric()))
         .filter(|token| {
-            token.rsplit_once('@').is_some_and(|(local, host)| {
-                !local.is_empty() && host.trim_end_matches('.').contains('.')
-            })
+            token
+                .rsplit_once('@')
+                .is_some_and(|(local, host)| !local.is_empty() && host.contains('.'))
         })
 }
 
@@ -261,7 +262,11 @@ mod tests {
     fn a_brand_counts_only_as_a_whole_word() {
         assert!(judge_one(from("Purchase Desk", "desk@example.com")).is_empty());
         assert!(judge_one(from("Upstairs", "up@example.com")).is_empty());
-        assert!(judge_one(from("Batch&Tea", "tea@example.com")).is_empty());
+        assert!(judge_one(from("Chat&Talk", "talk@example.com")).is_empty());
+        assert_eq!(
+            judge_one(from("PayPal&Co", "co@example.com")),
+            [brand("PayPal", "example.com")]
+        );
     }
 
     #[test]
@@ -298,22 +303,22 @@ mod tests {
     }
 
     fn stranger_reply() -> Message {
-        let mut reply = message("b", &["a"], "thai@example.com", 2);
-        reply.from.as_mut().unwrap().name = Some("Thai".into());
+        let mut reply = message("b", &["a"], "sam@example.com", 2);
+        reply.from.as_mut().unwrap().name = Some("Sam".into());
         reply
     }
 
     #[test]
     fn a_reply_in_a_conversation_the_user_never_wrote_in_is_a_fake_reply() {
         assert_eq!(judge_one(stranger_reply()), [Warning::FakeReply]);
-        let mut subject_only = from("Thai", "thai@example.com");
+        let mut subject_only = from("Sam", "sam@example.com");
         subject_only.subject = "RE: Invoice".into();
         assert_eq!(judge_one(subject_only), [Warning::FakeReply]);
     }
 
     #[test]
     fn a_reply_to_the_senders_own_earlier_message_sent_to_the_user_is_a_fake_reply() {
-        let first = message("a", &[], "thai@example.com", 1);
+        let first = message("a", &[], "sam@example.com", 1);
         assert_eq!(
             judged(vec![first, stranger_reply()], &[], &[]),
             [Warning::FakeReply]
@@ -346,7 +351,7 @@ mod tests {
         let mut mine = message("a", &[], ME, 1);
         mine.to = vec![Person {
             name: None,
-            address: "thai@example.com".into(),
+            address: "sam@example.com".into(),
             claimed: None,
         }];
         assert!(judged(vec![mine, stranger_reply()], &[], &[]).is_empty());
@@ -354,8 +359,8 @@ mod tests {
 
     #[test]
     fn a_reply_is_not_fake_when_a_member_was_written_to_or_is_known() {
-        assert!(judged(vec![stranger_reply()], &[], &["thai@example.com"]).is_empty());
-        assert!(judged(vec![stranger_reply()], &["thai@example.com"], &[]).is_empty());
+        assert!(judged(vec![stranger_reply()], &[], &["sam@example.com"]).is_empty());
+        assert!(judged(vec![stranger_reply()], &["sam@example.com"], &[]).is_empty());
     }
 
     #[test]
@@ -370,6 +375,19 @@ mod tests {
             post: None,
         });
         assert!(judge_one(posted).is_empty());
+    }
+
+    #[test]
+    fn punctuation_after_an_address_in_the_name_is_not_part_of_its_domain() {
+        assert!(judge_one(from("write service@paypal.com!", "x@paypal.com")).is_empty());
+        assert!(judge_one(from("(ana@example.com).", "ana@example.com")).is_empty());
+    }
+
+    #[test]
+    fn the_users_own_mail_raises_no_warning() {
+        let mut mine = from("DocuSign\u{200B} ana@example.net", ME);
+        mine.subject = "Re: Lunch".into();
+        assert!(judge_one(mine).is_empty());
     }
 
     #[test]

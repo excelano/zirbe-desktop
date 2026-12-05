@@ -34,6 +34,14 @@ pub const FREE_MAIL: &[&str] = &[
     "qq.com",
     "163.com",
     "126.com",
+    "att.net",
+    "comcast.net",
+    "verizon.net",
+    "sbcglobal.net",
+    "bellsouth.net",
+    "cox.net",
+    "charter.net",
+    "earthlink.net",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +87,26 @@ mod tests {
         assert_eq!(too_broad_sender("co.uk"), Some(Broad::PublicSuffix));
         assert_eq!(too_broad_sender("github.io"), Some(Broad::PublicSuffix));
         assert_eq!(too_broad_sender("gmail.com"), Some(Broad::FreeMail));
+    }
+
+    #[test]
+    fn a_consumer_mailbox_at_an_internet_provider_is_free_mail() {
+        for provider in [
+            "att.net",
+            "comcast.net",
+            "verizon.net",
+            "sbcglobal.net",
+            "bellsouth.net",
+            "cox.net",
+            "charter.net",
+            "earthlink.net",
+        ] {
+            assert_eq!(
+                too_broad_sender(provider),
+                Some(Broad::FreeMail),
+                "{provider}"
+            );
+        }
     }
 
     #[test]

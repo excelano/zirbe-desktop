@@ -26,12 +26,13 @@ pub const BRANDS: &[Brand] = &[
             "microsoft365.com",
             "microsoftonline.com",
             "sharepoint.com",
+            "sharepointonline.com",
             "onedrive.com",
         ],
     },
     Brand {
         names: &["PayPal"],
-        domains: &["paypal.com"],
+        domains: &["paypal.com", "paypal.co.uk", "paypal.de"],
     },
     Brand {
         names: &["Amazon"],
@@ -93,7 +94,7 @@ pub const BRANDS: &[Brand] = &[
     },
     Brand {
         names: &["DHL"],
-        domains: &["dhl.com"],
+        domains: &["dhl.com", "dhl.de"],
     },
     Brand {
         names: &["Norton"],
@@ -117,7 +118,7 @@ pub const BRANDS: &[Brand] = &[
     },
     Brand {
         names: &["Adobe"],
-        domains: &["adobe.com"],
+        domains: &["adobe.com", "adobesign.com", "echosign.com"],
     },
     Brand {
         names: &["Dropbox"],
@@ -137,7 +138,7 @@ pub const BRANDS: &[Brand] = &[
     },
     Brand {
         names: &["AT&T"],
-        domains: &["att.com", "att.net"],
+        domains: &["att.com"],
     },
     Brand {
         names: &["Verizon"],
@@ -145,7 +146,7 @@ pub const BRANDS: &[Brand] = &[
     },
     Brand {
         names: &["Xfinity", "Comcast"],
-        domains: &["xfinity.com", "comcast.com", "comcast.net"],
+        domains: &["xfinity.com", "comcast.com"],
     },
     Brand {
         names: &["Zelle"],
@@ -183,6 +184,22 @@ mod tests {
         for store in ["amazon.es", "amazon.com.mx", "amazon.com.be", "amazon.in"] {
             assert!(amazon.domains.contains(&store), "{store}");
         }
+    }
+
+    #[test]
+    fn each_brand_owns_its_sister_domains() {
+        let owner = |domain: &str| {
+            BRANDS
+                .iter()
+                .find(|brand| brand.domains.contains(&domain))
+                .map(|brand| brand.names[0])
+        };
+        assert_eq!(owner("paypal.co.uk"), Some("PayPal"));
+        assert_eq!(owner("paypal.de"), Some("PayPal"));
+        assert_eq!(owner("adobesign.com"), Some("Adobe"));
+        assert_eq!(owner("echosign.com"), Some("Adobe"));
+        assert_eq!(owner("sharepointonline.com"), Some("Microsoft"));
+        assert_eq!(owner("dhl.de"), Some("DHL"));
     }
 
     #[test]
