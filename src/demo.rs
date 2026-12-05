@@ -104,7 +104,7 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
                 partial: false,
                 html: !mine,
                 list: false,
-                designed: !mine && title == NEWSLETTER || title == LINKS,
+                designed: (!mine && title == NEWSLETTER) || title == LINKS,
                 mailing_list: None,
                 flagged: false,
                 reaction: None,
@@ -1011,7 +1011,9 @@ pub(crate) const DEMO_QR_PNG: &[u8] = &[
 
 pub fn settings() -> Settings {
     let mut settings = Settings::ephemeral();
-    let _ = settings.approve("fernweh.example");
+    settings
+        .approve("fernweh.example")
+        .expect("the demo's site is narrow");
     settings
 }
 
@@ -1203,11 +1205,10 @@ mod tests {
         assert!(html.contains(&button));
         let encoded = base64::engine::general_purpose::STANDARD.encode(DEMO_QR_PNG);
         let qr_image = format!("<img src=\"data:image/png;base64,{encoded}\"");
-        let at = html.find(&qr_image).expect("the QR image");
-        let before = &html[..at];
-        assert!(
-            before.rfind("<a ") < before.rfind("</a>"),
-            "the QR image has an anchor around it"
+        assert!(html.contains(&format!("<p>Scan to pay for a pre-order:</p>{qr_image}")));
+        assert_eq!(
+            crate::qr::links(DEMO_QR_PNG),
+            ["https://pay-portal.example/q"]
         );
         assert_ne!(BUTTON_PNG, encoded);
         let decoded = image::load_from_memory_with_format(DEMO_QR_PNG, image::ImageFormat::Png)
