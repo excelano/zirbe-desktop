@@ -7262,6 +7262,7 @@ dependencies = [
  "chrono-tz",
  "futures",
  "html2text",
+ "html5ever",
  "idna",
  "keyring-core",
  "lettre",

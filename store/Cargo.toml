@@ -34,3 +34,6 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"
+
+[dev-dependencies]
+html5ever = "0.40"

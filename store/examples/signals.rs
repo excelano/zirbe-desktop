@@ -1,10 +1,21 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::Path;
 
-use zirbe_store::{Account, BRANDS, Judge, Message, Targets, Warning, registrable};
+use html5ever::tendril::StrTendril;
+use html5ever::tokenizer::states::RawKind;
+use html5ever::tokenizer::{
+    BufferQueue, CharacterTokens, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
+    TokenizerOpts,
+};
+use mail_parser::MessageParser;
+use zirbe_store::{
+    Account, BRANDS, Judge, Link, LinkWarning, Message, Sites, Targets, Warning, registrable,
+    shown_host,
+};
 
 const USAGE: &str =
     "usage: signals --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]";
@@ -17,6 +28,23 @@ const KINDS: [&str; 6] = [
     "Mixed script",
 ];
 const EXAMPLES: usize = 10;
+const LINK_KINDS: [&str; 9] = [
+    "Numeric",
+    "Encoded",
+    "WordPress",
+    "Look-alike",
+    "Outside brand",
+    "Outside brand through a click tracker",
+    "Shared",
+    "Unfollowed",
+    "Through a click tracker (a fact, not a warning)",
+];
+const LINK_EXAMPLES: usize = 5;
+
+struct Mail {
+    message: Message,
+    html: Vec<String>,
+}
 
 struct Options {
     me: String,
@@ -39,7 +67,10 @@ fn main() {
         .sent
         .as_deref()
         .map(|dir| load(dir, "Sent"))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mail| mail.message)
+        .collect::<Vec<_>>();
     sent.sort_by_key(|message| std::cmp::Reverse(message.date));
     sent.truncate(options.sent_limit);
     let written_to: HashSet<String> = sent
@@ -81,7 +112,10 @@ fn main() {
     ];
     for (label, dir, mailbox) in folders {
         if let Some(dir) = dir {
-            measure(label, load(dir, mailbox), &sent, &account, &judge);
+            let mail = load(dir, mailbox);
+            let messages = mail.iter().map(|mail| mail.message.clone()).collect();
+            measure(label, messages, &sent, &account, &judge);
+            measure_links(label, &mail, &sent, &written_to, &targets);
         }
     }
 }
@@ -109,7 +143,7 @@ fn options() -> Option<Options> {
     })
 }
 
-fn load(dir: &str, mailbox: &str) -> Vec<Message> {
+fn load(dir: &str, mailbox: &str) -> Vec<Mail> {
     let mut paths: Vec<_> = std::fs::read_dir(Path::new(dir))
         .unwrap_or_else(|error| panic!("{dir}: {error}"))
         .filter_map(|entry| Some(entry.ok()?.path()))
@@ -118,14 +152,33 @@ fn load(dir: &str, mailbox: &str) -> Vec<Message> {
     paths.sort();
     paths
         .iter()
-        .filter_map(|path| zirbe_store::read_eml(&std::fs::read(path).ok()?))
+        .filter_map(|path| {
+            let raw = std::fs::read(path).ok()?;
+            Some(Mail {
+                message: zirbe_store::read_eml(&raw)?,
+                html: html_of(&raw),
+            })
+        })
         .zip(1..)
-        .map(|(mut message, uid)| {
-            message.mailbox = mailbox.to_string();
-            message.uid = uid;
-            message
+        .map(|(mut mail, uid)| {
+            mail.message.mailbox = mailbox.to_string();
+            mail.message.uid = uid;
+            mail
         })
         .collect()
+}
+
+fn html_of(raw: &[u8]) -> Vec<String> {
+    MessageParser::default()
+        .parse(raw)
+        .map(|message| {
+            message
+                .html_body()
+                .filter(|part| part.is_content_type("text", "html"))
+                .filter_map(|part| Some(part.text()?.into_owned()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn measure(
@@ -197,5 +250,200 @@ fn kind(warning: &Warning) -> usize {
         Warning::FakeReply => 3,
         Warning::LookAlike { .. } => 4,
         Warning::MixedScript { .. } => 5,
+    }
+}
+
+fn measure_links(
+    label: &str,
+    mail: &[Mail],
+    sent: &[Message],
+    written_to: &HashSet<String>,
+    targets: &Targets,
+) {
+    let window = sent.iter().map(|message| message.date).min();
+    let html: Vec<&Mail> = mail.iter().filter(|mail| !mail.html.is_empty()).collect();
+    let held = window.map(|start| {
+        html.iter()
+            .filter(|mail| mail.message.date >= start)
+            .count()
+    });
+    let mut linked = 0;
+    let mut found: Vec<Vec<(&Message, String)>> = vec![Vec::new(); LINK_KINDS.len()];
+    for mail in &html {
+        let links = links_in(mail, written_to, targets);
+        if !links.is_empty() {
+            linked += 1;
+        }
+        let mut fired: Vec<Option<&str>> = vec![None; LINK_KINDS.len()];
+        for link in &links {
+            let kinds = link
+                .warnings
+                .iter()
+                .map(link_kind)
+                .chain(link.tracking.then_some(LINK_KINDS.len() - 1));
+            for kind in kinds {
+                fired[kind].get_or_insert(&link.host);
+            }
+        }
+        for (kind, host) in fired.into_iter().enumerate() {
+            if let Some(host) = host {
+                found[kind].push((&mail.message, host.to_string()));
+            }
+        }
+    }
+    println!(
+        "\n{label} links: {} messages with HTML, {linked} of them with links",
+        html.len()
+    );
+    for (name, hits) in LINK_KINDS.iter().zip(&mut found) {
+        let rate = 100.0 * hits.len() as f64 / html.len().max(1) as f64;
+        println!("  {name}: {} ({rate:.2}%)", hits.len());
+        if let (Some(start), Some(held)) = (window, held) {
+            let within = hits
+                .iter()
+                .filter(|(message, _)| message.date >= start)
+                .count();
+            let rate = 100.0 * within as f64 / held.max(1) as f64;
+            println!("    within the sent window: {within} of {held} ({rate:.2}%)");
+        }
+        hits.sort_by_key(|(message, _)| std::cmp::Reverse(message.date));
+        let mut shown = HashSet::new();
+        for (message, host) in hits
+            .iter()
+            .filter(|(message, host)| shown.insert((sender_domain(message), host.clone())))
+            .take(LINK_EXAMPLES)
+        {
+            println!(
+                "    {}  {}  {}",
+                message.date.format("%Y-%m-%d"),
+                shown_host(&sender_domain(message)),
+                shown_host(host)
+            );
+        }
+    }
+}
+
+fn links_in(mail: &Mail, written_to: &HashSet<String>, targets: &Targets) -> Vec<Link> {
+    let from = mail.message.from.as_ref();
+    let sites = Sites {
+        vouched: from
+            .filter(|from| written_to.contains(&from.address.to_lowercase()))
+            .and_then(|from| registrable(from.address.rsplit_once('@')?.1)),
+        ..Sites::default()
+    };
+    let claimed = from.and_then(|from| from.name.as_deref());
+    mail.html
+        .iter()
+        .flat_map(|html| anchors(html))
+        .filter_map(|(href, text)| zirbe_store::judge(&href, &text, &sites, claimed, targets))
+        .collect()
+}
+
+fn sender_domain(message: &Message) -> String {
+    message
+        .from
+        .as_ref()
+        .and_then(|from| Some(from.address.rsplit_once('@')?.1.to_lowercase()))
+        .unwrap_or_default()
+}
+
+fn link_kind(warning: &LinkWarning) -> usize {
+    match warning {
+        LinkWarning::Numeric => 0,
+        LinkWarning::Encoded { .. } => 1,
+        LinkWarning::WordPress => 2,
+        LinkWarning::LookAlike { .. } => 3,
+        LinkWarning::OutsideBrand {
+            tracking: false, ..
+        } => 4,
+        LinkWarning::OutsideBrand { tracking: true, .. } => 5,
+        LinkWarning::Shared => 6,
+        LinkWarning::Unfollowed => 7,
+    }
+}
+
+#[derive(Default)]
+struct Anchors {
+    open: RefCell<Option<(String, String)>>,
+    found: RefCell<Vec<(String, String)>>,
+}
+
+impl TokenSink for Anchors {
+    type Handle = ();
+
+    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
+        match token {
+            TagToken(tag) if &*tag.name == "a" => {
+                if let Some(anchor) = self.open.take() {
+                    self.found.borrow_mut().push(anchor);
+                }
+                if tag.kind == StartTag
+                    && let Some(href) = tag.attrs.iter().find(|attr| &*attr.name.local == "href")
+                {
+                    self.open
+                        .replace(Some((href.value.to_string(), String::new())));
+                }
+            }
+            TagToken(tag) if tag.kind == StartTag => {
+                return match &*tag.name {
+                    "script" => TokenSinkResult::RawData(RawKind::ScriptData),
+                    "style" | "xmp" | "iframe" | "noembed" | "noframes" => {
+                        TokenSinkResult::RawData(RawKind::Rawtext)
+                    }
+                    "title" | "textarea" => TokenSinkResult::RawData(RawKind::Rcdata),
+                    "plaintext" => TokenSinkResult::Plaintext,
+                    _ => TokenSinkResult::Continue,
+                };
+            }
+            CharacterTokens(text) => {
+                if let Some((_, written)) = self.open.borrow_mut().as_mut() {
+                    written.push_str(&text);
+                }
+            }
+            _ => {}
+        }
+        TokenSinkResult::Continue
+    }
+}
+
+fn anchors(html: &str) -> Vec<(String, String)> {
+    let input = BufferQueue::default();
+    input.push_back(StrTendril::from_slice(html));
+    let tokenizer = Tokenizer::new(Anchors::default(), TokenizerOpts::default());
+    let _ = tokenizer.feed(&input);
+    tokenizer.end();
+    let Anchors { open, found } = tokenizer.sink;
+    found
+        .into_inner()
+        .into_iter()
+        .chain(open.into_inner())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::anchors;
+
+    fn pair(href: &str, text: &str) -> (String, String) {
+        (href.to_string(), text.to_string())
+    }
+
+    #[test]
+    fn anchors_read_each_link_and_its_text() {
+        let html = "<style>a { color: red }</style><p><a href=\"https://one.example/a?x=1&amp;y=2\">One <b>bold</b></a> \
+            <a name=\"top\">none</a><a href='https://two.example'>Two</p>";
+        assert_eq!(
+            anchors(html),
+            vec![
+                pair("https://one.example/a?x=1&y=2", "One bold"),
+                pair("https://two.example", "Two"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_link_written_inside_a_script_is_not_read() {
+        let html = "<script>var s = '<a href=\"https://fake.example\">x</a>';</script><a href=\"https://real.example\">Real</a>";
+        assert_eq!(anchors(html), vec![pair("https://real.example", "Real")]);
     }
 }
