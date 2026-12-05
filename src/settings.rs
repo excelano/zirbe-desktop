@@ -245,11 +245,14 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        self.save_in(&paths::config_dir());
+    }
+
+    fn save_in(&self, dir: &std::path::Path) {
         if self.ephemeral {
             return;
         }
-        let dir = paths::config_dir();
-        if std::fs::create_dir_all(&dir).is_ok()
+        if std::fs::create_dir_all(dir).is_ok()
             && let Ok(text) = serde_json::to_string_pretty(self)
         {
             let _ = std::fs::write(dir.join("settings.json"), text);
@@ -335,6 +338,17 @@ mod tests {
     use zirbe_store::{Alert, Broad, Kind};
 
     use super::{HtmlOpens, KnownSender, Settings, Who, matches};
+
+    #[test]
+    fn an_ephemeral_settings_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("zirbe-ephemeral-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Settings::ephemeral().save_in(&dir);
+        assert!(!dir.exists());
+        Settings::default().save_in(&dir);
+        assert!(dir.join("settings.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn settings_saved_with_web_view_on_open_in_web_view() {

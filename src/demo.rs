@@ -962,6 +962,7 @@ impl MailSource for Demo {
 }
 
 const NEWSLETTER: &str = "Trail notes: December";
+const BUTTON_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAcCAIAAAARGi3VAAAAQElEQVR42u3QMQ0AAAgDsPlBCzrw7wAHPLxNqqCpaQ5RIEiQIEGCBAkShCBBggQJEiRIEIIECRIkSJAgQQgS9LPgVyYIBm+ZEAAAAABJRU5ErkJggg==";
 const LINKS: &str = "Spring offers at Lindenmoor";
 
 pub(crate) const DEMO_QR_PNG: &[u8] = &[
@@ -1023,8 +1024,9 @@ fn links() -> String {
          <a href=\"https://claims-desk.example/refund\">orders@lindenmoor.example</a>.</p>\
          <p>Tell us what you grow in \
          <a href=\"https://docs.google.com/forms/d/e/demo/viewform\">our short survey</a>.</p>\
+         <a href=\"https://pay-portal.example/q\"><img src=\"data:image/png;base64,{BUTTON_PNG}\" width=\"96\" height=\"28\"></a>\
          <p>Scan to pay for a pre-order:</p>\
-         <a href=\"https://pay-portal.example/q\"><img src=\"data:image/png;base64,{qr}\" width=\"222\" height=\"222\"></a>\
+         <img src=\"data:image/png;base64,{qr}\" width=\"222\" height=\"222\">\
          </div></body></html>"
     )
 }
@@ -1184,9 +1186,19 @@ mod tests {
         );
         assert!(html.contains("href=\"https://docs.google.com/forms/d/e/demo/viewform\""));
         assert!(zirbe_store::SHARED_HOSTS.contains(&"docs.google.com"));
-        assert!(html.contains("<a href=\"https://pay-portal.example/q\"><img"));
+        let button = format!(
+            "<a href=\"https://pay-portal.example/q\"><img src=\"data:image/png;base64,{BUTTON_PNG}\""
+        );
+        assert!(html.contains(&button));
         let encoded = base64::engine::general_purpose::STANDARD.encode(DEMO_QR_PNG);
-        assert!(html.contains(&format!("src=\"data:image/png;base64,{encoded}\"")));
+        let qr_image = format!("<img src=\"data:image/png;base64,{encoded}\"");
+        let at = html.find(&qr_image).expect("the QR image");
+        let before = &html[..at];
+        assert!(
+            before.rfind("<a ") < before.rfind("</a>"),
+            "the QR image has an anchor around it"
+        );
+        assert_ne!(BUTTON_PNG, encoded);
         let decoded = image::load_from_memory_with_format(DEMO_QR_PNG, image::ImageFormat::Png)
             .expect("the QR PNG decodes");
         assert!(decoded.width() > 100 && decoded.width() == decoded.height());
