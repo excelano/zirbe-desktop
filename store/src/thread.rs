@@ -7,7 +7,7 @@ use crate::calendar;
 use crate::host::{address_domain, shown_host};
 use crate::model::{Account, Alert, Conversation, Copy, Invite, List, Message, Method, Person};
 use crate::subject;
-use crate::warnings::{Folded, Warning, brand_names, name_warnings};
+use crate::warnings::{Folded, Warning, address_draws_warning, brand_names, name_warnings};
 
 const ORPHAN_WINDOW_DAYS: i64 = 30;
 
@@ -273,17 +273,18 @@ pub fn list_title(list: &List, deciding: Option<&Message>, listed: &[&Message]) 
     };
     let named = Folded::new(&list.name);
     let sender_domain = address_domain(sender);
-    let brands_posted = brand_names()
-        .iter()
-        .filter(|(brand, _, name)| !brand.owns(&sender_domain) && named.names(name))
-        .all(|(brand, _, _)| {
-            listed.iter().any(|message| {
-                message
-                    .from
-                    .as_ref()
-                    .is_some_and(|from| brand.owns(&address_domain(&from.address)))
-            })
-        });
+    let brands_posted = !address_draws_warning(sender)
+        && brand_names()
+            .iter()
+            .filter(|(brand, _, name)| !brand.owns(&sender_domain) && named.names(name))
+            .all(|(brand, _, _)| {
+                listed.iter().any(|message| {
+                    message
+                        .from
+                        .as_ref()
+                        .is_some_and(|from| brand.owns(&address_domain(&from.address)))
+                })
+            });
     let claimed = name_warnings(&list.name, sender)
         .iter()
         .any(|warning| !(brands_posted && matches!(warning, Warning::Brand { .. })));
@@ -1216,6 +1217,32 @@ pub(crate) mod tests {
             ],
         );
         assert_eq!(own[0].title, "Microsoft PayPal");
+    }
+
+    #[test]
+    fn a_brand_named_list_keeps_its_name_only_for_a_sender_whose_address_draws_no_warning() {
+        let title = |from: &str| {
+            let found = conversations(
+                &account(),
+                &BTreeSet::new(),
+                vec![
+                    posted(
+                        "a",
+                        "service@paypal.com",
+                        1,
+                        "PayPal Deals",
+                        "deals.example",
+                    ),
+                    posted("b", from, 2, "PayPal Deals", "deals.example"),
+                ],
+            );
+            found[0].title.clone()
+        };
+        assert_eq!(title("ana@gmail.com"), "PayPal Deals");
+        assert_eq!(title("ana@pay\u{200B}pal.com"), "pay<U+200B>pal.com");
+        assert_eq!(title("ana@paypa1.com"), "paypa1.com");
+        assert_eq!(title("ana@xn--ktzen-4ve.com"), "xn--ktzen-4ve.com");
+        assert_eq!(title("j\u{043E}e@example.com"), "example.com");
     }
 
     #[test]

@@ -69,9 +69,11 @@ that the user did not really send (`TRUST.md`). When the name, as the name of
 that message's sender, would draw a brand, invisible characters or address in
 the name warning, the title is the registrable domain of that sender's address
 instead, so a list cannot name itself after a brand its sender is not; the name
-stands when the brand warning is the only one and, for each brand the name holds
-other than one the sender's domain belongs to, a message with `List-Id` from one
-of that brand's domains is held. When the deciding message has no sender address
+stands when the brand warning is the only one, the sender's address would draw
+no invisible characters, mixed script or look-alike warning of its own
+(look-alike judged against the brands' domains), and, for each brand the name
+holds other than one the sender's domain belongs to, a message with `List-Id`
+from one of that brand's domains is held. When the deciding message has no sender address
 the title is the list's identifier, and when every message with `List-Id` is one
 the user really sent the name stands. An identifier or domain in the title is
 shown as `TRUST.md` shows a domain. Its members are everyone on `From`, `To` and

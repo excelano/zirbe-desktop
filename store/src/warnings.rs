@@ -402,6 +402,27 @@ fn mixed_script_sender(address: &str, sender: &Domain) -> Option<String> {
     }
 }
 
+pub fn address_draws_warning(address: &str) -> bool {
+    let host = host_of(address);
+    let domain = registrable(&host).unwrap_or(host);
+    let local = address.rsplit_once('@').map_or("", |(local, _)| local);
+    invisible(address)
+        || !local.is_single_script()
+        || mixed_script(&domain)
+        || brand_targets().look_alike(&domain).is_some()
+}
+
+fn brand_targets() -> &'static Targets {
+    static TARGETS: OnceLock<Targets> = OnceLock::new();
+    TARGETS.get_or_init(|| {
+        Targets::new(
+            BRANDS
+                .iter()
+                .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string())),
+        )
+    })
+}
+
 pub fn mixed_script(domain: &str) -> bool {
     unicode(domain)
         .split_once('.')

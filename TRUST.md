@@ -147,7 +147,9 @@ message: the newest message with `List-Id` that the user did not really send.
 When the name a list gives itself would draw a brand, invisible characters or
 address in the name warning as the name of that message's sender, the list's
 conversation is titled by that sender's domain instead, unless the only warning
-is the brand warning and, for each brand the name holds other than one the
+is the brand warning, the sender's address would draw no invisible characters,
+mixed script or look-alike warning of its own (look-alike judged against the
+brands' domains), and, for each brand the name holds other than one the
 sender's domain belongs to, a message with `List-Id` from one of that brand's
 domains is held. When the deciding message has no sender address, the list is
 titled by its identifier; when every message with `List-Id` is one the user
