@@ -375,6 +375,8 @@ struct AudioLoad {
 struct LinkPanel {
     link: Link,
     sender: Option<(String, Vec<Warning>)>,
+    refusal: Option<String>,
+    focused: bool,
 }
 
 struct Judged {
@@ -637,6 +639,11 @@ impl App {
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F)) {
             ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique(SEARCH)));
         }
+        if self.link_panel.is_some()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.link_panel = None;
+        }
         if self.find.is_some()
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -648,13 +655,11 @@ impl App {
             self.leave_composer();
         }
         if self.reading.is_some()
-            && self.link_panel.is_none()
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.reading = None;
         }
-        if self.link_panel.is_none()
-            && self.web.as_ref().is_some_and(|web| web.borrow().maximized)
+        if self.web.as_ref().is_some_and(|web| web.borrow().maximized)
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
             && let Some(web) = &self.web
         {
@@ -2001,16 +2006,22 @@ impl App {
                 let person = message.from.as_ref()?;
                 Some((person.address.clone(), message.warnings.clone()))
             }),
+            refusal: None,
+            focused: false,
         });
     }
 
     fn link_act(&mut self, act: link_panel::Act, ctx: &egui::Context) {
         match act {
             link_panel::Act::ApproveAndOpen(site, address) => {
-                if self.settings.approve(&site).is_ok() {
-                    self.settings.save();
-                    self.rejudge = true;
+                if let Err(broad) = self.settings.approve(&site) {
+                    if let Some(panel) = &mut self.link_panel {
+                        panel.refusal = Some(broad.reason().to_string());
+                    }
+                    return;
                 }
+                self.settings.save();
+                self.rejudge = true;
                 (self.opener)(&address);
             }
             link_panel::Act::Open(address) => (self.opener)(&address),
@@ -2145,10 +2156,18 @@ impl App {
                     .sender
                     .as_ref()
                     .map(|(address, warnings)| (address.as_str(), warnings.as_slice()));
-                act = link_panel::show(ui, &panel.link, sender, &palette);
+                let focus_cancel = !panel.focused && !panel.link.warnings.is_empty();
+                act = link_panel::show(
+                    ui,
+                    &panel.link,
+                    sender,
+                    panel.refusal.as_deref(),
+                    focus_cancel,
+                    &palette,
+                );
             });
-        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
-            act = act.or(Some(link_panel::Act::Cancel));
+        if let Some(panel) = &mut self.link_panel {
+            panel.focused = true;
         }
         if let Some(act) = act {
             self.link_act(act, ctx);
@@ -5035,6 +5054,85 @@ mod tests {
             panel.sender,
             Some(("ana@vendor.example".to_string(), vec![Warning::FakeReply]))
         );
+    }
+
+    fn warned_panel(app: &mut App) {
+        let message = unread("ana@vendor.example", &[]);
+        app.follow("http://192.0.2.7/login", "", Some(&message));
+        assert!(app.link_panel.is_some());
+    }
+
+    fn key_frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let window = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            focused: true,
+            events,
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(window, |ui| {
+            app.shortcuts(ui.ctx());
+            app.link_window(ui.ctx());
+        })
+        .textures_delta
+        .clear();
+    }
+
+    #[test]
+    fn a_refused_approval_keeps_the_panel_open_and_opens_nothing() {
+        let mut app = demo_app();
+        let opened = recording(&mut app);
+        warned_panel(&mut app);
+        let ctx = egui::Context::default();
+        app.link_act(
+            Act::ApproveAndOpen("com".into(), "https://example.com/".into()),
+            &ctx,
+        );
+        assert!(opened.borrow().is_empty());
+        let panel = app.link_panel.as_ref().expect("the panel stays open");
+        assert_eq!(
+            panel.refusal.as_deref(),
+            Some(zirbe_store::Broad::PublicSuffix.reason())
+        );
+        assert!(!app.settings.approved_sites.contains(&"com".to_string()));
+    }
+
+    #[test]
+    fn a_warned_link_s_panel_takes_the_focus_from_the_composer() {
+        let mut app = demo_app();
+        recording(&mut app);
+        let ctx = egui::Context::default();
+        let elsewhere = egui::Id::unique("composer field");
+        ctx.memory_mut(|memory| memory.request_focus(elsewhere));
+        warned_panel(&mut app);
+        key_frame(&mut app, &ctx, Vec::new());
+        let focused = ctx.memory(|memory| memory.focused());
+        assert!(
+            focused.is_some() && focused != Some(elsewhere),
+            "{focused:?}"
+        );
+    }
+
+    #[test]
+    fn escape_closes_the_panel_before_the_find_bar() {
+        let (mut app, _) = web_bubble_app(HtmlOpens::Bubble);
+        recording(&mut app);
+        app.open_find();
+        assert!(app.find.is_some());
+        warned_panel(&mut app);
+        let ctx = egui::Context::default();
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        key_frame(&mut app, &ctx, vec![esc]);
+        assert!(app.link_panel.is_none());
+        assert!(app.find.is_some());
     }
 
     #[test]
