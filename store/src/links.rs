@@ -27,7 +27,10 @@ const TRACKING_PARAMETERS: &[&str] = &[
     "vero_id",
 ];
 
+const SAFE_LINKS: &str = "safelinks.protection.outlook.com";
+
 pub const CLICK_TRACKERS: &[&str] = &[
+    SAFE_LINKS,
     "sendgrid.net",
     "list-manage.com",
     "mailchi.mp",
@@ -151,7 +154,7 @@ pub fn judge(
 ) -> Option<Link> {
     let (linked, shown) = resolved(href, text)?;
     let written = shown.as_ref().and(linked.host_str()).map(normalized);
-    let unfollowed = shown.is_none() && wrapped(&linked).is_some();
+    let unfollowed = shown.is_none() && wrapper(&linked).is_some();
     let to = shown.unwrap_or(linked);
     let host = normalized(to.host_str()?);
     let numeric = matches!(to.host(), Some(Host::Ipv4(_) | Host::Ipv6(_)));
@@ -288,17 +291,32 @@ fn unwrapped(url: Url) -> Url {
 }
 
 fn wrapped(url: &Url) -> Option<Url> {
-    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
-    let inner = if host.ends_with("safelinks.protection.outlook.com") {
-        parameter(url, "url")
-    } else if host == "www.google.com" && url.path() == "/url" {
-        parameter(url, "q").or_else(|| parameter(url, "url"))
-    } else {
-        None
+    let inner = match wrapper(url)? {
+        Wrapper::SafeLink => parameter(url, "url"),
+        Wrapper::Google => parameter(url, "q").or_else(|| parameter(url, "url")),
     };
     inner
         .and_then(|inner| Url::parse(&inner).ok())
         .filter(|inner| matches!(inner.scheme(), "https" | "http"))
+        .filter(|inner| inner.host_str().is_some_and(|host| !host.is_empty()))
+}
+
+enum Wrapper {
+    SafeLink,
+    Google,
+}
+
+fn wrapper(url: &Url) -> Option<Wrapper> {
+    let host = normalized(url.host_str()?);
+    if listed(&[SAFE_LINKS], &host) {
+        Some(Wrapper::SafeLink)
+    } else if url.path() == "/url"
+        && registrable(&host).is_some_and(|domain| domain.split('.').next() == Some("google"))
+    {
+        Some(Wrapper::Google)
+    } else {
+        None
+    }
 }
 
 fn untracked(url: &Url) -> Url {
@@ -635,6 +653,75 @@ mod tests {
         assert_eq!(
             LinkWarning::Unfollowed.text("www.google.com"),
             "This link passes through more redirects than Zirbe follows, so where it ends up isn't known."
+        );
+    }
+
+    #[test]
+    fn a_redirect_that_cannot_be_followed_is_never_the_site_it_goes_to() {
+        let t = Targets::default();
+        let outlook = sites(&["outlook.com"], None);
+        let google = sites(&["google.com", "google.co.uk"], None);
+        for (href, sites) in [
+            (
+                "https://nam02.safelinks.protection.outlook.com/?url=evil.example%2Flogin&data=x",
+                &outlook,
+            ),
+            (
+                "https://nam02.safelinks.protection.outlook.com/?url=%2F%2Fevil.example%2Flogin",
+                &outlook,
+            ),
+            (
+                "https://nam02.safelinks.protection.outlook.com/?data=x",
+                &outlook,
+            ),
+            (
+                "https://nam02.safelinks.protection.outlook.com/?url=javascript%3Aalert(1)",
+                &outlook,
+            ),
+            ("https://www.google.co.uk/url?q=evil.example", &google),
+            ("https://google.com/url?sa=t", &google),
+        ] {
+            let link = judge(href, "", sites, None, &t).unwrap();
+            assert!(!link.approved, "{href}");
+            assert_eq!(link.approve, None, "{href}");
+            assert!(link.warnings.contains(&LinkWarning::Unfollowed), "{href}");
+        }
+    }
+
+    #[test]
+    fn google_redirects_on_any_google_domain_are_followed() {
+        let t = Targets::default();
+        let google = sites(&["google.com", "google.co.uk"], None);
+        for href in [
+            "https://google.com/url?q=https://evil.example/",
+            "https://www.google.co.uk/url?q=https://evil.example/",
+            "https://www.google.de/url?url=https://evil.example/",
+        ] {
+            let link = judge(href, "", &google, None, &t).unwrap();
+            assert_eq!(link.host, "evil.example", "{href}");
+            assert!(!link.approved, "{href}");
+            assert_eq!(link.approve.as_deref(), Some("evil.example"), "{href}");
+        }
+        assert_eq!(
+            plain("https://www.google.com/search?q=https://evil.example/", "").host,
+            "www.google.com"
+        );
+        assert_eq!(
+            plain("https://notgoogle.com/url?q=https://evil.example/", "").host,
+            "notgoogle.com"
+        );
+    }
+
+    #[test]
+    fn a_safe_link_host_is_a_forwarder() {
+        assert!(is_click_tracker("nam02.safelinks.protection.outlook.com"));
+        assert_eq!(
+            too_broad_site("nam02.safelinks.protection.outlook.com"),
+            Some(crate::broad::Broad::Forwarder)
+        );
+        assert!(
+            !sites(&["nam02.safelinks.protection.outlook.com"], None)
+                .approves("nam02.safelinks.protection.outlook.com")
         );
     }
 

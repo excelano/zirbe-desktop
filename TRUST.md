@@ -173,15 +173,22 @@ is kept as that link's host. An entry that is a public suffix, such as
 publish, such as a document-sharing service, a file host or a link shortener;
 those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A
 click-tracking service is refused too, since it forwards to other sites and
-approving it would approve them all; those are the `CLICK_TRACKERS` table in
-`store/src/links.rs`. A stored entry the rules refuse approves nothing, and
-People and Sites shows why under it.
+approving it would approve them all; Safe Links hosts count among them. Those
+are the `CLICK_TRACKERS` table in `store/src/links.rs`. A stored entry the
+rules refuse approves nothing, and People and Sites shows why under it.
 
 ## Links
 
-A link is judged by where it leads. A Microsoft Safe Link or a Google redirect
-is followed to the address it wraps, through any further wrapping, when that
-address is a web address. When the link's text is itself a web address or a
+A link is judged by where it leads. Two redirectors are recognized: a
+Microsoft Safe Link, on any host under `safelinks.protection.outlook.com`, which
+wraps its `url` parameter, and Google's `/url` on any host whose registrable
+domain's first label is `google` (`google.com`, `www.google.co.uk`,
+`www.google.de` and the like), which wraps its `q` parameter, else its `url`
+parameter. A recognized redirector is followed to the address it wraps, through
+any further wrapping. When the wrapped address cannot be followed, because the
+parameter is missing, has no `https` or `http` scheme, names no host or cannot
+be read, the link is judged as the redirector, is never approved, and gets the
+unfollowed warning below. When the link's text is itself a web address or a
 host, on a site other than the one the link leads to (a `www.` prefix and
 subdomains of the text's host count as the same site), the link leads to the
 address its text shows, written with `https://` when the text has no scheme,
@@ -191,9 +198,9 @@ surrounding parentheses and trailing punctuation are ignored. Text with a
 scheme other than `https` or `http`, or with a user name or password before
 its host, is never followed, and the link is judged as written. Redirects are
 followed at most five levels deep; a link still wrapped after five is judged as
-the redirect it stops at, is never approved, and gets the unfollowed warning
-below. A host is read without a trailing dot and ignoring case. A link that
-cannot be read as an address, or that names no host, is not judged.
+the redirect it stops at in the same way. A host is read without a trailing dot
+and ignoring case. A link that cannot be read as an address, or that names no
+host, is not judged.
 
 A link's site is approved when its host matches an entry in Approved sites, as
 the entry itself or a subdomain of it, ignoring case, or when the host's
@@ -218,8 +225,9 @@ click-tracking service, the warning says that where the link ends up is not
 known until it opens. The click-tracking services are the `CLICK_TRACKERS`
 table in `store/src/links.rs`, matched as the entry itself or a subdomain of
 it. A shared host warning is given when the host is one where anyone can
-publish. An unfollowed warning is given when the link is still a redirect after
-the five levels Zirbe follows, since where it ends up is not known.
+publish. An unfollowed warning is given when the link is still a recognized
+redirect, because its wrapped address cannot be followed or it is wrapped more
+than five levels deep, since where it ends up is not known.
 
 Approving a link's site approves the registrable domain of its host, which on a
 platform that gives customers their own subdomains, such as `github.io`, is
