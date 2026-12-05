@@ -76,6 +76,24 @@ fn unicode_version() -> String {
     format!("{major}.{minor}.{patch}")
 }
 
+const IDNA_UNICODE_VERSION: &str = "17.0.0";
+
+fn idna_unicode_version() -> &'static str {
+    let category = CodePointMapData::<GeneralCategory>::new();
+    let assigned = |code: u32| {
+        char::from_u32(code).is_some_and(|c| category.get(c) != GeneralCategory::Unassigned)
+    };
+    assert!(
+        assigned(0x10940) && assigned(0x323B0),
+        "the idna crate's data lacks Sidetic and CJK Extension J, new in Unicode 17.0.0"
+    );
+    assert!(
+        !assigned(0x0558) && !assigned(0x3D000),
+        "the idna crate's data holds scalars new in Unicode 18.0.0; name its version in IDNA_UNICODE_VERSION"
+    );
+    IDNA_UNICODE_VERSION
+}
+
 fn tables() -> Vec<(&'static str, String)> {
     vec![
         ("Tables.swift", rule_tables()),
@@ -300,9 +318,13 @@ fn idna_tables() -> String {
         }
     }
     swift_file_from(
-        "the idna crate's UTS 46 data",
+        &format!(
+            "the idna crate's Unicode {} UTS 46 data",
+            idna_unicode_version()
+        ),
         "GeneratedIDNA",
         &[
+            string("version", idna_unicode_version()),
             lines("valid", ranges(valid)),
             lines("ignored", ranges(ignored)),
             lines("mapped", mapped),
@@ -443,6 +465,7 @@ fn vectors() -> String {
     let mut cases = BTreeMap::new();
     cases.insert("generator", json!(GENERATOR));
     cases.insert("unicode", json!(unicode_version()));
+    cases.insert("idna_unicode", json!(idna_unicode_version()));
     cases.insert("target_sets", target_sets_json());
     cases.insert("hosts", hosts());
     cases.insert("addresses", addresses());
@@ -1661,6 +1684,16 @@ fn sender_scenes() -> Vec<Scene> {
     let mut written = scene("a reply from someone written to", vec![stranger_reply()]);
     written.written_to = vec!["sam@example.com"];
     scenes.push(written);
+    let mut capitals = stranger_reply();
+    if let Some(from) = capitals.from.as_mut() {
+        from.address = "Sam@Example.COM".into();
+    }
+    let mut written = scene(
+        "a reply from someone written to, in capitals",
+        vec![capitals],
+    );
+    written.written_to = vec!["sam@example.com"];
+    scenes.push(written);
     let mut known = scene("a reply from a known sender", vec![stranger_reply()]);
     known.known = vec!["sam@example.com"];
     scenes.push(known);
@@ -2819,7 +2852,12 @@ mod tests {
         }
         assert!(tables[0].1.contains("Unicode 18.0.0"));
         assert!(tables[1].1.contains("Unicode 18.0.0"));
-        assert!(tables[2].1.contains("the idna crate's UTS 46 data"));
+        assert!(
+            tables[2]
+                .1
+                .contains("the idna crate's Unicode 17.0.0 UTS 46 data")
+        );
+        assert!(tables[2].1.contains("static let version = \"17.0.0\""));
         for text in tables.iter().map(|(_, text)| text).chain([&vectors]) {
             assert!(!text.contains("commit"));
             assert!(!text.contains("modified"));
@@ -2827,6 +2865,7 @@ mod tests {
         }
         let cases: Value = serde_json::from_str(&vectors).unwrap();
         assert_eq!(cases["unicode"], "18.0.0");
+        assert_eq!(cases["idna_unicode"], "17.0.0");
         assert_eq!(cases["generator"], "zirbe-desktop's parity example");
     }
 
