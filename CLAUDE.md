@@ -64,7 +64,7 @@ with NOOP before it is used again and closed after three idle minutes; a
 download that finds it busy opens its own and closes it after. A sent message's raw text stays
 in the cache until its copy is seen in the Sent folder, and every sync retries
 saving it there. The app crate is the window: `app.rs` lays it out, `list.rs` draws the
-conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages,
+conversation rows, `filter.rs` the list's filter and its Known and Unknown views, `bubbles.rs` the messages,
 the address each came from with its warnings, and their attachment chips,
 `sender_panel.rs` the panel hovering over that address opens (the name the
 sender gives, the message's warnings, Accept Name, and Add to Known senders

@@ -6,6 +6,7 @@ use zirbe_store::{Conversation, Kind, Message};
 
 use crate::media;
 use crate::palette::Palette;
+use crate::settings::Settings;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Seen {
@@ -41,6 +42,32 @@ pub struct Filter {
     pub text: bool,
     pub voice: bool,
     pub video: bool,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Known,
+    Unknown,
+}
+
+impl View {
+    pub fn of(conversation: &Conversation) -> View {
+        if conversation.known {
+            View::Known
+        } else {
+            View::Unknown
+        }
+    }
+}
+
+pub fn shows(
+    conversation: &Conversation,
+    view: View,
+    settings: &Settings,
+    searching: bool,
+) -> bool {
+    settings.show_all_senders || searching || View::of(conversation) == view
 }
 
 fn is_text_message(message: &Message) -> bool {
@@ -227,6 +254,35 @@ mod tests {
             alert: Alert::Default,
             known: false,
             copies: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn known_shows_known_conversations_and_unknown_the_rest() {
+        let settings = Settings::default();
+        let mut known = conversation(vec![message("ana@example.com", false, false)], 0);
+        known.known = true;
+        let stranger = conversation(vec![message("bo@example.com", false, false)], 1);
+        assert!(shows(&known, View::Known, &settings, false));
+        assert!(!shows(&known, View::Unknown, &settings, false));
+        assert!(shows(&stranger, View::Unknown, &settings, false));
+        assert!(!shows(&stranger, View::Known, &settings, false));
+    }
+
+    #[test]
+    fn all_senders_together_or_a_search_shows_everything_in_both_views() {
+        let together = Settings {
+            show_all_senders: true,
+            ..Settings::default()
+        };
+        let mut known = conversation(vec![message("ana@example.com", false, false)], 0);
+        known.known = true;
+        let stranger = conversation(vec![message("bo@example.com", false, false)], 1);
+        for view in [View::Known, View::Unknown] {
+            for conversation in [&known, &stranger] {
+                assert!(shows(conversation, view, &together, false));
+                assert!(shows(conversation, view, &Settings::default(), true));
+            }
         }
     }
 

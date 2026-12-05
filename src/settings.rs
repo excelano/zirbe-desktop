@@ -67,6 +67,7 @@ pub struct Settings {
     pub known_senders: Vec<KnownSender>,
     pub approved_sites: Vec<String>,
     pub preview: u8,
+    pub show_all_senders: bool,
     pub trusted_images: Vec<String>,
     pub undo_seconds: u8,
 }
@@ -82,6 +83,7 @@ impl Default for Settings {
             known_senders: Vec::new(),
             approved_sites: Vec::new(),
             preview: 2,
+            show_all_senders: false,
             trusted_images: Vec::new(),
             undo_seconds: 0,
         }
@@ -463,6 +465,7 @@ mod tests {
         assert!(settings.trusts("deals@shop.example.org"));
         settings.unfavor("@family.example");
         assert!(settings.favorites.is_empty());
+        assert!(!settings.show_all_senders);
     }
 
     #[test]

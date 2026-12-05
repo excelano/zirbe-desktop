@@ -113,6 +113,17 @@ conversation's own messages. Replying in an unknown conversation makes that
 conversation known unless one of its own messages has a warning, and makes
 neither the sender nor the sender's next conversation known.
 
+The conversation list shows known conversations. A choice at its top, in All
+Inboxes and in each folder, switches it between Known and Unknown, and the
+Unknown choice shows how many unread messages the unknown conversations hold
+there. A search finds conversations in both, and the setting Show all senders
+together lists them in one list without the choice. The views change only what
+the list shows: nothing moves on the server. A row in the Unknown view offers to
+add its sender to Known senders, by address or by its domain when the domain is
+not one that would be refused, and to block the sender. Adding is unavailable
+while the conversation has a warning; the sender panel adds a warned sender
+after the user confirms.
+
 ## Sites
 
 An entry in Approved sites is a site's host. A site the user adds as a full link

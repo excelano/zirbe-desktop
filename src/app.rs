@@ -15,6 +15,7 @@ use eframe::egui::{
 use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind,
     MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store,
+    address_domain, too_broad_sender, visible,
 };
 
 use crate::audio::{self, Audio};
@@ -24,7 +25,7 @@ use crate::contacts::Contacts;
 use crate::dates;
 use crate::demo::Demo;
 use crate::files;
-use crate::filter::Filter;
+use crate::filter::{self, Filter, View};
 use crate::held::Held;
 use crate::instance::Instance;
 use crate::link;
@@ -164,6 +165,11 @@ enum ListAction {
     MarkAllRead,
 }
 
+enum SenderAction {
+    Know(String),
+    Block(String, Person),
+}
+
 struct Reading {
     conversation: String,
     account: String,
@@ -242,6 +248,38 @@ fn only_from(conversation: &Conversation, sender: &Person) -> bool {
     others.peek().is_some() && others.all(|from| from.is(&sender.address))
 }
 
+fn stranger<'a>(conversation: &'a Conversation, account: Option<&Account>) -> Option<&'a Person> {
+    conversation
+        .own_messages()
+        .iter()
+        .rev()
+        .filter_map(|message| message.from.as_ref())
+        .find(|from| account.is_none_or(|account| !account.owns(&from.address)))
+}
+
+fn view_choice(ui: &mut Ui, view: View, unread: usize, searching: bool) -> Option<View> {
+    let unknown = match unread {
+        0 => "Unknown".to_string(),
+        unread => format!("Unknown ({unread})"),
+    };
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        for (choice, label) in [(View::Known, "Known".to_string()), (View::Unknown, unknown)] {
+            let button = egui::Button::selectable(view == choice && !searching, label);
+            if ui
+                .add_enabled(!searching, button)
+                .on_disabled_hover_text("A search looks at known and unknown senders together")
+                .clicked()
+                && view != choice
+            {
+                chosen = Some(choice);
+            }
+        }
+    });
+    chosen
+}
+
 fn ask(ctx: &egui::Context, title: &str, text: &str, yes: &str) -> Option<bool> {
     let mut answer = None;
     egui::Window::new(title)
@@ -314,6 +352,7 @@ pub struct App {
     anchor: Option<String>,
     shown: Vec<String>,
     filter: Filter,
+    view: View,
     reveal: bool,
     page: usize,
     confirm_delete: Option<Vec<Conversation>>,
@@ -383,6 +422,7 @@ impl App {
             anchor: None,
             shown: Vec::new(),
             filter: Filter::default(),
+            view: View::Known,
             reveal: false,
             page: 1,
             confirm_delete: None,
@@ -924,6 +964,29 @@ impl App {
                 ui.add_space(6.0);
                 self.search_field(ui);
                 ui.add_space(4.0);
+                let searching = self.matches.is_some();
+                let in_scope: Vec<&Conversation> = conversations
+                    .iter()
+                    .filter(|conversation| self.scope.holds(conversation))
+                    .filter(|conversation| {
+                        self.matches
+                            .as_ref()
+                            .is_none_or(|(_, _, keys)| keys.contains(&conversation.key))
+                    })
+                    .collect();
+                let unknown: Vec<&Conversation> = in_scope
+                    .iter()
+                    .filter(|conversation| !conversation.known && self.filter.admits(conversation))
+                    .copied()
+                    .collect();
+                if !self.settings.show_all_senders {
+                    let unread: usize =
+                        unknown.iter().map(|conversation| conversation.unread).sum();
+                    if let Some(view) = view_choice(ui, self.view, unread, searching) {
+                        self.show_view(view, conversations);
+                    }
+                    ui.add_space(4.0);
+                }
                 if let Some(emptying) = self.emptiable()
                     && conversations.iter().any(|c| self.scope.holds(c))
                 {
@@ -945,16 +1008,11 @@ impl App {
                             .inner_margin(Margin::symmetric(14, 6)),
                     )
                     .show(ui, |ui| self.status(ui));
-                let shown: Vec<&Conversation> = conversations
-                    .iter()
-                    .filter(|conversation| self.scope.holds(conversation))
+                let shown: Vec<&Conversation> = in_scope
+                    .into_iter()
                     .filter(|conversation| {
-                        self.matches
-                            .as_ref()
-                            .is_none_or(|(_, _, keys)| keys.contains(&conversation.key))
-                    })
-                    .filter(|conversation| {
-                        self.filter.admits(conversation)
+                        (self.filter.admits(conversation)
+                            && filter::shows(conversation, self.view, &self.settings, searching))
                             || self.selected.as_ref() == Some(&conversation.key)
                             || self.picked.contains(&conversation.key)
                     })
@@ -980,6 +1038,14 @@ impl App {
                             "No matches here".into()
                         } else if !self.source.mail().loaded(&self.scope) {
                             format!("Loading {}…", self.scope_label())
+                        } else if self.view == View::Known
+                            && !self.settings.show_all_senders
+                            && !unknown.is_empty()
+                        {
+                            format!(
+                                "No conversations from known senders. {} in Unknown.",
+                                unknown.len()
+                            )
                         } else if self.filter.only_unread() {
                             "You're all caught up".into()
                         } else if self.filter.active() {
@@ -992,6 +1058,7 @@ impl App {
                 }
                 let mut pending = None;
                 let mut favorite = None;
+                let mut sender_action = None;
                 let accounts = self.source.mail().accounts();
                 let colours: HashMap<String, egui::Color32> = accounts
                     .iter()
@@ -1066,6 +1133,11 @@ impl App {
                                         favorite = Some(address);
                                     }
                                     ui.separator();
+                                    if !conversation.known
+                                        && let Some(action) = self.stranger_menu(ui, conversation)
+                                    {
+                                        sender_action = Some(action);
+                                    }
                                 }
                                 if let Some(change) = self.actions_menu(ui, &targets) {
                                     pending = Some((targets, change));
@@ -1080,7 +1152,66 @@ impl App {
                 if let Some(address) = favorite {
                     self.toggle_favorite(&address);
                 }
+                match sender_action {
+                    Some(SenderAction::Know(entry)) => self.act_on_sender(Act::Know(entry)),
+                    Some(SenderAction::Block(account, sender)) => {
+                        self.confirm_block = Some((account, sender));
+                    }
+                    None => {}
+                }
             });
+    }
+
+    fn show_view(&mut self, view: View, conversations: &[Conversation]) {
+        let hidden = |key: &String| {
+            conversations
+                .iter()
+                .any(|conversation| &conversation.key == key && View::of(conversation) != view)
+        };
+        if self.selected.as_ref().is_some_and(hidden) {
+            self.selected = None;
+            self.picked.clear();
+        }
+        self.picked.retain(|key| !hidden(key));
+        self.view = view;
+    }
+
+    fn stranger_menu(&self, ui: &mut Ui, conversation: &Conversation) -> Option<SenderAction> {
+        let account = self.account(&conversation.account);
+        let sender = stranger(conversation, account.as_ref())?;
+        let address = sender.address.trim().to_lowercase();
+        let domain = address_domain(&address);
+        let warned = conversation
+            .own_messages()
+            .iter()
+            .any(|message| !message.warnings.is_empty());
+        let mut chosen = None;
+        let mut entries = vec![address];
+        if too_broad_sender(&domain).is_none() {
+            entries.push(domain);
+        }
+        for entry in entries {
+            let button = egui::Button::new(format!("Add {} to Known senders", visible(&entry)));
+            if ui
+                .add_enabled(!warned, button)
+                .on_disabled_hover_text(
+                    "This conversation has warnings. Hover over the sender in the conversation to see them.",
+                )
+                .clicked()
+            {
+                chosen = Some(SenderAction::Know(entry));
+                ui.close();
+            }
+        }
+        if ui.button(format!("Block {}…", sender.display())).clicked() {
+            chosen = Some(SenderAction::Block(
+                conversation.account.clone(),
+                sender.clone(),
+            ));
+            ui.close();
+        }
+        ui.separator();
+        chosen
     }
 
     fn news(&mut self, ctx: &egui::Context) {
@@ -1144,6 +1275,7 @@ impl App {
                 self.scope = Scope::AllInboxes;
                 self.source.mail().open(&self.scope);
             }
+            self.view = View::of(conversation);
             self.selected = Some(conversation.key.clone());
             self.picked.clear();
         }
@@ -3596,6 +3728,8 @@ impl App {
                                     }
                                 });
                         });
+                        ui.checkbox(&mut settings.show_all_senders, "Show all senders together")
+                            .on_hover_text("List conversations from known and unknown senders together, without the choice between Known and Unknown");
                         ui.label(
                             RichText::new("Zirbe draws the newest designed email, such as a newsletter or a receipt, in its own bubble as the sender laid it out, and other messages as text. A text bubble shows only the plain-text version; Web View opens the message beside the conversation. Loading remote images can let a sender know you opened the message and roughly where you are, so it stays off unless you turn it on.")
                                 .size(11.0)
@@ -4083,6 +4217,7 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Account, Alert, Arrival, Conversation, Copy, Kind, Message, Person};
 
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -4094,6 +4229,7 @@ mod tests {
     };
     use crate::composer::Composer;
     use crate::demo::Demo;
+    use crate::filter::View;
     use crate::held::Held;
     use crate::page::Page;
     use crate::palette;
@@ -4796,6 +4932,29 @@ mod tests {
             .filter_map(|message| message.from.as_ref())
             .find(|from| from.is(address))
             .map(|from| from.display().to_string())
+    }
+
+    #[test]
+    fn switching_views_selects_nothing_the_new_view_hides() {
+        let mut app = demo_app();
+        let conversations = app.conversations();
+        let key = |known: bool| {
+            conversations
+                .iter()
+                .find(|conversation| conversation.known == known)
+                .map(|conversation| conversation.key.clone())
+                .expect("the demo has known and unknown conversations")
+        };
+        let (known, unknown) = (key(true), key(false));
+        app.selected = Some(known.clone());
+        app.show_view(View::Unknown, &conversations);
+        assert!(app.view == View::Unknown);
+        assert_eq!(app.selected, None);
+        app.selected = Some(unknown.clone());
+        app.picked = BTreeSet::from([known, unknown.clone()]);
+        app.show_view(View::Unknown, &conversations);
+        assert_eq!(app.selected, Some(unknown.clone()));
+        assert_eq!(app.picked, BTreeSet::from([unknown]));
     }
 
     #[test]
