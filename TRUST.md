@@ -45,7 +45,11 @@ headers, bubble labels, reply recipients, notifications, menus and dialogs,
 composer suggestions, and invitation cards. Wherever an address is shown, in
 those places and in the lists of People and Sites, its hidden characters are
 written out as their code points, and a domain whose labels mix alphabets is
-shown in its encoded `xn--` form; any other domain is shown readable. Search
+shown in its encoded `xn--` form; any other domain is shown readable. When the
+part of an address before the `@` mixes alphabets, each letter outside the
+alphabet most of its letters are in (on a tie, the alphabet of its first letter)
+is written out as its code point the same
+way, so `jоe` with a Cyrillic `о` is shown `j<U+043E>e`. Search
 finds a sender by the name it claims as well as by the name shown and its
 address. Recipients of a reply are written with the names shown, never the names
 claimed.
@@ -100,10 +104,10 @@ A brand warning is given when the name the sender claims holds the name of a
 brand as a whole word, and the sender's domain is neither one of that brand's
 domains nor a subdomain of one. A name holds a brand's name when the two match
 after both are folded: compatibility forms are normalized (NFKC, so full-width
-letters become plain ones), format characters are dropped, case is ignored, and
-each word is compared by its confusable skeleton (Unicode TR39), so `PayPal`
-written with a Cyrillic `а` or with a zero-width joiner inside still names
-PayPal. The brands, their names and their
+letters become plain ones), format characters are dropped, and each word is
+compared by its confusable skeleton (Unicode TR39), taken before case is
+ignored and again after, so `PayPal` written with a Cyrillic `а`, with a
+zero-width joiner inside or as `PAYPAI` still names PayPal. The brands, their names and their
 domains are listed in `store/src/brands.rs`, and no brand's domains include a
 free mail service.
 

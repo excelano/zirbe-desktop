@@ -247,9 +247,13 @@ pub fn invisible(text: &str) -> bool {
 }
 
 pub fn visible(text: &str) -> String {
+    written_out(text, is_format)
+}
+
+pub(crate) fn written_out(text: &str, hidden: impl Fn(char) -> bool) -> String {
     text.chars()
         .map(|c| {
-            if is_format(c) {
+            if hidden(c) {
                 format!("<U+{:04X}>", c as u32)
             } else {
                 c.to_string()
@@ -258,7 +262,7 @@ pub fn visible(text: &str) -> String {
         .collect()
 }
 
-fn is_format(c: char) -> bool {
+pub(crate) fn is_format(c: char) -> bool {
     let code = c as u32;
     FORMAT
         .iter()
@@ -281,9 +285,11 @@ fn claimed_brand(claimed: &str, domain: &str) -> Option<&'static str> {
 
 pub(crate) fn folded(text: &str) -> String {
     let text: String = text.nfkc().filter(|c| !is_format(*c)).collect();
-    text.to_lowercase()
-        .split_whitespace()
-        .map(|word| skeleton(word).collect::<String>().to_lowercase())
+    text.split_whitespace()
+        .map(|word| {
+            let lower = skeleton(word).collect::<String>().to_lowercase();
+            skeleton(&lower).collect::<String>().to_lowercase()
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -531,6 +537,8 @@ mod tests {
             "P\u{0430}yPal",
             "\u{FF30}\u{FF41}\u{FF59}\u{FF30}\u{FF41}\u{FF4C}",
             "Pay\u{200D}Pal",
+            "PAYPAI",
+            "PayPaI",
         ] {
             let found = judge_one(from(name, "billing@evil.example"));
             assert!(
@@ -839,6 +847,10 @@ mod tests {
         assert_eq!(
             mixed_script("xn--ktzen-4ve.com").text(),
             "Writes from xn--ktzen-4ve.com, whose name mixes alphabets."
+        );
+        assert_eq!(
+            mixed_script("j\u{043E}e@example.com").text(),
+            "Writes from j<U+043E>e@example.com, whose name mixes alphabets."
         );
     }
 

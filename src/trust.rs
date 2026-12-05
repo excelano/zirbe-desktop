@@ -496,7 +496,7 @@ mod tests {
                 &arrival("Apple", "j\u{043E}\u{200B}e@\u{0430}pple.com"),
                 &trust
             ),
-            "j\u{043E}<U+200B>e@xn--pple-43d.com"
+            "j<U+043E><U+200B>e@xn--pple-43d.com"
         );
     }
 

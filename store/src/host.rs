@@ -1,9 +1,10 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use unicode_script::{Script, UnicodeScript};
 use unicode_security::MixedScript;
 
-use crate::warnings::{invisible, visible};
+use crate::warnings::{invisible, is_format, visible, written_out};
 
 pub fn shown_host(host: &str) -> String {
     if invisible(host) {
@@ -17,10 +18,39 @@ pub fn shown_host(host: &str) -> String {
 }
 
 pub fn shown_address(address: &str) -> String {
-    visible(&match address.rsplit_once('@') {
-        Some((local, domain)) => format!("{local}@{}", shown_host(domain)),
-        None => shown_host(address),
+    match address.rsplit_once('@') {
+        Some((local, domain)) => format!("{}@{}", shown_local(local), visible(&shown_host(domain))),
+        None => visible(&shown_host(address)),
+    }
+}
+
+fn shown_local(local: &str) -> String {
+    if local.is_single_script() {
+        return visible(local);
+    }
+    let main = main_script(local);
+    written_out(local, |c| {
+        is_format(c) || script_of(c).is_some_and(|script| script != main)
     })
+}
+
+fn main_script(text: &str) -> Script {
+    let mut counts: Vec<(Script, usize)> = Vec::new();
+    for script in text.chars().filter_map(script_of) {
+        match counts.iter_mut().find(|(seen, _)| *seen == script) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((script, 1)),
+        }
+    }
+    counts
+        .iter()
+        .rev()
+        .max_by_key(|(_, count)| *count)
+        .map_or(Script::Unknown, |(script, _)| *script)
+}
+
+fn script_of(c: char) -> Option<Script> {
+    Some(c.script()).filter(|script| !matches!(script, Script::Common | Script::Inherited))
 }
 
 pub fn registrable(host: &str) -> Option<String> {
@@ -69,6 +99,26 @@ mod tests {
         assert_eq!(address_domain("Ana@Mail.Example.COM"), "example.com");
         assert_eq!(address_domain("desk@xn--bcher-kva.de"), "xn--bcher-kva.de");
         assert_eq!(address_domain("root@localhost."), "localhost");
+    }
+
+    #[test]
+    fn a_local_part_mixing_alphabets_writes_out_the_letters_outside_its_main_one() {
+        assert_eq!(
+            shown_address("j\u{043E}e@example.com"),
+            "j<U+043E>e@example.com"
+        );
+        assert_eq!(
+            shown_address("\u{0438}v\u{0430}\u{043D}@example.com"),
+            "\u{0438}<U+0076>\u{0430}\u{043D}@example.com"
+        );
+        assert_eq!(
+            shown_address("\u{0438}\u{0432}\u{0430}\u{043D}.2@example.com"),
+            "\u{0438}\u{0432}\u{0430}\u{043D}.2@example.com"
+        );
+        assert_eq!(
+            shown_address("joe.smith@example.com"),
+            "joe.smith@example.com"
+        );
     }
 
     #[test]

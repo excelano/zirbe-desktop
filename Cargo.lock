@@ -7330,6 +7330,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "unicode-normalization",
+ "unicode-script",
  "unicode-security",
  "url",
  "uuid",

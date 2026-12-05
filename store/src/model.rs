@@ -467,7 +467,7 @@ mod tests {
             address: "j\u{043E}\u{200B}e@\u{0430}pple.com".into(),
             claimed: Some("Apple".into()),
         };
-        assert_eq!(person.display(), "j\u{043E}<U+200B>e@xn--pple-43d.com");
-        assert_eq!(person.short(), "j\u{043E}<U+200B>e@xn--pple-43d.com");
+        assert_eq!(person.display(), "j<U+043E><U+200B>e@xn--pple-43d.com");
+        assert_eq!(person.short(), "j<U+043E><U+200B>e@xn--pple-43d.com");
     }
 }
