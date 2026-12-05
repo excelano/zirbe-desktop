@@ -4,6 +4,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use icu_normalizer::uts46::Uts46MapperBorrowed;
+use icu_properties::props::{BidiClass, GeneralCategory, JoiningType};
+use icu_properties::{CodePointMapData, PropertyNamesShort};
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::canonical_combining_class;
@@ -77,13 +80,21 @@ fn tables() -> Vec<(&'static str, String)> {
     vec![
         ("Tables.swift", rule_tables()),
         ("UnicodeData.swift", unicode_tables()),
+        ("IDNAData.swift", idna_tables()),
     ]
 }
 
 fn swift_file(name: &str, members: &[String]) -> String {
+    swift_file_from(
+        &format!("Unicode {} data", unicode_version()),
+        name,
+        members,
+    )
+}
+
+fn swift_file_from(source: &str, name: &str, members: &[String]) -> String {
     let mut text = format!(
-        "// Author: David M. Anderson\n// Built with AI assistance (Claude, Anthropic)\n// Written by {GENERATOR} with Unicode {} data; rerun it instead of editing.\n\nenum {name} {{\n",
-        unicode_version()
+        "// Author: David M. Anderson\n// Built with AI assistance (Claude, Anthropic)\n// Written by {GENERATOR} with {source}; rerun it instead of editing.\n\nenum {name} {{\n"
     );
     text += &members.join("\n");
     text += "}\n";
@@ -220,13 +231,6 @@ fn unicode_tables() -> String {
         }
     }
     let compositions = compositions().into_iter().map(|(a, b, c)| hex(&[a, b, c]));
-    let ranges = |ranges: Vec<(u32, u32, String)>| {
-        ranges.into_iter().map(|(first, last, names)| {
-            format!("{first:04X} {last:04X} {names}")
-                .trim_end()
-                .to_string()
-        })
-    };
     swift_file(
         "GeneratedUnicode",
         &[
@@ -245,6 +249,98 @@ fn unicode_tables() -> String {
             lines("cased", ranges(cased)),
         ],
     )
+}
+
+fn idna_tables() -> String {
+    let bidi = CodePointMapData::<BidiClass>::new();
+    let bidi_names = PropertyNamesShort::<BidiClass>::new();
+    let joining = CodePointMapData::<JoiningType>::new();
+    let joining_names = PropertyNamesShort::<JoiningType>::new();
+    let category = CodePointMapData::<GeneralCategory>::new();
+    let mut valid: Vec<(u32, u32, String)> = Vec::new();
+    let mut ignored: Vec<(u32, u32, String)> = Vec::new();
+    let mut mapped = Vec::new();
+    let mut classes: Vec<(u32, u32, String)> = Vec::new();
+    let mut joins: Vec<(u32, u32, String)> = Vec::new();
+    let mut marks: Vec<(u32, u32, String)> = Vec::new();
+    for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        let code = c as u32;
+        match idna_mapping(c) {
+            Idna::Valid => extend(&mut valid, code, String::new()),
+            Idna::Ignored => extend(&mut ignored, code, String::new()),
+            Idna::Mapped(to) => mapped.push(format!("{code:04X} {}", hex(&to))),
+            Idna::Disallowed => {}
+        }
+        let class = bidi.get(c);
+        if class != BidiClass::LeftToRight {
+            let name = bidi_names.get(class).expect("a bidi class name");
+            extend(&mut classes, code, name.to_string());
+        }
+        let join = joining.get(c);
+        if [
+            JoiningType::DualJoining,
+            JoiningType::LeftJoining,
+            JoiningType::RightJoining,
+            JoiningType::Transparent,
+            JoiningType::JoinCausing,
+        ]
+        .contains(&join)
+        {
+            let name = joining_names.get(join).expect("a joining type name");
+            extend(&mut joins, code, name.to_string());
+        }
+        if [
+            GeneralCategory::NonspacingMark,
+            GeneralCategory::SpacingMark,
+            GeneralCategory::EnclosingMark,
+        ]
+        .contains(&category.get(c))
+        {
+            extend(&mut marks, code, String::new());
+        }
+    }
+    swift_file_from(
+        "the idna crate's UTS 46 data",
+        "GeneratedIDNA",
+        &[
+            lines("valid", ranges(valid)),
+            lines("ignored", ranges(ignored)),
+            lines("mapped", mapped),
+            lines("bidiClasses", ranges(classes)),
+            lines("joiningTypes", ranges(joins)),
+            lines("marks", ranges(marks)),
+        ],
+    )
+}
+
+enum Idna {
+    Valid,
+    Ignored,
+    Mapped(Vec<char>),
+    Disallowed,
+}
+
+fn idna_mapping(c: char) -> Idna {
+    let to: Vec<char> = Uts46MapperBorrowed::new()
+        .map_normalize(std::iter::once(c))
+        .collect();
+    if to.is_empty() {
+        Idna::Ignored
+    } else if to == ['\u{FFFD}'] {
+        Idna::Disallowed
+    } else if to == [c] {
+        Idna::Valid
+    } else {
+        Idna::Mapped(to)
+    }
+}
+
+fn ranges(ranges: Vec<(u32, u32, String)>) -> impl Iterator<Item = String> {
+    ranges.into_iter().map(|(first, last, names)| {
+        format!("{first:04X} {last:04X} {names}")
+            .trim_end()
+            .to_string()
+    })
 }
 
 fn is_hangul_syllable(c: char) -> bool {
@@ -637,6 +733,73 @@ fn host_list() -> Vec<String> {
         "example.net",
         "billing.example.net",
     ]));
+    hosts.extend(strings(&[
+        "cloud.int.apple",
+        "foo.cloud.int.apple",
+        "r.cloud.int.apple",
+        "x.r.cloud.int.apple",
+        "us-west-1.r.cloud.int.apple",
+        "x.us-west-1.r.cloud.int.apple",
+        "a.x.us-west-1.r.cloud.int.apple",
+        "XN--BCHER-KVA.DE",
+        "xn--Bcher-kva.de",
+        "xn--bcher-kva.xn--p1ai",
+        "Bücher.DE",
+        "xn--a.com",
+        "xn---abc.com",
+        "xn--bcher-kvaé.de",
+        "ｘｎ－－bcher-kva.de",
+        "e\u{0301}.com",
+        "\u{0301}a.com",
+        "a\u{0345}.gr",
+        "\u{2167}.com",
+        "\u{01C5}.com",
+        "\u{1E9E}.de",
+        "\u{03C2}.gr",
+        "\u{03A3}.gr",
+        "\u{0130}.com",
+        "\u{2121}.com",
+        "\u{2460}.com",
+        "\u{2488}.com",
+        "\u{1100}\u{1161}.kr",
+        "\u{0958}.in",
+        "a\u{FFFD}.com",
+        "\u{E000}.com",
+        "\u{1F600}.com",
+        "exa mple.com",
+        "a\u{FF0E}b.com",
+        "\u{3002}",
+        "a\u{3002}",
+        "a\u{200C}b.com",
+        "\u{05D0}1.com",
+        "1\u{05D0}.com",
+        "\u{05D0}a.com",
+        "a\u{05D0}.com",
+        "\u{05D0}\u{05B7}.com",
+        "\u{05D0}.example",
+        "\u{05D0}.1com",
+        "\u{0627}\u{0661}1.com",
+        "\u{0627}\u{0661}.com",
+        "8.-\u{0627}x",
+        "XN--a-8sb32mzze._",
+        "a._\u{0937}\u{05D0}._z.com",
+        "c\u{034F}\u{4E2D}\u{1F600}.-8.\u{05D1}\u{0323}\u{0323}_.com",
+    ]));
+    for label in [
+        "e\u{0301}",
+        "a\u{200D}b",
+        "\u{0915}\u{094D}\u{200D}\u{0937}",
+        "\u{0628}\u{200C}\u{0628}",
+        "a\u{200C}b",
+        "\u{0301}a",
+        "ABC\u{00FC}",
+        "b\u{00FC}cher\u{00AD}",
+        "\u{05D0}a",
+        "\u{FFFD}x",
+    ] {
+        let encoded = idna::punycode::encode_str(label).expect("a label to encode");
+        hosts.push(format!("xn--{encoded}.com"));
+    }
     for hidden in HIDDEN {
         hosts.push(format!("Pay{hidden}Pal.com"));
         hosts.push(format!("mail.Pay{hidden}Pal.com"));
@@ -656,6 +819,7 @@ fn hosts() -> Value {
                 "host_of": host_of(&host),
                 "address_domain": address_domain(&host),
                 "mixed_script": mixed_script(&host),
+                "unicode": idna::domain_to_unicode(&host).0,
                 "invisible": invisible(&host),
                 "too_broad_sender": broad(too_broad_sender(&host)),
                 "too_broad_site": broad(too_broad_site(&host)),
@@ -2625,7 +2789,10 @@ mod tests {
     fn the_tables_are_swift_declarations_of_each_table() {
         let tables = tables();
         let names: Vec<&str> = tables.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, ["Tables.swift", "UnicodeData.swift"]);
+        assert_eq!(
+            names,
+            ["Tables.swift", "UnicodeData.swift", "IDNAData.swift"]
+        );
         let text = &tables[0].1;
         for declaration in [
             "enum GeneratedTables {",
@@ -2649,8 +2816,10 @@ mod tests {
         let (tables, vectors) = (tables(), vectors());
         for (_, text) in &tables {
             assert!(text.contains("zirbe-desktop's parity example"));
-            assert!(text.contains("Unicode 18.0.0"));
         }
+        assert!(tables[0].1.contains("Unicode 18.0.0"));
+        assert!(tables[1].1.contains("Unicode 18.0.0"));
+        assert!(tables[2].1.contains("the idna crate's UTS 46 data"));
         for text in tables.iter().map(|(_, text)| text).chain([&vectors]) {
             assert!(!text.contains("commit"));
             assert!(!text.contains("modified"));
@@ -2745,6 +2914,73 @@ mod tests {
         let (_, after) = text.split_once(&start).unwrap();
         let (block, _) = after.split_once("    \"\"\"\n").unwrap();
         block.lines().map(str::trim).collect()
+    }
+
+    #[test]
+    fn the_idna_tables_hold_each_kind_of_scalar() {
+        let idna = &tables()[2].1;
+        assert!(idna.contains("enum GeneratedIDNA {"));
+        for (member, line) in [
+            ("valid", "005B 007F"),
+            ("ignored", "00AD 00AD"),
+            ("mapped", "0041 0061"),
+            ("mapped", "FB01 0066 0069"),
+            ("mapped", "3002 002E"),
+            ("mapped", "1E9E 00DF"),
+            ("bidiClasses", "05C8 05FF R"),
+            ("bidiClasses", "0030 0039 EN"),
+            ("joiningTypes", "200D 200D C"),
+            ("joiningTypes", "0628 0628 D"),
+            ("marks", "0300 036F"),
+        ] {
+            assert!(
+                member_lines(idna, member).contains(&line),
+                "{member} {line}"
+            );
+        }
+        assert!(
+            !member_lines(idna, "valid")
+                .iter()
+                .any(|line| line.starts_with("0041 "))
+        );
+    }
+
+    #[test]
+    fn mapping_by_the_idna_tables_and_composing_matches_the_idna_crate() {
+        let mapper = Uts46MapperBorrowed::new();
+        let mapped = |text: &str| mapper.map_normalize(text.chars()).collect::<String>();
+        let by_tables = |text: &str| {
+            text.chars()
+                .flat_map(|c| match idna_mapping(c) {
+                    Idna::Valid => vec![c],
+                    Idna::Ignored => Vec::new(),
+                    Idna::Mapped(to) => to,
+                    Idna::Disallowed => vec!['\u{FFFD}'],
+                })
+                .collect::<String>()
+                .nfc()
+                .collect::<String>()
+        };
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            for text in [
+                c.to_string(),
+                format!("a{c}\u{0301}"),
+                format!("{c}\u{0345}\u{0323}"),
+                format!("\u{1100}{c}"),
+            ] {
+                assert_eq!(by_tables(&text), mapped(&text), "{text:?}");
+            }
+        }
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            if matches!(idna_mapping(c), Idna::Valid) {
+                assert_eq!(
+                    mapper.is_virama(c),
+                    canonical_combining_class(c) == 9,
+                    "U+{:04X}",
+                    c as u32
+                );
+            }
+        }
     }
 
     #[test]

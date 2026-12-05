@@ -41,3 +41,5 @@ test = true
 
 [dev-dependencies]
 html5ever = "0.40"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2", default-features = false, features = ["compiled_data"] }

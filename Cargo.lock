@@ -7313,6 +7313,8 @@ dependencies = [
  "futures",
  "html2text",
  "html5ever",
+ "icu_normalizer",
+ "icu_properties",
  "idna",
  "keyring-core",
  "lettre",
