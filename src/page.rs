@@ -46,6 +46,11 @@ const MARKS_CSS: &str = "\
 [data-zirbe=link], [data-zirbe=link] *, [data-zirbe=host] {
   color: #C62828 !important; font-weight: bold !important;
 }
+[data-zirbe=link] { overflow: visible !important; text-overflow: clip !important; }
+[data-zirbe=link]::first-letter, [data-zirbe=link] *::first-letter, [data-zirbe=host]::first-letter {
+  color: #C62828 !important; font-size: inherit !important; visibility: visible !important;
+  opacity: 1 !important;
+}
 [data-zirbe=link]::before, [data-zirbe=link]::after,
 [data-zirbe=link] *::before, [data-zirbe=link] *::after,
 [data-zirbe=host]::before, [data-zirbe=host]::after {
@@ -53,7 +58,7 @@ const MARKS_CSS: &str = "\
 }
 [data-zirbe=host] {
   display: inline !important; visibility: visible !important; opacity: 1 !important;
-  position: static !important; font-style: normal !important; font-size: 15px !important;
+  position: static !important; font-style: normal !important; font-size: max(15px, 1em) !important;
   font-family: sans-serif !important; letter-spacing: normal !important;
   word-spacing: normal !important; vertical-align: baseline !important; margin: 0 !important;
   padding: 0 !important; text-indent: 0 !important; transform: none !important;
@@ -1717,6 +1722,70 @@ mod tests {
                 "{body}: {}",
                 host_width(&renderer)
             );
+        }
+    }
+
+    fn host_size(renderer: &Renderer) -> String {
+        let document = renderer.document.as_ref().expect("a document");
+        let mark = LocalName::from("data-zirbe");
+        document
+            .tree()
+            .iter()
+            .find(|(_, node)| node.data.attr(mark.clone()) == Some("host"))
+            .map(|(id, _)| document.resolved_style_value(id, "font-size"))
+            .expect("the host")
+    }
+
+    #[test]
+    fn the_host_after_a_link_is_never_smaller_than_15px_and_grows_with_its_text() {
+        let (tiny, _) = drawn(
+            "<p style=\"font-size:0\"><a href=\"https://evil.example/a\" style=\"font-size:20px\">\
+             Click</a></p>",
+        );
+        assert_eq!(host_size(&tiny), "15px");
+        let (large, _) =
+            drawn("<p style=\"font-size:30px\"><a href=\"https://evil.example/a\">Click</a></p>");
+        assert_eq!(host_size(&large), "30px");
+    }
+
+    fn rightmost_red(pixels: &[egui::Color32]) -> usize {
+        pixels
+            .iter()
+            .enumerate()
+            .filter(|(_, pixel)| pixel.r() > 150 && pixel.g() < 90 && pixel.b() < 90)
+            .map(|(index, _)| index % 800)
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_link_cannot_clip_its_own_text() {
+        let (_, pixels) = drawn(
+            "<p><a href=\"https://paypal.com.evil.example/\" style=\"display:inline-block;\
+             width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis\">\
+             paypal.com.evil.example</a></p>",
+        );
+        assert!(rightmost_red(&pixels) > 200, "{}", rightmost_red(&pixels));
+    }
+
+    #[test]
+    fn a_senders_first_letter_style_does_not_escape_the_red() {
+        let blue = |pixels: &[egui::Color32]| {
+            pixels
+                .iter()
+                .filter(|pixel| pixel.b() > 150 && pixel.r() < 90 && pixel.g() < 90)
+                .count()
+        };
+        for body in [
+            "<style>a::first-letter{color:#0000ff !important}</style>\
+             <p><a href=\"https://evil.example/a\">Click</a></p>",
+            "<style>b::first-letter{color:#0000ff !important}</style>\
+             <p><a href=\"https://evil.example/a\"><b>Click</b></a></p>",
+            "<style>[data-zirbe=host]::first-letter{color:#0000ff !important}</style>\
+             <p><a href=\"https://evil.example/a\">Click</a></p>",
+        ] {
+            let (_, pixels) = drawn(body);
+            assert_eq!(blue(&pixels), 0, "{body}");
         }
     }
 
