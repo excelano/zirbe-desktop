@@ -455,10 +455,10 @@ mod tests {
     #[test]
     fn a_known_sender_is_kept_once_however_it_is_typed() {
         let mut settings = Settings::default();
-        settings.know("@Amazon.com").unwrap();
-        settings.know(" amazon.com ").unwrap();
-        settings.know("Laura@Example.com").unwrap();
-        settings.know("not a sender").unwrap();
+        assert_eq!(settings.know("@Amazon.com"), Ok(()));
+        assert_eq!(settings.know(" amazon.com "), Ok(()));
+        assert_eq!(settings.know("Laura@Example.com"), Ok(()));
+        assert_eq!(settings.know("not a sender"), Ok(()));
         settings
             .know(" laura@example.com\tbob@example.com ")
             .unwrap();
@@ -484,7 +484,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.accept_name("Laura@Example.com", "  Laura Anderson ");
         settings.accept_name("laura@example.com", "Laura A.");
-        settings.know("amazon.com").unwrap();
+        assert_eq!(settings.know("amazon.com"), Ok(()));
         settings.accept_name("amazon.com", "Amazon");
         assert_eq!(
             settings.known_senders,
@@ -509,11 +509,11 @@ mod tests {
         settings
             .approve("https://www.Amazon.com/gp/orders?x=1")
             .unwrap();
-        settings.approve("Example.org/path").unwrap();
-        settings.approve("example.org.").unwrap();
-        settings.approve("not a site").unwrap();
-        settings.approve("").unwrap();
-        settings.approve("https://").unwrap();
+        assert_eq!(settings.approve("Example.org/path"), Ok(()));
+        assert_eq!(settings.approve("example.org."), Ok(()));
+        assert_eq!(settings.approve("not a site"), Ok(()));
+        assert_eq!(settings.approve(""), Ok(()));
+        assert_eq!(settings.approve("https://"), Ok(()));
         assert_eq!(settings.approved_sites, ["example.org", "www.amazon.com"]);
         settings.disapprove("WWW.amazon.com");
         assert_eq!(settings.approved_sites, ["example.org"]);
@@ -522,11 +522,11 @@ mod tests {
     #[test]
     fn a_site_typed_without_a_scheme_is_kept_as_its_plain_host() {
         let mut settings = Settings::default();
-        settings.approve("example.com:8080").unwrap();
-        settings.approve("example.com?x=1").unwrap();
-        settings.approve("Example.com#top").unwrap();
-        settings.approve("amazon.com@evil.com").unwrap();
-        settings.approve("bücher.de").unwrap();
+        assert_eq!(settings.approve("example.com:8080"), Ok(()));
+        assert_eq!(settings.approve("example.com?x=1"), Ok(()));
+        assert_eq!(settings.approve("Example.com#top"), Ok(()));
+        assert_eq!(settings.approve("amazon.com@evil.com"), Ok(()));
+        assert_eq!(settings.approve("bücher.de"), Ok(()));
         assert_eq!(
             settings.approved_sites,
             ["evil.com", "example.com", "xn--bcher-kva.de"]
@@ -573,7 +573,7 @@ mod tests {
     fn the_trust_lists_round_trip_and_old_files_load_without_them() {
         let mut settings = Settings::default();
         settings.accept_name("laura@example.com", "Laura Anderson");
-        settings.approve("example.org").unwrap();
+        assert_eq!(settings.approve("example.org"), Ok(()));
         let text = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), settings);
         let old: Settings = serde_json::from_str(r#"{"favorites": ["family.example"]}"#).unwrap();

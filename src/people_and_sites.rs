@@ -75,10 +75,7 @@ impl PeopleAndSites {
             settings.disapprove(&site);
         }
         if add_field(ui, &mut self.new_site, "Site, such as example.com") {
-            self.site_refusal = settings.approve(&self.new_site).err();
-            if self.site_refusal.is_none() {
-                self.new_site.clear();
-            }
+            self.add_site(settings);
         }
         refusal(ui, palette, self.site_refusal);
         note(ui, palette, "Sites you trust links to.");
@@ -96,6 +93,22 @@ impl PeopleAndSites {
         }
         note(ui, palette, "Mail from these addresses moves to Junk.");
         unblocking.and_then(|index| unblocked(blocked, index))
+    }
+
+    fn add_sender(&mut self, settings: &mut Settings) {
+        let before = settings.known_senders.len();
+        self.sender_refusal = settings.know(&self.new_sender).err();
+        if settings.known_senders.len() > before {
+            self.new_sender.clear();
+        }
+    }
+
+    fn add_site(&mut self, settings: &mut Settings) {
+        let before = settings.approved_sites.len();
+        self.site_refusal = settings.approve(&self.new_site).err();
+        if settings.approved_sites.len() > before {
+            self.new_site.clear();
+        }
     }
 
     fn known_senders(&mut self, ui: &mut Ui, palette: &Palette, settings: &mut Settings) {
@@ -148,10 +161,7 @@ impl PeopleAndSites {
             self.naming = None;
         }
         if add_field(ui, &mut self.new_sender, "Address or domain") {
-            self.sender_refusal = settings.know(&self.new_sender).err();
-            if self.sender_refusal.is_none() {
-                self.new_sender.clear();
-            }
+            self.add_sender(settings);
         }
         refusal(ui, palette, self.sender_refusal);
         note(
@@ -208,7 +218,58 @@ fn add_field(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Blocked, unblocked};
+    use zirbe_store::Broad;
+
+    use super::{Blocked, PeopleAndSites, unblocked};
+    use crate::settings::Settings;
+
+    #[test]
+    fn text_that_cannot_be_added_stays_in_its_field() {
+        let mut settings = Settings::default();
+        let mut people = PeopleAndSites {
+            new_sender: "not a sender".into(),
+            new_site: "not a site".into(),
+            ..Default::default()
+        };
+        people.add_sender(&mut settings);
+        people.add_site(&mut settings);
+        assert_eq!(people.new_sender, "not a sender");
+        assert_eq!(people.new_site, "not a site");
+        assert_eq!(people.sender_refusal, None);
+        assert_eq!(people.site_refusal, None);
+        assert!(settings.known_senders.is_empty());
+        assert!(settings.approved_sites.is_empty());
+    }
+
+    #[test]
+    fn a_refused_entry_stays_in_its_field_with_its_reason() {
+        let mut settings = Settings::default();
+        let mut people = PeopleAndSites {
+            new_sender: "gmail.com".into(),
+            new_site: "github.io".into(),
+            ..Default::default()
+        };
+        people.add_sender(&mut settings);
+        people.add_site(&mut settings);
+        assert_eq!(people.new_sender, "gmail.com");
+        assert_eq!(people.new_site, "github.io");
+        assert_eq!(people.sender_refusal, Some(Broad::FreeMail));
+        assert_eq!(people.site_refusal, Some(Broad::PublicSuffix));
+    }
+
+    #[test]
+    fn an_added_entry_clears_its_field() {
+        let mut settings = Settings::default();
+        let mut people = PeopleAndSites {
+            new_sender: "ana@example.com".into(),
+            new_site: "example.org".into(),
+            ..Default::default()
+        };
+        people.add_sender(&mut settings);
+        people.add_site(&mut settings);
+        assert_eq!(people.new_sender, "");
+        assert_eq!(people.new_site, "");
+    }
 
     #[test]
     fn unblocking_names_the_account_on_its_line() {
