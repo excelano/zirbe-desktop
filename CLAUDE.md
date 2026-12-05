@@ -67,8 +67,9 @@ saving it there. The app crate is the window: `app.rs` lays it out, `list.rs` dr
 conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages,
 the address each came from with its warnings, and their attachment chips,
 `sender_panel.rs` the panel hovering over that address opens (the name the
-sender gives, Accept Name, Add to Known senders), `web_bubble.rs` the newest HTML message drawn inside its bubble,
-`files.rs` opening, saving, picking and dropping files, `composer.rs` the
+sender gives, the message's warnings, Accept Name, and Add to Known senders
+with its confirmation), `web_bubble.rs` the newest HTML message drawn inside
+its bubble, `files.rs` opening, saving, picking and dropping files, `composer.rs` the
 new-conversation, forward and draft pane, `people.rs` recipient suggestions
 drawn from the synced mail, `people_and_sites.rs` the People and Sites window
 (known senders, favorites, approved sites, blocked senders), and `contacts.rs` the desktop address book

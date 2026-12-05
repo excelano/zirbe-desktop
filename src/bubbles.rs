@@ -469,7 +469,7 @@ fn about_sender(
         match &message.from {
             Some(from) => {
                 sender_line(ui, palette, from).on_hover_ui(|ui| {
-                    act = sender_panel::show(ui, palette, message, trust);
+                    act = sender_panel::show(ui, palette, from, warnings, trust);
                 });
             }
             None => {
