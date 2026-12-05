@@ -65,7 +65,10 @@ pub(crate) fn role_folder(folders: &[FolderInfo], role: Role) -> Option<String> 
 pub(crate) fn new_folder_name(folders: &[FolderInfo], leaf: &str) -> String {
     let nested = folders.iter().any(|folder| {
         folder.name.len() > INBOX.len() + 1
-            && folder.name[..INBOX.len()].eq_ignore_ascii_case(INBOX)
+            && folder
+                .name
+                .get(..INBOX.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(INBOX))
             && folder.name[INBOX.len()..].starts_with('.')
     });
     if nested {
@@ -167,6 +170,26 @@ mod tests {
         assert_eq!(
             targets(&thread, &Scope::AllInboxes, &Change::Read(false), &me()),
             [("INBOX".to_string(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_folder_named_in_a_wide_alphabet_does_not_stop_choosing_the_archive_name() {
+        let folder = |name: &str| FolderInfo {
+            name: name.into(),
+            label: name.into(),
+            depth: 0,
+            role: None,
+            selectable: true,
+            unread: 0,
+        };
+        assert_eq!(
+            new_folder_name(&[folder("INBOX"), folder("Входящие")], "Archive"),
+            "Archive"
+        );
+        assert_eq!(
+            new_folder_name(&[folder("INBOé.x"), folder("inbox.Входящие")], "Archive"),
+            "INBOX.Archive"
         );
     }
 

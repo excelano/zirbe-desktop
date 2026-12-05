@@ -179,6 +179,30 @@ fn archiving_without_an_archive_folder_creates_one_first() {
 }
 
 #[test]
+fn archiving_beside_a_folder_named_in_a_wide_alphabet_creates_the_archive() {
+    let harness = signed_in(|fake| {
+        let mut state = fake.state();
+        state.folders.retain(|name, _| name == INBOX);
+        state.folders.insert("Входящие".into(), Folder::new(None));
+        drop(state);
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    let lunch = harness.held(&Scope::AllInboxes);
+    harness.server.take_log();
+    harness
+        .store
+        .change(&lunch, &Scope::AllInboxes, Change::Archive);
+    harness.settle();
+    assert!(
+        harness
+            .server
+            .take_log()
+            .contains(&"create Archive".to_string())
+    );
+    assert_eq!(harness.server.uids("Archive").len(), 1);
+}
+
+#[test]
 fn reading_a_conversation_marks_it_seen_on_the_server() {
     let harness = signed_in(|fake| {
         fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
