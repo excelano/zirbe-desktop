@@ -116,6 +116,23 @@ impl Filter {
             && (!self.video || media::carries(conversation, media::is_video))
     }
 
+    pub fn empty_text(&self, known_view: bool, in_unknown: bool) -> String {
+        let base = if self.only_unread() {
+            "You're all caught up"
+        } else if self.active() {
+            "Nothing here matches the filter"
+        } else if known_view {
+            "No conversations from known senders"
+        } else {
+            "No conversations here"
+        };
+        if known_view && in_unknown {
+            format!("{base}. Some are in Unknown.")
+        } else {
+            base.into()
+        }
+    }
+
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
         match self.seen {
@@ -255,6 +272,37 @@ mod tests {
             known: false,
             copies: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_empty_known_view_says_why_and_points_to_unknown() {
+        let unread = Filter {
+            seen: Seen::Unread,
+            ..Filter::default()
+        };
+        let flagged = Filter {
+            flagged: true,
+            ..Filter::default()
+        };
+        let none = Filter::default();
+        assert_eq!(
+            unread.empty_text(true, true),
+            "You're all caught up. Some are in Unknown."
+        );
+        assert_eq!(
+            flagged.empty_text(true, true),
+            "Nothing here matches the filter. Some are in Unknown."
+        );
+        assert_eq!(
+            none.empty_text(true, true),
+            "No conversations from known senders. Some are in Unknown."
+        );
+        assert_eq!(
+            none.empty_text(true, false),
+            "No conversations from known senders"
+        );
+        assert_eq!(none.empty_text(false, false), "No conversations here");
+        assert_eq!(unread.empty_text(false, false), "You're all caught up");
     }
 
     #[test]

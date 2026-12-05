@@ -257,6 +257,19 @@ fn stranger<'a>(conversation: &'a Conversation, account: Option<&Account>) -> Op
         .find(|from| account.is_none_or(|account| !account.owns(&from.address)))
 }
 
+fn offers(sender: &Person) -> Vec<String> {
+    let address = sender.address.trim().to_lowercase();
+    if !address.contains('@') {
+        return Vec::new();
+    }
+    let domain = address_domain(&address);
+    let mut entries = vec![address];
+    if domain != entries[0] && too_broad_sender(&domain).is_none() {
+        entries.push(domain);
+    }
+    entries
+}
+
 fn view_choice(ui: &mut Ui, view: View, unread: usize, searching: bool) -> Option<View> {
     let unknown = match unread {
         0 => "Unknown".to_string(),
@@ -422,7 +435,7 @@ impl App {
             anchor: None,
             shown: Vec::new(),
             filter: Filter::default(),
-            view: View::Known,
+            view: View::default(),
             reveal: false,
             page: 1,
             confirm_delete: None,
@@ -1038,20 +1051,11 @@ impl App {
                             "No matches here".into()
                         } else if !self.source.mail().loaded(&self.scope) {
                             format!("Loading {}…", self.scope_label())
-                        } else if self.view == View::Known
-                            && !self.settings.show_all_senders
-                            && !unknown.is_empty()
-                        {
-                            format!(
-                                "No conversations from known senders. {} in Unknown.",
-                                unknown.len()
-                            )
-                        } else if self.filter.only_unread() {
-                            "You're all caught up".into()
-                        } else if self.filter.active() {
-                            "Nothing here matches the filter".into()
                         } else {
-                            "No conversations here".into()
+                            self.filter.empty_text(
+                                self.view == View::Known && !self.settings.show_all_senders,
+                                !unknown.is_empty(),
+                            )
                         };
                         ui.label(RichText::new(text).size(13.0).color(palette.secondary));
                     });
@@ -1179,18 +1183,12 @@ impl App {
     fn stranger_menu(&self, ui: &mut Ui, conversation: &Conversation) -> Option<SenderAction> {
         let account = self.account(&conversation.account);
         let sender = stranger(conversation, account.as_ref())?;
-        let address = sender.address.trim().to_lowercase();
-        let domain = address_domain(&address);
         let warned = conversation
             .own_messages()
             .iter()
             .any(|message| !message.warnings.is_empty());
         let mut chosen = None;
-        let mut entries = vec![address];
-        if too_broad_sender(&domain).is_none() {
-            entries.push(domain);
-        }
-        for entry in entries {
+        for entry in offers(sender) {
             let button = egui::Button::new(format!("Add {} to Known senders", visible(&entry)));
             if ui
                 .add_enabled(!warned, button)
@@ -4225,7 +4223,8 @@ mod tests {
     use zirbe_store::Draft;
 
     use super::{
-        App, Fetching, Pane, Purpose, Reading, Source, Work, alert_for, badged, opens_in_web_view,
+        App, Fetching, Pane, Purpose, Reading, Source, Work, alert_for, badged, offers,
+        opens_in_web_view,
     };
     use crate::composer::Composer;
     use crate::demo::Demo;
@@ -4932,6 +4931,21 @@ mod tests {
             .filter_map(|message| message.from.as_ref())
             .find(|from| from.is(address))
             .map(|from| from.display().to_string())
+    }
+
+    #[test]
+    fn a_row_offers_the_sender_s_address_and_its_registrable_domain() {
+        let sender = |address: &str| Person {
+            name: None,
+            address: address.into(),
+            claimed: None,
+        };
+        assert_eq!(
+            offers(&sender("Jo@Mail.Example.org")),
+            ["jo@mail.example.org", "example.org"]
+        );
+        assert_eq!(offers(&sender("jo@gmail.com")), ["jo@gmail.com"]);
+        assert!(offers(&sender("undisclosed-recipients")).is_empty());
     }
 
     #[test]

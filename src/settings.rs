@@ -465,7 +465,6 @@ mod tests {
         assert!(settings.trusts("deals@shop.example.org"));
         settings.unfavor("@family.example");
         assert!(settings.favorites.is_empty());
-        assert!(!settings.show_all_senders);
     }
 
     #[test]
@@ -490,6 +489,7 @@ mod tests {
         let settings: Settings = serde_json::from_str(r#"{"notify": true}"#).unwrap();
         assert!(settings.notify_kinds.is_empty());
         assert!(settings.favorites.is_empty());
+        assert!(!settings.show_all_senders);
     }
 
     #[test]
