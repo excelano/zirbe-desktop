@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod brands;
 mod broad;
 mod cache;
 mod calendar;
@@ -25,6 +26,7 @@ mod secrets;
 mod server;
 mod smtp;
 mod subject;
+mod warnings;
 mod windows_zones;
 mod zone;
 async fn settle_changes<S: Session>(
@@ -180,6 +182,7 @@ pub use model::{
 pub use presets::{Preset, for_address};
 pub use search::Query;
 pub use subject::normalize as subject_of;
+pub use warnings::{Judge, Warning, invisible, visible, warnings};
 pub use zone::Moment;
 
 use base64::Engine;
@@ -208,6 +211,21 @@ const READING_CHECK: Duration = Duration::from_secs(5);
 pub type Reply<T = ()> = reply::Receiver<Result<T, String>>;
 
 type Target = (String, u32);
+
+pub fn read_eml(raw: &[u8]) -> Option<Message> {
+    mime::parse(&Fetched {
+        mailbox: "",
+        uid: 0,
+        seen: true,
+        header: raw,
+        body: Body::Whole,
+        arrived: None,
+    })
+}
+
+pub fn thread(messages: Vec<Message>, account: &Account) -> Vec<Conversation> {
+    thread::conversations(account, &BTreeSet::new(), messages)
+}
 
 pub trait MailSource {
     fn status(&self) -> Status;

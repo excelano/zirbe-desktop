@@ -27,6 +27,10 @@ synced view until then),
 newsletter or a receipt, rather than written in a mail program),
 `broad.rs` (the free mail services and public suffixes that Known senders and Approved sites refuse to trust whole),
 `host.rs` (a host's registrable domain, public suffixes, and the readable or encoded form it is shown in),
+`warnings.rs` (the sender warnings: a name that claims a brand from another
+domain, invisible characters, another address in the name, and a reply in a
+conversation the user never wrote in), `brands.rs` (the brands and their
+domains that the brand warning checks),
 `search.rs` (word-start matching that ignores case and accents), `invite.rs`
 (the text/calendar reader behind invitation cards), `kinds.rs` (the kinds a message
 is, from its parts and headers, that notification rules match),
@@ -117,6 +121,7 @@ what a macOS lane would still need.
     ZIRBE_TEST_ADDRESS=... ZIRBE_TEST_HOST=... ZIRBE_TEST_PASSWORD=... cargo test -p zirbe-store -- --ignored
     cargo run -- --demo
     ZIRBE_PASSWORD=... cargo run --example sync -p zirbe-store -- <address>
+    cargo run --example signals -p zirbe-store -- --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]
     ./packaging/debian/build-deb.sh
     ./packaging/linux/check-libraries.sh
 
@@ -129,7 +134,9 @@ pointed there and `WAYLAND_DISPLAY` unset, or winit opens the window on the
 session's Wayland display and `xdotool` reaches nothing; with no window
 manager on `Xvfb`, clicks go to the window under the pointer, but keys reach
 nothing until `xdotool windowfocus` gives the window the keyboard. The `sync` example signs in, syncs, prints the conversations and signs
-out again in a scratch profile. Point `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` at a scratch directory to
+out again in a scratch profile. The `signals` example reads folders of `.eml`
+files, threads them with the newest sent messages, and prints how often each
+sender warning fires in the inbox and in spam, with examples. Point `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` at a scratch directory to
 run against a live account without touching the real profile.
 
 ## Rules
