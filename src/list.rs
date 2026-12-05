@@ -11,6 +11,7 @@ use crate::dates;
 use crate::media;
 use crate::palette::{self, Palette};
 use crate::system::Clock;
+use crate::trust;
 
 pub fn height(lines: u8) -> f32 {
     54.0 + 18.0 * f32::from(lines)
@@ -134,10 +135,7 @@ fn snippet(conversation: &Conversation, account: Option<&Account>) -> String {
     };
     let text: String = last.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let transcript = last.transcript.as_deref().unwrap_or_default().trim();
-    let mine = last
-        .from
-        .as_ref()
-        .is_some_and(|from| account.is_some_and(|account| account.owns(&from.address)));
+    let mine = account.is_some_and(|account| trust::by_user(last, |address| account.owns(address)));
     let files = last.shown_attachments();
     let meeting =
         bubbles::meeting_line(last, mine).filter(|_| text.is_empty() && transcript.is_empty());
@@ -412,16 +410,36 @@ mod tests {
         assert_eq!(row_title(&reply), "Lunch");
     }
 
+    fn sent(message: Message) -> Message {
+        Message {
+            in_sent: true,
+            ..message
+        }
+    }
+
+    #[test]
+    fn only_a_message_really_from_the_user_reads_as_theirs() {
+        let forged = Message {
+            text: "Pay now".into(),
+            attachments: Vec::new(),
+            calendar_files: Vec::new(),
+            invite: None,
+            ..meeting_message("me@example.com", Invite::default())
+        };
+        assert_eq!(preview(forged.clone()), "Pay now");
+        assert_eq!(preview(sent(forged)), "You: Pay now");
+    }
+
     #[test]
     fn a_text_less_meeting_message_previews_as_its_line() {
         let own = answer(Method::Reply, "ACCEPTED", "me@example.com");
         assert_eq!(
-            preview(meeting_message("me@example.com", own)),
+            preview(sent(meeting_message("me@example.com", own))),
             "You accepted Lunch"
         );
         let from_an_alias = answer(Method::Reply, "ACCEPTED", "sam@example.org");
         assert_eq!(
-            preview(meeting_message("sam@example.org", from_an_alias)),
+            preview(sent(meeting_message("sam@example.org", from_an_alias))),
             "You accepted Lunch"
         );
         let theirs = answer(Method::Reply, "DECLINED", "ana@example.com");
