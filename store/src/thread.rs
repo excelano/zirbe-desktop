@@ -589,6 +589,7 @@ fn conversation(
         flagged: false,
         pinned: false,
         alert: Alert::Default,
+        known: false,
         copies: Vec::new(),
     }
 }
@@ -650,6 +651,8 @@ pub(crate) mod tests {
             waiting: false,
             card: None,
             in_drafts: false,
+            warnings: Vec::new(),
+            first_from: false,
             kinds: Vec::new(),
         }
     }

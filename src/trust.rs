@@ -1,25 +1,21 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use zirbe_store::{Account, Arrival, Conversation, Person};
+use chrono::{DateTime, Utc};
+use zirbe_store::{Account, Arrival, BRANDS, Conversation, Judge, Person, Targets, warnings};
 
-use crate::settings::Settings;
+use crate::settings::{Settings, matches};
 
 pub struct Trust {
-    lists: Settings,
+    known: Vec<String>,
     accepted: HashMap<String, String>,
     book: HashMap<String, Option<String>>,
 }
 
 impl Trust {
     pub fn new(settings: &Settings, book: &[Person]) -> Trust {
-        let lists = Settings {
-            known_senders: settings.known_senders.clone(),
-            favorites: settings.favorites.clone(),
-            ..Settings::default()
-        };
         let accepted = settings
             .known_senders
             .iter()
@@ -33,7 +29,7 @@ impl Trust {
             }
         }
         Trust {
-            lists,
+            known: settings.known_entries(),
             accepted,
             book: names,
         }
@@ -47,9 +43,8 @@ impl Trust {
             .cloned()
     }
 
-    #[allow(dead_code)]
     pub fn knows(&self, address: &str) -> bool {
-        self.lists.is_known_entry(address) || self.book.contains_key(&key(address))
+        matches(&self.known, address) || self.book.contains_key(&key(address))
     }
 
     #[allow(dead_code)]
@@ -72,6 +67,23 @@ impl Trust {
         others
     }
 
+    fn targets(&self, accounts: &[Account]) -> Targets {
+        let own = accounts
+            .iter()
+            .flat_map(|account| std::iter::once(&account.address).chain(&account.aliases));
+        let brands = BRANDS
+            .iter()
+            .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string()));
+        Targets::new(
+            self.known
+                .iter()
+                .chain(self.book.keys())
+                .chain(own)
+                .cloned()
+                .chain(brands),
+        )
+    }
+
     fn shown(&self, address: &str, accounts: &[Account]) -> Option<String> {
         match accounts.iter().find(|account| account.owns(address)) {
             Some(account) => account.me().name,
@@ -89,14 +101,32 @@ pub fn judge(
     trust: &Trust,
     accounts: &[Account],
 ) -> Vec<Conversation> {
+    let own = |address: &str| accounts.iter().any(|account| account.owns(address));
+    let known = |address: &str| trust.knows(address);
+    let written_to = written_to(conversations, &own);
+    let targets = trust.targets(accounts);
+    let judge = Judge {
+        known: &known,
+        own: &own,
+        written_to: &written_to,
+        targets: &targets,
+    };
+    let firsts = firsts(conversations, &own);
     let rename = |person: &mut Person| {
         person.claimed = person.name.take();
         person.name = trust.shown(&person.address, accounts);
     };
     let mut judged = conversations.to_vec();
-    for conversation in &mut judged {
+    for (at, (conversation, raw)) in judged.iter_mut().zip(conversations).enumerate() {
         conversation.members.iter_mut().for_each(rename);
-        for message in &mut conversation.messages {
+        for (place, (message, held)) in conversation
+            .messages
+            .iter_mut()
+            .zip(&raw.messages)
+            .enumerate()
+        {
+            message.warnings = warnings(raw, held, &judge);
+            message.first_from = firsts.contains(&(at, place));
             message
                 .from
                 .iter_mut()
@@ -112,8 +142,48 @@ pub fn judge(
                 }
             }
         }
+        let vouched = raw
+            .messages
+            .iter()
+            .filter_map(|held| held.from.as_ref())
+            .any(|from| known(&from.address) || own(&from.address));
+        conversation.known = vouched
+            && conversation
+                .messages
+                .iter()
+                .all(|message| message.warnings.is_empty());
     }
     judged
+}
+
+fn written_to(conversations: &[Conversation], own: &dyn Fn(&str) -> bool) -> HashSet<String> {
+    conversations
+        .iter()
+        .flat_map(|conversation| &conversation.messages)
+        .filter(|message| message.from.as_ref().is_some_and(|from| own(&from.address)))
+        .flat_map(|message| message.to.iter().chain(&message.cc))
+        .map(|person| key(&person.address))
+        .collect()
+}
+
+fn firsts(conversations: &[Conversation], own: &dyn Fn(&str) -> bool) -> HashSet<(usize, usize)> {
+    let mut earliest: HashMap<String, (DateTime<Utc>, (usize, usize))> = HashMap::new();
+    for (at, conversation) in conversations.iter().enumerate() {
+        for (place, message) in conversation.messages.iter().enumerate() {
+            let Some(from) = message.from.as_ref().filter(|from| !own(&from.address)) else {
+                continue;
+            };
+            earliest
+                .entry(key(&from.address))
+                .and_modify(|first| {
+                    if message.date < first.0 {
+                        *first = (message.date, (at, place));
+                    }
+                })
+                .or_insert((message.date, (at, place)));
+        }
+    }
+    earliest.into_values().map(|(_, place)| place).collect()
 }
 
 pub fn sender_of(arrival: &Arrival, trust: &Trust) -> String {
@@ -125,8 +195,10 @@ pub fn sender_of(arrival: &Arrival, trust: &Trust) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
-    use zirbe_store::{Account, Alert, Arrival, Attendee, Conversation, Invite, Message, Person};
+    use chrono::{Duration, Utc};
+    use zirbe_store::{
+        Account, Alert, Arrival, Attendee, Conversation, Invite, Message, Person, Warning,
+    };
 
     use super::{Trust, judge, sender_of};
     use crate::settings::Settings;
@@ -169,6 +241,8 @@ mod tests {
             waiting: false,
             card: None,
             in_drafts: false,
+            warnings: Vec::new(),
+            first_from: false,
             kinds: Vec::new(),
         }
     }
@@ -189,6 +263,7 @@ mod tests {
             flagged: false,
             pinned: false,
             alert: Alert::Default,
+            known: false,
             copies: Vec::new(),
         }
     }
@@ -374,6 +449,127 @@ mod tests {
         assert!(trust.knows("BEN@example.net"));
         assert!(!trust.knows("anyone@gmail.com"));
         assert!(!trust.knows("dee@example.com"));
+    }
+
+    fn reply_from(address: &str, subject: &str, days_ago: i64) -> Message {
+        let mut post = message(
+            person(Some("Billing"), address),
+            vec![person(None, "me@example.com")],
+        );
+        post.subject = subject.into();
+        post.date = Utc::now() - Duration::days(days_ago);
+        post
+    }
+
+    fn keyed(mut conversation: Conversation, key: &str) -> Conversation {
+        conversation.key = key.into();
+        conversation
+    }
+
+    #[test]
+    fn a_fake_reply_is_warned_until_its_sender_is_known() {
+        let conversations = [conversation(reply_from(
+            "billing@vendor.example",
+            "Re: Invoice",
+            1,
+        ))];
+        let trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(&conversations, &trust, &accounts());
+        assert_eq!(judged[0].messages[0].warnings, vec![Warning::FakeReply]);
+        assert!(!judged[0].known);
+
+        let mut settings = Settings::default();
+        settings.know("billing@vendor.example").unwrap();
+        let trust = Trust::new(&settings, &[]);
+        let judged = judge(&conversations, &trust, &accounts());
+        assert!(judged[0].messages[0].warnings.is_empty());
+        assert!(judged[0].known);
+    }
+
+    #[test]
+    fn a_conversation_the_user_wrote_in_is_known_and_the_sender_is_not() {
+        let mut answered = conversation(reply_from("ana@vendor.example", "Re: Quote", 3));
+        let mut answer = message(
+            person(None, "me@example.com"),
+            vec![person(None, "ana@vendor.example")],
+        );
+        answer.subject = "Re: Quote".into();
+        answer.date = Utc::now() - Duration::days(2);
+        answered.messages.push(answer);
+        let mut next = message(
+            person(None, "ana@vendor.example"),
+            vec![person(None, "me@example.com")],
+        );
+        next.subject = "New quote".into();
+        let conversations = [answered, keyed(conversation(next), "<b@x>")];
+        let trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(&conversations, &trust, &accounts());
+        assert!(judged[0].known);
+        assert!(judged[1].messages[0].warnings.is_empty());
+        assert!(!judged[1].known);
+    }
+
+    #[test]
+    fn someone_the_user_wrote_to_keeps_the_fake_reply_warning_away_and_is_not_known() {
+        let mut sent = message(
+            person(None, "me@example.com"),
+            vec![person(None, "Ana@Vendor.example")],
+        );
+        sent.subject = "Hello".into();
+        let conversations = [
+            keyed(conversation(sent), "<b@x>"),
+            conversation(reply_from("ana@vendor.example", "Re: Invoice", 1)),
+        ];
+        let trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(&conversations, &trust, &accounts());
+        assert!(judged[1].messages[0].warnings.is_empty());
+        assert!(!judged[1].known);
+    }
+
+    #[test]
+    fn a_domain_like_one_in_the_address_book_is_warned() {
+        let book = [person(Some("Ana Lopez"), "ana@contoso.example")];
+        let mut post = reply_from("ana@comtoso.example", "Invoice", 1);
+        post.from = Some(person(Some("Ana Lopez"), "ana@comtoso.example"));
+        let trust = Trust::new(&Settings::default(), &book);
+        let judged = judge(&[conversation(post)], &trust, &accounts());
+        assert_eq!(
+            judged[0].messages[0].warnings,
+            vec![Warning::LookAlike {
+                domain: "comtoso.example".into(),
+                like: "contoso.example".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_warning_judges_the_name_the_sender_claims() {
+        let mut post = reply_from("docs.signing@gmail.com", "Sign this", 1);
+        post.from = Some(person(Some("DocuSign"), "docs.signing@gmail.com"));
+        let trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(&[conversation(post)], &trust, &accounts());
+        assert_eq!(
+            judged[0].messages[0].warnings,
+            vec![Warning::Brand {
+                brand: "DocuSign".into(),
+                domain: "gmail.com".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn only_the_earliest_message_from_an_address_is_its_first() {
+        let conversations = [
+            conversation(reply_from("ana@vendor.example", "Later", 1)),
+            keyed(
+                conversation(reply_from("ANA@vendor.example", "Earlier", 5)),
+                "<b@x>",
+            ),
+        ];
+        let trust = Trust::new(&Settings::default(), &[]);
+        let judged = judge(&conversations, &trust, &accounts());
+        assert!(!judged[0].messages[0].first_from);
+        assert!(judged[1].messages[0].first_from);
     }
 
     #[test]

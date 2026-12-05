@@ -108,6 +108,8 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
                 waiting: false,
                 card: None,
                 in_drafts: false,
+                warnings: Vec::new(),
+                first_from: false,
                 kinds: Vec::new(),
             }
         })
@@ -125,6 +127,7 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
         flagged: false,
         pinned: false,
         alert: Alert::Default,
+        known: false,
         copies: Vec::new(),
     };
     settle(&mut found);
@@ -662,6 +665,8 @@ impl MailSource for Demo {
             waiting: false,
             card: None,
             in_drafts: false,
+            warnings: Vec::new(),
+            first_from: false,
             kinds: Vec::new(),
         };
         match key.and_then(|key| conversations.iter_mut().find(|c| c.key == key)) {

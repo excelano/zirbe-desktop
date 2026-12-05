@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::kinds::Kind;
+use crate::warnings::Warning;
 use crate::zone::Moment;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +215,10 @@ pub struct Message {
     pub card: Option<Card>,
     #[serde(skip)]
     pub in_drafts: bool,
+    #[serde(skip)]
+    pub warnings: Vec<Warning>,
+    #[serde(skip)]
+    pub first_from: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -339,6 +344,7 @@ pub struct Conversation {
     pub pinned: bool,
     pub alert: Alert,
     pub copies: Vec<Copy>,
+    pub known: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

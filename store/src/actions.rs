@@ -93,6 +93,7 @@ mod tests {
             flagged: false,
             pinned: false,
             alert: crate::model::Alert::Default,
+            known: false,
             copies: messages.iter().map(crate::model::Copy::of).collect(),
             messages,
             starts_with_context: false,

@@ -112,22 +112,14 @@ impl Settings {
         self.favorites.retain(|favorite| *favorite != entry);
     }
 
-    pub fn is_known_entry(&self, address: &str) -> bool {
-        let narrow = |entries: Vec<&String>| -> Vec<String> {
-            entries
-                .into_iter()
-                .filter(|entry| too_broad_sender(entry).is_none())
-                .cloned()
-                .collect()
-        };
-        let known = narrow(
-            self.known_senders
-                .iter()
-                .map(|known| &known.entry)
-                .collect(),
-        );
-        let favorites = narrow(self.favorites.iter().collect());
-        matches(&known, address) || matches(&favorites, address)
+    pub fn known_entries(&self) -> Vec<String> {
+        self.known_senders
+            .iter()
+            .map(|known| &known.entry)
+            .chain(&self.favorites)
+            .filter(|entry| too_broad_sender(entry).is_none())
+            .cloned()
+            .collect()
     }
 
     pub fn know(&mut self, entry: &str) -> Result<(), Broad> {
@@ -255,7 +247,7 @@ where
         .collect())
 }
 
-fn matches(entries: &[String], sender: &str) -> bool {
+pub fn matches(entries: &[String], sender: &str) -> bool {
     let sender = sender.trim().to_lowercase();
     let domain = sender.rsplit_once('@').map_or("", |(_, domain)| domain);
     entries.iter().any(|entry| {
@@ -300,7 +292,7 @@ fn add(entries: &mut Vec<String>, entry: &str) {
 mod tests {
     use zirbe_store::{Alert, Broad, Kind};
 
-    use super::{HtmlOpens, KnownSender, Settings, Who};
+    use super::{HtmlOpens, KnownSender, Settings, Who, matches};
 
     #[test]
     fn settings_saved_with_web_view_on_open_in_web_view() {
@@ -562,10 +554,11 @@ mod tests {
             r#"{"known_senders":[{"entry":"com"},{"entry":"gmail.com"},{"entry":"ana@gmail.com"}],"favorites":["co.uk"]}"#,
         )
         .unwrap();
-        assert!(!settings.is_known_entry("x@example.com"));
-        assert!(!settings.is_known_entry("x@example.co.uk"));
-        assert!(!settings.is_known_entry("bob@gmail.com"));
-        assert!(settings.is_known_entry("Ana@gmail.com"));
+        let known = settings.known_entries();
+        assert!(!matches(&known, "x@example.com"));
+        assert!(!matches(&known, "x@example.co.uk"));
+        assert!(!matches(&known, "bob@gmail.com"));
+        assert!(matches(&known, "Ana@gmail.com"));
     }
 
     #[test]

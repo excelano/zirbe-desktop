@@ -362,6 +362,7 @@ mod tests {
             flagged: false,
             pinned: false,
             alert: crate::model::Alert::Default,
+            known: false,
             copies: Vec::new(),
         }
     }

@@ -4049,6 +4049,7 @@ mod tests {
             flagged: false,
             pinned: false,
             alert,
+            known: false,
             copies: vec![Copy {
                 mailbox: "INBOX".into(),
                 uid: 1,
@@ -4130,6 +4131,8 @@ mod tests {
             waiting: false,
             card: None,
             in_drafts: false,
+            warnings: Vec::new(),
+            first_from: false,
             kinds: kinds.to_vec(),
         }
     }
