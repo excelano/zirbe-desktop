@@ -67,7 +67,11 @@ drawn from the synced mail, `people_and_sites.rs` the People and Sites window
 (known senders, favorites, approved sites, blocked senders), and `contacts.rs` the desktop address book
 (Evolution Data Server over the session bus: names and addresses for
 suggestions, photos for avatars from the card or a local file and never a URL,
-checked each minute and reread when a book's revision changes), `notify.rs` new-mail notifications
+checked each minute and reread when a book's revision changes), `trust.rs`
+the view of the conversation list every window read goes through, naming each
+person by the name the user accepted, else the address book's, else none so the
+address shows, rebuilt when the synced list, the settings or the address book
+change, `notify.rs` new-mail notifications
 and the unread count, `instance.rs` the one
 Zirbe per profile (a lock in the cache folder; a second launch raises the
 running window, over the session bus on Linux, and exits), `signin.rs` the account form,

@@ -337,6 +337,7 @@ mod tests {
             from: Some(Person {
                 name: None,
                 address: address.into(),
+                claimed: None,
             }),
             ..serde_json::from_str(
                 r#"{"mailbox":"INBOX","uid":1,"message_id":null,"in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"","date":"2026-12-03T12:00:00Z","text":"","attachments":[],"seen":true,"partial":false}"#,

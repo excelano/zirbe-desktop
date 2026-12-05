@@ -618,10 +618,12 @@ pub(crate) mod tests {
             from: Some(Person {
                 name: None,
                 address: from.to_string(),
+                claimed: None,
             }),
             to: vec![Person {
                 name: None,
                 address: "me@example.org".into(),
+                claimed: None,
             }],
             cc: Vec::new(),
             reply_to: Vec::new(),
@@ -777,6 +779,7 @@ pub(crate) mod tests {
                 .map(|address| Person {
                     name: None,
                     address: address.to_string(),
+                    claimed: None,
                 })
                 .collect()
         };
@@ -1082,6 +1085,7 @@ pub(crate) mod tests {
         reaction.to = vec![Person {
             name: None,
             address: "ana@example.com".into(),
+            claimed: None,
         }];
         let found = conversations(&account(), &BTreeSet::new(), vec![post, reaction]);
         assert_eq!(keys_and_uids(&found), [vec![1, 2]]);
@@ -1127,6 +1131,7 @@ pub(crate) mod tests {
                 organizer: Some(Person {
                     name: None,
                     address: "ana@example.com".into(),
+                    claimed: None,
                 }),
                 ..Invite::default()
             });
@@ -1215,6 +1220,7 @@ pub(crate) mod tests {
             organizer: organizer.map(|address| Person {
                 name: None,
                 address: address.into(),
+                claimed: None,
             }),
             attendees: attendees
                 .iter()
@@ -1222,6 +1228,7 @@ pub(crate) mod tests {
                     address: address.to_string(),
                     name: None,
                     answer: None,
+                    claimed: None,
                 })
                 .collect(),
             ..Default::default()
@@ -1292,6 +1299,7 @@ pub(crate) mod tests {
         stranger.invite.as_mut().unwrap().organizer = Some(Person {
             name: None,
             address: "eve@example.net".into(),
+            claimed: None,
         });
         assert_eq!(
             found_uids(vec![invitation("invite", "ana@example.com", 1), stranger]),
@@ -1324,6 +1332,7 @@ pub(crate) mod tests {
         moved.invite.as_mut().unwrap().organizer = Some(Person {
             name: None,
             address: "ana@newjob.example".into(),
+            claimed: None,
         });
         assert_eq!(
             found_uids(vec![invitation("invite", "ana@example.com", 1), moved]),
@@ -1492,6 +1501,7 @@ pub(crate) mod tests {
             b.invite.as_mut().unwrap().organizer = Some(Person {
                 name: None,
                 address: "eve@example.net".into(),
+                claimed: None,
             });
             (a, b, invitation("update", "ana@example.com", 7))
         };

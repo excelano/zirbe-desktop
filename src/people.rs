@@ -226,10 +226,12 @@ mod tests {
         let ana = Person {
             name: Some("Ana Lopez".into()),
             address: "ana@example.org".into(),
+            claimed: None,
         };
         let ben = Person {
             name: None,
             address: "ben@example.net".into(),
+            claimed: None,
         };
         let mut text = String::new();
         add(&mut text, &ana);

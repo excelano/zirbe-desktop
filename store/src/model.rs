@@ -49,6 +49,7 @@ impl Account {
         Person {
             name: (!self.name.trim().is_empty()).then(|| self.name.trim().to_string()),
             address: self.address.trim().to_string(),
+            claimed: None,
         }
     }
 }
@@ -57,6 +58,8 @@ impl Account {
 pub struct Person {
     pub name: Option<String>,
     pub address: String,
+    #[serde(skip)]
+    pub claimed: Option<String>,
 }
 
 impl Person {
@@ -67,7 +70,7 @@ impl Person {
     pub fn short(&self) -> &str {
         match &self.name {
             Some(name) => name.split_whitespace().next().unwrap_or(name),
-            None => self.address.split('@').next().unwrap_or(&self.address),
+            None => &self.address,
         }
     }
 
@@ -250,6 +253,8 @@ pub struct Attendee {
     pub address: String,
     pub name: Option<String>,
     pub answer: Option<String>,
+    #[serde(skip)]
+    pub claimed: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,4 +433,19 @@ pub struct Arrival {
     pub subject: String,
     pub text: String,
     pub kinds: Vec<Kind>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Person;
+
+    #[test]
+    fn short_is_the_whole_address_without_a_name() {
+        let person = Person {
+            name: None,
+            address: "docusign@selfiexmedia.com".into(),
+            claimed: None,
+        };
+        assert_eq!(person.short(), "docusign@selfiexmedia.com");
+    }
 }

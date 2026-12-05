@@ -238,6 +238,7 @@ mod tests {
             organizer: Some(Person {
                 name: None,
                 address: "ana@example.com".into(),
+                claimed: None,
             }),
             ..Invite::default()
         });
@@ -254,6 +255,7 @@ mod tests {
             address: from.into(),
             name: None,
             answer: Some(partstat.into()),
+            claimed: None,
         }];
         mail
     }
@@ -396,11 +398,13 @@ mod tests {
                 address: "ben@example.com".into(),
                 name: None,
                 answer: None,
+                claimed: None,
             },
             Attendee {
                 address: ME.into(),
                 name: None,
                 answer: Some("ACCEPTED".into()),
+                claimed: None,
             },
         ];
         let found = marked(vec![invitation("a", 1, 0), counter]);
@@ -466,12 +470,14 @@ mod tests {
             address: ALIAS.into(),
             name: None,
             answer: None,
+            claimed: None,
         }];
         let mut direct = invitation("b", 2, 1);
         direct.invite.as_mut().unwrap().attendees = vec![Attendee {
             address: ME.into(),
             name: None,
             answer: None,
+            claimed: None,
         }];
         let found = marked(vec![aliased, direct]);
         assert_eq!(
@@ -532,6 +538,7 @@ mod tests {
                 address: "ben@example.com".into(),
                 name: None,
                 answer: Some("DECLINED".into()),
+                claimed: None,
             },
         );
         listed[1].address = "Me@Example.org".into();
@@ -554,6 +561,7 @@ mod tests {
             address: "cy@example.com".into(),
             name: None,
             answer: Some("DECLINED".into()),
+            claimed: None,
         });
         let found = marked(vec![invitation("a", 1, 0), reply]);
         assert_eq!(found[0].card.as_ref().unwrap().mine, None);

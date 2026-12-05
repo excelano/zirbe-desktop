@@ -23,6 +23,7 @@ fn person(name: &str, address: &str) -> Person {
     Person {
         name: Some(name.to_string()),
         address: address.to_string(),
+        claimed: None,
     }
 }
 
@@ -194,6 +195,7 @@ fn event(uid: &str, summary: &str, organizer: &Person) -> Invite {
             address: ME.into(),
             name: Some("Sam Rivera".into()),
             answer: None,
+            claimed: None,
         }],
         ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n".into(),
         ..Invite::default()
@@ -315,6 +317,7 @@ fn meetings() -> Vec<Conversation> {
                 address: ALIAS.into(),
                 name: None,
                 answer: None,
+                claimed: None,
             }],
             ..event("sync@contoso.example", "Hiring sync", &dana)
         },
@@ -338,6 +341,7 @@ fn meetings() -> Vec<Conversation> {
             address: ALIAS.into(),
             name: None,
             answer: Some("ACCEPTED".into()),
+            claimed: None,
         }],
         ..event("sync@contoso.example", "Accepted: Hiring sync", &dana)
     });
@@ -520,6 +524,7 @@ impl Demo {
                 organizer: Some(zirbe_store::Person {
                     name: Some("Ana Lopez".into()),
                     address: "ana@example.com".into(),
+                    claimed: None,
                 }),
                 attendees: Vec::new(),
                 join: None,

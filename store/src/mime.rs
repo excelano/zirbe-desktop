@@ -409,6 +409,7 @@ fn people(list: AddressList<'_>) -> Vec<Person> {
                     .map(|name| name.trim().trim_matches('"').trim().to_string())
                     .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case(&address)),
                 address,
+                claimed: None,
             })
         })
         .collect()

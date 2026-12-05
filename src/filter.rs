@@ -180,6 +180,7 @@ mod tests {
             from: Some(Person {
                 name: None,
                 address: from.into(),
+                claimed: None,
             }),
             to: Vec::new(),
             cc: Vec::new(),

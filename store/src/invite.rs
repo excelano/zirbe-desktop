@@ -148,7 +148,11 @@ fn read_event(lines: &[String], zones: &Zones, invite: &mut Invite) {
             ("DTEND", _) => invite.end = moment(&line, zones),
             ("ORGANIZER", _) => {
                 let (address, name) = person(&line);
-                invite.organizer = Some(Person { name, address });
+                invite.organizer = Some(Person {
+                    name,
+                    address,
+                    claimed: None,
+                });
             }
             ("SEQUENCE", value) => invite.sequence = value.trim().parse().unwrap_or(0),
             ("STATUS", value) => invite.cancelled |= value.trim().eq_ignore_ascii_case("CANCELLED"),
@@ -158,6 +162,7 @@ fn read_event(lines: &[String], zones: &Zones, invite: &mut Invite) {
                     address,
                     name,
                     answer: param(&line, "PARTSTAT").map(str::to_ascii_uppercase),
+                    claimed: None,
                 });
             }
             _ => {}

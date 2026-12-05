@@ -333,6 +333,7 @@ fn live_a_message_sent_to_yourself_lands_in_sent_and_the_inbox() {
         to: vec![Person {
             name: None,
             address: live.harness.account.address.clone(),
+            claimed: None,
         }],
         subject: format!("{} sent", live.tag),
         body: "A live test message sent to itself.".into(),
@@ -363,6 +364,7 @@ fn live_a_saved_draft_lands_in_drafts() {
         to: vec![Person {
             name: None,
             address: live.harness.account.address.clone(),
+            claimed: None,
         }],
         subject: format!("{} draft", live.tag),
         body: "A live test draft.".into(),
@@ -456,6 +458,7 @@ fn live_a_reaction_arrives_as_a_standard_reaction() {
         to: vec![Person {
             name: None,
             address: live.harness.account.address.clone(),
+            claimed: None,
         }],
         subject: format!("Re: {} reacted", live.tag),
         body: "\u{1F44D}".into(),

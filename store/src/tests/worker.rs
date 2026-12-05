@@ -207,6 +207,7 @@ fn draft(harness: &Harness<Fake>) -> Draft {
         to: vec![Person {
             name: None,
             address: "ana@example.org".into(),
+            claimed: None,
         }],
         subject: "Plans".into(),
         body: "Saturday?".into(),

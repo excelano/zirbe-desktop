@@ -62,6 +62,7 @@ pub fn reply(
         draft.to.push(Person {
             name: None,
             address: post,
+            claimed: None,
         });
     } else {
         for person in answering.into_iter().chain(&latest.to) {
@@ -141,6 +142,7 @@ fn person(mailbox: &Mailbox) -> Person {
     Person {
         name: mailbox.name.clone(),
         address: mailbox.email.to_string(),
+        claimed: None,
     }
 }
 
@@ -370,6 +372,7 @@ mod tests {
         latest.to = vec![Person {
             name: None,
             address: "Hello@example.org".into(),
+            claimed: None,
         }];
         let mine = Account {
             aliases: vec!["hello@example.org".into()],
@@ -387,14 +390,17 @@ mod tests {
         latest.to.push(Person {
             name: None,
             address: "ben@example.com".into(),
+            claimed: None,
         });
         latest.cc.push(Person {
             name: None,
             address: "ME@example.org".into(),
+            claimed: None,
         });
         latest.cc.push(Person {
             name: None,
             address: "cy@example.com".into(),
+            claimed: None,
         });
         let draft = reply(&conversation(vec![latest]), &account(), "Yes".into(), None);
         let to: Vec<_> = draft.to.iter().map(|p| p.address.as_str()).collect();
@@ -412,6 +418,7 @@ mod tests {
         notice.reply_to = vec![Person {
             name: Some("Visitor".into()),
             address: "visitor@example.com".into(),
+            claimed: None,
         }];
         let draft = reply(&conversation(vec![notice]), &account(), String::new(), None);
         let to: Vec<_> = draft.to.iter().map(|p| p.address.as_str()).collect();
@@ -424,6 +431,7 @@ mod tests {
         latest.reply_to = vec![Person {
             name: None,
             address: "ME@example.org".into(),
+            claimed: None,
         }];
         let draft = reply(&conversation(vec![latest]), &account(), String::new(), None);
         let to: Vec<_> = draft.to.iter().map(|p| p.address.as_str()).collect();
@@ -437,6 +445,7 @@ mod tests {
         mine.to = vec![Person {
             name: None,
             address: "ana@example.com".into(),
+            claimed: None,
         }];
         let draft = reply(&conversation(vec![mine]), &account(), String::new(), None);
         assert_eq!(draft.to.len(), 1);
@@ -469,14 +478,17 @@ mod tests {
             Person {
                 name: Some("Lopez, Ana".into()),
                 address: "ana@example.com".into(),
+                claimed: None,
             },
             Person {
                 name: Some("Ben; Sales".into()),
                 address: "ben@example.com".into(),
+                claimed: None,
             },
             Person {
                 name: None,
                 address: "cy@example.com".into(),
+                claimed: None,
             },
         ];
         let field = people
@@ -502,10 +514,12 @@ mod tests {
             to: vec![Person {
                 name: None,
                 address: "ana@example.com".into(),
+                claimed: None,
             }],
             bcc: vec![Person {
                 name: None,
                 address: "secret@example.com".into(),
+                claimed: None,
             }],
             subject: "Files".into(),
             body: "Here.".into(),
@@ -555,6 +569,7 @@ mod tests {
         post.to = vec![Person {
             name: None,
             address: "hiking@example.org".into(),
+            claimed: None,
         }];
         let mut thread = conversation(vec![post.clone()]);
         thread.title = "Hiking Club".into();

@@ -135,6 +135,7 @@ mod tests {
         mine.from = Some(Person {
             name: None,
             address: "Me@Example.org".into(),
+            claimed: None,
         });
         let thread = conversation(vec![first, second, mine]);
         assert_eq!(

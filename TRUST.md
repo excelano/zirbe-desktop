@@ -28,6 +28,20 @@ An entry that would trust everyone at a public suffix, such as `com`, `co.uk` or
 instead. An entry of that kind already stored, in Known senders or Favorites, is
 ignored when matching.
 
+An address in the device's address book is a known sender, as an entry in
+Known senders is.
+
+## Who a sender is
+
+The name shown for an address is the name the user accepted for it, else the
+address book's name for it, else the address itself. The account's own
+addresses show the name configured for the account. The name a sender writes in
+its own headers is kept as the name it claims and is never shown as the
+sender's name. This holds wherever a person is named: list rows, conversation
+titles and headers, bubble labels, reply recipients, notifications, menus and
+dialogs, composer suggestions, and invitation cards. Recipients of a reply are
+written with the names shown, never the names claimed.
+
 ## Sites
 
 An entry in Approved sites is a site's host. A site the user adds as a full link
@@ -38,7 +52,8 @@ ignored.
 ## How trust is granted
 
 Trust is granted only by the user's deliberate acts: adding a known sender,
-accepting a name, approving a site or adding a favorite. Replying to a sender,
+accepting a name, approving a site, adding a favorite or adding someone to the
+address book. Replying to a sender,
 syncing, reading a message or opening a link adds nothing to these lists.
 
 ## Blocked senders

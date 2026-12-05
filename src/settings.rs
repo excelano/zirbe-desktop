@@ -112,7 +112,6 @@ impl Settings {
         self.favorites.retain(|favorite| *favorite != entry);
     }
 
-    #[allow(dead_code)]
     pub fn is_known_entry(&self, address: &str) -> bool {
         let narrow = |entries: Vec<&String>| -> Vec<String> {
             entries

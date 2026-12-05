@@ -95,6 +95,7 @@ mod tests {
         post.to.push(crate::model::Person {
             name: None,
             address: "ben@example.com".into(),
+            claimed: None,
         });
         post.text = "Fondue on Friday".into();
         let mut answer = message("b", &["a"], "ben@example.com", 2);

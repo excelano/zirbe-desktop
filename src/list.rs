@@ -293,6 +293,7 @@ mod tests {
         Person {
             name: None,
             address: address.into(),
+            claimed: None,
         }
     }
 
@@ -363,6 +364,7 @@ mod tests {
                 address: address.into(),
                 name: Some("Ana".into()),
                 answer: Some(answer.into()),
+                claimed: None,
             }],
             ..Invite::default()
         }

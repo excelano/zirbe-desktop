@@ -265,6 +265,7 @@ mod vcard {
                 people.extend(card.addresses.into_iter().map(|address| Person {
                     name: card.name.clone(),
                     address,
+                    claimed: None,
                 }));
             }
             Book {

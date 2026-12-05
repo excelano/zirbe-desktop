@@ -38,6 +38,7 @@ use crate::settings::{HtmlOpens, Settings, Who};
 use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
 use crate::transcribe;
+use crate::trust::{self, Trust};
 use crate::voice;
 use crate::web_bubble::{self, Shown, WebBubble};
 
@@ -281,8 +282,16 @@ struct AudioLoad {
     reply: Reply<Vec<u8>>,
 }
 
+struct Judged {
+    source: Arc<Vec<Conversation>>,
+    trust: Trust,
+    view: Arc<Vec<Conversation>>,
+}
+
 pub struct App {
     source: Source,
+    judged: Option<Judged>,
+    rejudge: bool,
     palette: Palette,
     clock: Clock,
     selected: Option<String>,
@@ -350,6 +359,8 @@ impl App {
     pub fn new(source: Source, palette: Palette, clock: Clock, instance: Option<Instance>) -> App {
         App {
             source,
+            judged: None,
+            rejudge: false,
             palette,
             clock,
             selected: None,
@@ -422,8 +433,6 @@ impl App {
             "people" => self.people_open = true,
             title => {
                 self.selected = self
-                    .source
-                    .mail()
                     .conversations()
                     .iter()
                     .find(|conversation| conversation.title == title)
@@ -433,6 +442,29 @@ impl App {
                 }
             }
         }
+    }
+
+    fn judged(&mut self) -> &Judged {
+        let source = self.source.mail().conversations();
+        let current = self
+            .judged
+            .as_ref()
+            .is_some_and(|judged| Arc::ptr_eq(&judged.source, &source));
+        if self.rejudge || !current {
+            let trust = Trust::new(&self.settings, self.contacts.people());
+            let view = trust::judge(&source, &trust, &self.source.mail().accounts());
+            self.judged = Some(Judged {
+                source,
+                trust,
+                view: Arc::new(view),
+            });
+            self.rejudge = false;
+        }
+        self.judged.as_ref().expect("judged above")
+    }
+
+    fn conversations(&mut self) -> Arc<Vec<Conversation>> {
+        Arc::clone(&self.judged().view)
     }
 
     fn leave_composer(&mut self) -> bool {
@@ -701,7 +733,7 @@ impl App {
         let Some(reacting) = self.reacting.take() else {
             return;
         };
-        let conversations = self.source.mail().conversations();
+        let conversations = self.conversations();
         let (Some(conversation), Some(account)) = (
             conversations
                 .iter()
@@ -1037,9 +1069,8 @@ impl App {
     }
 
     fn news(&mut self, ctx: &egui::Context) {
-        let notifier = self.notifier.get_or_insert_with(|| Notifier::new(ctx));
         let arrivals = self.source.mail().arrivals();
-        let conversations = self.source.mail().conversations();
+        let conversations = self.conversations();
         let arrivals: Vec<Arrival> = arrivals
             .into_iter()
             .filter(|arrival| {
@@ -1050,6 +1081,15 @@ impl App {
                 )
             })
             .collect();
+        let judged = self.judged();
+        let arrivals: Vec<Arrival> = arrivals
+            .into_iter()
+            .map(|arrival| Arrival {
+                sender: trust::sender_of(&arrival, &judged.trust),
+                ..arrival
+            })
+            .collect();
+        let notifier = self.notifier.get_or_insert_with(|| Notifier::new(ctx));
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(false));
         if self.settings.notify && !focused && !arrivals.is_empty() {
             notifier.post(&arrivals);
@@ -1453,6 +1493,7 @@ impl App {
             self.settings.favor(address);
         }
         self.settings.save();
+        self.rejudge = true;
     }
 
     fn actions_menu(&self, ui: &mut Ui, targets: &[Conversation]) -> Option<Change> {
@@ -1764,6 +1805,7 @@ impl App {
                                     .map(|address| Person {
                                         name: None,
                                         address,
+                                        claimed: None,
                                     })
                                     .collect(),
                                 subject: asked.subject,
@@ -3413,7 +3455,7 @@ impl App {
                 self.pane = Pane::Conversation;
             }
             composer::Outcome::Sent { subject } => {
-                let fresh = self.source.mail().conversations();
+                let fresh = self.conversations();
                 self.selected = fresh
                     .iter()
                     .filter(|c| subject.is_empty() || c.title == subject)
@@ -3576,6 +3618,7 @@ impl App {
         if settings != self.settings {
             settings.save();
             self.settings = settings;
+            self.rejudge = true;
         }
         self.settings_open = open;
     }
@@ -3622,6 +3665,7 @@ impl App {
         if settings != self.settings {
             settings.save();
             self.settings = settings;
+            self.rejudge = true;
         }
         self.people_open = open;
     }
@@ -3847,6 +3891,7 @@ impl eframe::App for App {
         self.poll_reactions(&ctx);
         if !matches!(self.source, Source::Demo(_)) && self.contacts.poll(&ctx) {
             self.known = None;
+            self.rejudge = true;
         }
         let needs_account = match &self.source {
             Source::Live(store) => {
@@ -3858,7 +3903,7 @@ impl eframe::App for App {
             self.welcome(ui);
             return;
         }
-        let conversations = self.source.mail().conversations();
+        let conversations = self.conversations();
         self.update_matches(&conversations);
         self.news(&ctx);
         self.keys(&ctx, &conversations);
@@ -3979,6 +4024,7 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Account, Alert, Arrival, Conversation, Copy, Kind, Message, Person};
 
+    use std::sync::Arc;
     use std::time::Duration;
 
     use eframe::egui::{self, Modifiers};
@@ -4068,6 +4114,7 @@ mod tests {
             from: Some(Person {
                 name: None,
                 address: from.into(),
+                claimed: None,
             }),
             to: Vec::new(),
             cc: Vec::new(),
@@ -4614,6 +4661,7 @@ mod tests {
             to: vec![Person {
                 name: None,
                 address: "ana@example.com".into(),
+                claimed: None,
             }],
             subject: subject.into(),
             body: "Hi".into(),
@@ -4635,6 +4683,30 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
             app.poll_sending(&ctx);
         }
+    }
+
+    fn shown_sender(app: &mut App, address: &str) -> Option<String> {
+        app.conversations()
+            .iter()
+            .flat_map(|conversation| &conversation.messages)
+            .filter_map(|message| message.from.as_ref())
+            .find(|from| from.is(address))
+            .map(|from| from.display().to_string())
+    }
+
+    #[test]
+    fn the_window_reads_senders_by_address_until_a_name_is_accepted() {
+        let mut app = demo_app();
+        app.settings = Settings::default();
+        app.rejudge = true;
+        let address = "dana@contoso.example";
+        assert_eq!(shown_sender(&mut app, address).as_deref(), Some(address));
+        let view = app.conversations();
+        assert!(Arc::ptr_eq(&view, &app.conversations()));
+        app.settings.accept_name(address, "Dana W.");
+        assert!(Arc::ptr_eq(&view, &app.conversations()));
+        app.rejudge = true;
+        assert_eq!(shown_sender(&mut app, address).as_deref(), Some("Dana W."));
     }
 
     #[test]
