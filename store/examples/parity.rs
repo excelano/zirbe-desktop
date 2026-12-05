@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::process::Command;
 
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
@@ -50,32 +49,16 @@ fn write_tables(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn source() -> String {
-    let git = |arguments: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(env!("CARGO_MANIFEST_DIR"))
-            .args(arguments)
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-    };
-    let commit = git(&["rev-parse", "--short=12", "HEAD"])
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-        .unwrap_or_else(|| "unknown commit".into());
-    let modified = if git(&["diff", "--quiet", "HEAD"]).is_some() {
-        ""
-    } else {
-        ", modified"
-    };
-    format!(
-        "zirbe-desktop {} ({commit}{modified})",
-        env!("CARGO_PKG_VERSION")
-    )
-}
+const GENERATOR: &str = "zirbe-desktop's parity example";
 
 fn unicode_version() -> String {
     let (major, minor, patch) = unicode_security::UNICODE_VERSION;
+    let (rust_major, rust_minor, rust_patch) = char::UNICODE_VERSION;
+    assert_eq!(
+        (major, minor, patch),
+        (rust_major.into(), rust_minor.into(), rust_patch.into()),
+        "the standard library's letters and spaces follow another Unicode version than the skeletons and scripts"
+    );
     format!("{major}.{minor}.{patch}")
 }
 
@@ -88,8 +71,8 @@ fn tables() -> Vec<(&'static str, String)> {
 
 fn swift_file(name: &str, members: &[String]) -> String {
     let mut text = format!(
-        "// Author: David M. Anderson\n// Built with AI assistance (Claude, Anthropic)\n// Written by zirbe-desktop's parity example from {}; rerun it instead of editing.\n\nenum {name} {{\n",
-        source()
+        "// Author: David M. Anderson\n// Built with AI assistance (Claude, Anthropic)\n// Written by {GENERATOR} with Unicode {} data; rerun it instead of editing.\n\nenum {name} {{\n",
+        unicode_version()
     );
     text += &members.join("\n");
     text += "}\n";
@@ -144,7 +127,6 @@ fn rule_tables() -> String {
     swift_file(
         "GeneratedTables",
         &[
-            string("source", &source()),
             constant("shortestEdited", SHORTEST_EDITED),
             constant("unwrappedLevels", UNWRAPPED_LEVELS),
             string("safeLinks", SAFE_LINKS),
@@ -171,6 +153,8 @@ fn unicode_tables() -> String {
     let mut skeletons = Vec::new();
     let mut ignorable: Vec<(u32, u32, String)> = Vec::new();
     let mut scripts: Vec<(u32, u32, String)> = Vec::new();
+    let mut alphanumeric: Vec<(u32, u32, String)> = Vec::new();
+    let mut whitespace: Vec<(u32, u32, String)> = Vec::new();
     for c in (0..=0x10FFFF).filter_map(char::from_u32) {
         let code = c as u32;
         let alone = c.to_string();
@@ -185,6 +169,12 @@ fn unicode_tables() -> String {
         let set = AugmentedScriptSet::for_char(c);
         if !set.is_all() {
             extend(&mut scripts, code, script_names(set).join(" "));
+        }
+        if c.is_alphanumeric() {
+            extend(&mut alphanumeric, code, String::new());
+        }
+        if c.is_whitespace() {
+            extend(&mut whitespace, code, String::new());
         }
     }
     let ranges = |ranges: Vec<(u32, u32, String)>| {
@@ -201,6 +191,8 @@ fn unicode_tables() -> String {
             lines("skeletons", skeletons),
             lines("ignorable", ranges(ignorable)),
             lines("scripts", ranges(scripts)),
+            lines("alphanumeric", ranges(alphanumeric)),
+            lines("whitespace", ranges(whitespace)),
         ],
     )
 }
@@ -235,7 +227,7 @@ fn script_names(set: AugmentedScriptSet) -> Vec<&'static str> {
 
 fn vectors() -> String {
     let mut cases = BTreeMap::new();
-    cases.insert("source", json!(source()));
+    cases.insert("generator", json!(GENERATOR));
     cases.insert("unicode", json!(unicode_version()));
     cases.insert("target_sets", target_sets_json());
     cases.insert("hosts", hosts());
@@ -255,9 +247,25 @@ fn vectors() -> String {
     cases.insert("subjects", subjects());
     cases.insert("list_titles", list_titles());
     cases.insert("list_conversations", list_conversations());
-    let mut text = serde_json::to_string_pretty(&cases).expect("the cases are JSON");
-    text.push('\n');
-    text
+    let fields: Vec<String> = cases
+        .iter()
+        .map(|(key, value)| format!("{}: {}", compact(&json!(key)), one_case_a_line(value)))
+        .collect();
+    format!("{{\n{}\n}}\n", fields.join(",\n"))
+}
+
+fn one_case_a_line(value: &Value) -> String {
+    match value.as_array() {
+        Some(cases) => {
+            let cases: Vec<String> = cases.iter().map(compact).collect();
+            format!("[\n{}\n]", cases.join(",\n"))
+        }
+        None => compact(value),
+    }
+}
+
+fn compact(value: &Value) -> String {
+    serde_json::to_string(value).expect("the cases are JSON")
 }
 
 fn unique(items: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -2393,6 +2401,60 @@ mod tests {
         assert!(unicode.contains("enum GeneratedUnicode {"));
         assert!(unicode.contains("\n    0430 0061\n"), "Cyrillic a is a");
         assert!(unicode.contains("\n    0041 005A Latn\n"));
+    }
+
+    #[test]
+    fn the_output_names_the_generator_and_unicode_but_no_commit() {
+        let (tables, vectors) = (tables(), vectors());
+        for (_, text) in &tables {
+            assert!(text.contains("zirbe-desktop's parity example"));
+            assert!(text.contains("Unicode 18.0.0"));
+        }
+        for text in tables.iter().map(|(_, text)| text).chain([&vectors]) {
+            assert!(!text.contains("commit"));
+            assert!(!text.contains("modified"));
+            assert!(!text.contains(env!("CARGO_PKG_VERSION")));
+        }
+        let cases: Value = serde_json::from_str(&vectors).unwrap();
+        assert_eq!(cases["unicode"], "18.0.0");
+        assert_eq!(cases["generator"], "zirbe-desktop's parity example");
+    }
+
+    #[test]
+    fn the_cases_are_written_one_to_a_line_with_sorted_keys() {
+        let text = vectors();
+        let cases: Value = serde_json::from_str(&text).unwrap();
+        let hosts = cases["hosts"].as_array().unwrap();
+        let first = serde_json::to_string(&hosts[0]).unwrap();
+        assert!(text.contains(&format!("\"hosts\": [\n{first},\n")));
+        let keys: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix('"'))
+            .filter_map(|line| line.split_once('"').map(|(key, _)| key))
+            .collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+        assert!(keys.contains(&"hosts"));
+        let lines = text.lines().count();
+        let all: usize = cases
+            .as_object()
+            .unwrap()
+            .values()
+            .filter_map(Value::as_array)
+            .map(Vec::len)
+            .sum();
+        assert!(lines < all + 60, "{lines} lines for {all} cases");
+    }
+
+    #[test]
+    fn the_tables_classify_letters_and_spaces_as_rust_does() {
+        let unicode = &tables()[1].1;
+        assert!(unicode.contains("static let alphanumeric = \"\"\""));
+        assert!(unicode.contains("static let whitespace = \"\"\""));
+        assert!(unicode.contains("\n    0030 0039\n"));
+        assert!(unicode.contains("\n    0009 000D\n"));
+        assert!(unicode.contains("\n    3000 3000\n"));
     }
 
     #[test]
