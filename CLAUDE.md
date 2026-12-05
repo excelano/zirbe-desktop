@@ -25,6 +25,8 @@ saved with the account's cache, settled before every sync and applied to the
 synced view until then),
 `design.rs` (whether an HTML message was laid out as designed mail, a
 newsletter or a receipt, rather than written in a mail program),
+`broad.rs` (the free mail services and public suffixes that Known senders and Approved sites refuse to trust whole),
+`host.rs` (a host's registrable domain, public suffixes, and the readable or encoded form it is shown in),
 `search.rs` (word-start matching that ignores case and accents), `invite.rs`
 (the text/calendar reader behind invitation cards), `kinds.rs` (the kinds a message
 is, from its parts and headers, that notification rules match),

@@ -22,10 +22,18 @@ and `news@mail.example.com`. An entry typed with a leading `@` is a domain.
 An address entry in Known senders may hold a name the user accepted for that
 address. A domain entry holds no name.
 
+An entry that would trust everyone at a public suffix, such as `com`, `co.uk` or
+`github.io`, or everyone with an account at a free mail service, such as
+`gmail.com`, is refused when the user adds it; the user adds the address
+instead. An entry of that kind already stored, in Known senders or Favorites, is
+ignored when matching.
+
 ## Sites
 
 An entry in Approved sites is a site's host. A site the user adds as a full link
-is kept as that link's host.
+is kept as that link's host. An entry that is a public suffix, such as
+`github.io`, is refused when the user adds it, and one already stored is
+ignored.
 
 ## How trust is granted
 

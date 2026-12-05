@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use zirbe_store::{Alert, Kind};
+use zirbe_store::{Alert, Broad, Kind, too_broad_sender, too_broad_site};
 
 use crate::paths;
 
@@ -112,15 +112,38 @@ impl Settings {
         self.favorites.retain(|favorite| *favorite != entry);
     }
 
-    pub fn know(&mut self, entry: &str) {
+    #[allow(dead_code)]
+    pub fn is_known_entry(&self, address: &str) -> bool {
+        let narrow = |entries: Vec<&String>| -> Vec<String> {
+            entries
+                .into_iter()
+                .filter(|entry| too_broad_sender(entry).is_none())
+                .cloned()
+                .collect()
+        };
+        let known = narrow(
+            self.known_senders
+                .iter()
+                .map(|known| &known.entry)
+                .collect(),
+        );
+        let favorites = narrow(self.favorites.iter().collect());
+        matches(&known, address) || matches(&favorites, address)
+    }
+
+    pub fn know(&mut self, entry: &str) -> Result<(), Broad> {
         let entry = normalized(entry);
-        if !entry.is_empty()
-            && !entry.contains(char::is_whitespace)
-            && !self.known_senders.iter().any(|known| known.entry == entry)
-        {
+        if entry.is_empty() || entry.contains(char::is_whitespace) {
+            return Ok(());
+        }
+        if let Some(broad) = too_broad_sender(&entry) {
+            return Err(broad);
+        }
+        if !self.known_senders.iter().any(|known| known.entry == entry) {
             self.known_senders.push(KnownSender { entry, name: None });
             self.known_senders.sort_by(|a, b| a.entry.cmp(&b.entry));
         }
+        Ok(())
     }
 
     pub fn forget(&mut self, entry: &str) {
@@ -133,7 +156,9 @@ impl Settings {
         if !address.contains('@') {
             return;
         }
-        self.know(&address);
+        if self.know(&address).is_err() {
+            return;
+        }
         if let Some(known) = self
             .known_senders
             .iter_mut()
@@ -144,13 +169,17 @@ impl Settings {
         }
     }
 
-    pub fn approve(&mut self, site: &str) {
-        if let Some(host) = site_host(site)
-            && !self.approved_sites.contains(&host)
-        {
-            self.approved_sites.push(host);
-            self.approved_sites.sort();
+    pub fn approve(&mut self, site: &str) -> Result<(), Broad> {
+        if let Some(host) = site_host(site) {
+            if let Some(broad) = too_broad_site(&host) {
+                return Err(broad);
+            }
+            if !self.approved_sites.contains(&host) {
+                self.approved_sites.push(host);
+                self.approved_sites.sort();
+            }
         }
+        Ok(())
     }
 
     pub fn disapprove(&mut self, site: &str) {
@@ -270,7 +299,7 @@ fn add(entries: &mut Vec<String>, entry: &str) {
 
 #[cfg(test)]
 mod tests {
-    use zirbe_store::{Alert, Kind};
+    use zirbe_store::{Alert, Broad, Kind};
 
     use super::{HtmlOpens, KnownSender, Settings, Who};
 
@@ -426,11 +455,13 @@ mod tests {
     #[test]
     fn a_known_sender_is_kept_once_however_it_is_typed() {
         let mut settings = Settings::default();
-        settings.know("@Amazon.com");
-        settings.know(" amazon.com ");
-        settings.know("Laura@Example.com");
-        settings.know("not a sender");
-        settings.know(" laura@example.com\tbob@example.com ");
+        settings.know("@Amazon.com").unwrap();
+        settings.know(" amazon.com ").unwrap();
+        settings.know("Laura@Example.com").unwrap();
+        settings.know("not a sender").unwrap();
+        settings
+            .know(" laura@example.com\tbob@example.com ")
+            .unwrap();
         assert_eq!(
             settings.known_senders,
             [
@@ -453,7 +484,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.accept_name("Laura@Example.com", "  Laura Anderson ");
         settings.accept_name("laura@example.com", "Laura A.");
-        settings.know("amazon.com");
+        settings.know("amazon.com").unwrap();
         settings.accept_name("amazon.com", "Amazon");
         assert_eq!(
             settings.known_senders,
@@ -475,12 +506,14 @@ mod tests {
     #[test]
     fn a_site_is_kept_as_its_host() {
         let mut settings = Settings::default();
-        settings.approve("https://www.Amazon.com/gp/orders?x=1");
-        settings.approve("Example.org/path");
-        settings.approve("example.org.");
-        settings.approve("not a site");
-        settings.approve("");
-        settings.approve("https://");
+        settings
+            .approve("https://www.Amazon.com/gp/orders?x=1")
+            .unwrap();
+        settings.approve("Example.org/path").unwrap();
+        settings.approve("example.org.").unwrap();
+        settings.approve("not a site").unwrap();
+        settings.approve("").unwrap();
+        settings.approve("https://").unwrap();
         assert_eq!(settings.approved_sites, ["example.org", "www.amazon.com"]);
         settings.disapprove("WWW.amazon.com");
         assert_eq!(settings.approved_sites, ["example.org"]);
@@ -489,11 +522,11 @@ mod tests {
     #[test]
     fn a_site_typed_without_a_scheme_is_kept_as_its_plain_host() {
         let mut settings = Settings::default();
-        settings.approve("example.com:8080");
-        settings.approve("example.com?x=1");
-        settings.approve("Example.com#top");
-        settings.approve("amazon.com@evil.com");
-        settings.approve("bücher.de");
+        settings.approve("example.com:8080").unwrap();
+        settings.approve("example.com?x=1").unwrap();
+        settings.approve("Example.com#top").unwrap();
+        settings.approve("amazon.com@evil.com").unwrap();
+        settings.approve("bücher.de").unwrap();
         assert_eq!(
             settings.approved_sites,
             ["evil.com", "example.com", "xn--bcher-kva.de"]
@@ -511,10 +544,36 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_that_would_trust_everyone_is_refused() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.know("@gmail.com"), Err(Broad::FreeMail));
+        assert_eq!(settings.know("com"), Err(Broad::PublicSuffix));
+        assert!(settings.known_senders.is_empty());
+        assert_eq!(settings.approve("github.io"), Err(Broad::PublicSuffix));
+        assert!(settings.approved_sites.is_empty());
+        settings.accept_name("gmail.com", "Gmail");
+        assert!(settings.known_senders.is_empty());
+        assert_eq!(settings.know("ana@gmail.com"), Ok(()));
+        assert_eq!(settings.approve("alice.github.io"), Ok(()));
+    }
+
+    #[test]
+    fn a_stored_entry_that_is_too_broad_is_ignored() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"known_senders":[{"entry":"com"},{"entry":"gmail.com"},{"entry":"ana@gmail.com"}],"favorites":["co.uk"]}"#,
+        )
+        .unwrap();
+        assert!(!settings.is_known_entry("x@example.com"));
+        assert!(!settings.is_known_entry("x@example.co.uk"));
+        assert!(!settings.is_known_entry("bob@gmail.com"));
+        assert!(settings.is_known_entry("Ana@gmail.com"));
+    }
+
+    #[test]
     fn the_trust_lists_round_trip_and_old_files_load_without_them() {
         let mut settings = Settings::default();
         settings.accept_name("laura@example.com", "Laura Anderson");
-        settings.approve("example.org");
+        settings.approve("example.org").unwrap();
         let text = serde_json::to_string(&settings).unwrap();
         assert_eq!(serde_json::from_str::<Settings>(&text).unwrap(), settings);
         let old: Settings = serde_json::from_str(r#"{"favorites": ["family.example"]}"#).unwrap();

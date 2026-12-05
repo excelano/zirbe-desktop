@@ -3,6 +3,8 @@
 
 use eframe::egui::{self, Key, RichText, TextEdit, Ui};
 
+use zirbe_store::Broad;
+
 use crate::palette::Palette;
 use crate::settings::Settings;
 
@@ -19,6 +21,8 @@ pub struct PeopleAndSites {
     new_favorite: String,
     new_site: String,
     naming: Option<(usize, String)>,
+    sender_refusal: Option<Broad>,
+    site_refusal: Option<Broad>,
 }
 
 impl PeopleAndSites {
@@ -71,12 +75,12 @@ impl PeopleAndSites {
             settings.disapprove(&site);
         }
         if add_field(ui, &mut self.new_site, "Site, such as example.com") {
-            let before = settings.approved_sites.len();
-            settings.approve(&self.new_site);
-            if settings.approved_sites.len() > before {
+            self.site_refusal = settings.approve(&self.new_site).err();
+            if self.site_refusal.is_none() {
                 self.new_site.clear();
             }
         }
+        refusal(ui, palette, self.site_refusal);
         note(ui, palette, "Sites you trust links to.");
         section_break(ui);
         heading(ui, palette, "Blocked senders");
@@ -144,12 +148,12 @@ impl PeopleAndSites {
             self.naming = None;
         }
         if add_field(ui, &mut self.new_sender, "Address or domain") {
-            let before = settings.known_senders.len();
-            settings.know(&self.new_sender);
-            if settings.known_senders.len() > before {
+            self.sender_refusal = settings.know(&self.new_sender).err();
+            if self.sender_refusal.is_none() {
                 self.new_sender.clear();
             }
         }
+        refusal(ui, palette, self.sender_refusal);
         note(
             ui,
             palette,
@@ -168,6 +172,16 @@ fn heading(ui: &mut Ui, palette: &Palette, text: &str) {
 
 fn note(ui: &mut Ui, palette: &Palette, text: &str) {
     ui.label(RichText::new(text).size(11.0).color(palette.secondary));
+}
+
+fn refusal(ui: &mut Ui, palette: &Palette, broad: Option<Broad>) {
+    if let Some(broad) = broad {
+        ui.label(
+            RichText::new(broad.reason())
+                .size(11.0)
+                .color(palette.failure),
+        );
+    }
 }
 
 fn section_break(ui: &mut Ui) {

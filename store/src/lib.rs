@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod broad;
 mod cache;
 mod calendar;
 mod compose;
@@ -166,6 +167,7 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio::sync::mpsc;
 
+pub use broad::{Broad, FREE_MAIL, too_broad_sender, too_broad_site};
 pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
 pub use host::{is_public_suffix, registrable, shown_address, shown_host};
