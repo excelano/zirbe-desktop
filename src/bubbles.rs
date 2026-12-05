@@ -8,10 +8,13 @@ use std::time::Duration;
 use chrono::{Local, NaiveDate};
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, TextFormat,
-    Ui, UiBuilder, Vec2, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, Response, RichText, Sense,
+    TextFormat, Ui, UiBuilder, Vec2, pos2, vec2,
 };
-use zirbe_store::{Account, CardState, Conversation, Message, Method, Moment, Person};
+use zirbe_store::{
+    Account, CardState, Conversation, Message, Method, Moment, Person, Warning, registrable,
+    shown_address,
+};
 
 use crate::audio::{self, Sound};
 use crate::contacts::Faces;
@@ -21,6 +24,7 @@ use crate::media::{is_audio, is_video};
 use crate::palette::Palette;
 use crate::settings::Settings;
 use crate::system::Clock;
+use crate::trust;
 use crate::web_bubble::{self, Look, Shown, WebBubble};
 
 const GAP_FOR_A_TIME: i64 = 60 * 60;
@@ -273,21 +277,30 @@ pub fn show(
                     .map(|from| from.address.to_lowercase())
         }) && !new_day
             && !long_pause;
-        if !mine && group && !same_sender {
+        let someone_else = !trust::by_user(message, |address| me.owns(address));
+        let context = conversation.starts_with_context && index == 0;
+        let warnings: &[Warning] = if context { &[] } else { &message.warnings };
+        let notes = if someone_else {
+            notes(message)
+        } else {
+            Vec::new()
+        };
+        if someone_else && (!same_sender || !warnings.is_empty() || !notes.is_empty()) {
+            let called = match relayed(message) {
+                Some((organizer, _)) => Some(format!("{} via", organizer.display())),
+                None => message
+                    .from
+                    .as_ref()
+                    .filter(|from| group && from.name.is_some())
+                    .map(|from| from.short().to_string()),
+            };
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.add_space(EDGE + AVATAR + 8.0 + PADDING.x);
-                let name = match relayed(message) {
-                    Some((organizer, from)) => {
-                        format!("{} via {}", organizer.display(), from.address)
-                    }
-                    None => message
-                        .from
-                        .as_ref()
-                        .map_or("Unknown", |from| from.short())
-                        .to_string(),
-                };
-                ui.label(RichText::new(name).size(11.5).color(palette.secondary));
+                ui.vertical(|ui| {
+                    ui.set_max_width(widest);
+                    about_sender(ui, palette, message, warnings, &notes, called);
+                });
             });
         }
         if let Some(addressed) = addressed {
@@ -399,6 +412,94 @@ pub fn show(
     }
     ui.add_space(12.0);
     action
+}
+
+pub fn sender_line(ui: &mut Ui, palette: &Palette, from: &Person) -> Response {
+    ui.add(
+        egui::Label::new(
+            RichText::new(shown_address(&from.address))
+                .size(11.5)
+                .color(palette.secondary),
+        )
+        .selectable(true),
+    )
+}
+
+pub fn email_sender(ui: &mut Ui, palette: &Palette, message: &Message, warnings: &[Warning]) {
+    about_sender(ui, palette, message, warnings, &notes(message), None);
+}
+
+fn about_sender(
+    ui: &mut Ui,
+    palette: &Palette,
+    message: &Message,
+    warnings: &[Warning],
+    notes: &[String],
+    called: Option<String>,
+) {
+    if !warnings.is_empty() {
+        banner(ui, palette, warnings);
+        ui.add_space(4.0);
+    }
+    ui.horizontal(|ui| {
+        if let Some(called) = called {
+            ui.label(RichText::new(called).size(11.5).color(palette.secondary));
+        }
+        match &message.from {
+            Some(from) => {
+                sender_line(ui, palette, from);
+            }
+            None => {
+                ui.label(RichText::new("Unknown").size(11.5).color(palette.secondary));
+            }
+        }
+    });
+    for note in notes {
+        ui.label(RichText::new(note).size(11.5).color(palette.secondary));
+    }
+}
+
+fn banner(ui: &mut Ui, palette: &Palette, warnings: &[Warning]) {
+    egui::Frame::new()
+        .fill(palette.failure.gamma_multiply(0.12))
+        .stroke(egui::Stroke::new(1.0, palette.failure))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            for warning in warnings {
+                ui.label(
+                    RichText::new(warning.text())
+                        .size(12.5)
+                        .color(palette.failure),
+                );
+            }
+        });
+}
+
+fn domain_of(address: &str) -> String {
+    let host = address
+        .rsplit_once('@')
+        .map_or(address, |(_, host)| host)
+        .trim();
+    registrable(host).unwrap_or_else(|| host.to_lowercase())
+}
+
+fn notes(message: &Message) -> Vec<String> {
+    let sender = message.from.as_ref().map(|from| domain_of(&from.address));
+    let elsewhere: Vec<String> = message
+        .reply_to
+        .iter()
+        .filter(|person| Some(domain_of(&person.address)) != sender)
+        .map(|person| shown_address(&person.address))
+        .collect();
+    let mut notes = Vec::new();
+    if !elsewhere.is_empty() {
+        notes.push(format!("Replies go to {}", elsewhere.join(", ")));
+    }
+    if message.first_from {
+        notes.push("First message from this address".to_string());
+    }
+    notes
 }
 
 fn people_of(message: &Message, me: &Account) -> BTreeSet<String> {
@@ -1355,9 +1456,9 @@ fn bubble(
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use zirbe_store::{Invite, Message};
+    use zirbe_store::{Invite, Message, Person};
 
-    use super::folds_more;
+    use super::{folds_more, notes};
 
     fn invitation(text: &str) -> Message {
         Message {
@@ -1394,6 +1495,45 @@ mod tests {
             first_from: false,
             kinds: Vec::new(),
         }
+    }
+
+    fn person(address: &str) -> Person {
+        Person {
+            name: None,
+            address: address.into(),
+            claimed: None,
+        }
+    }
+
+    fn replying_to(address: &str) -> Message {
+        Message {
+            from: Some(person("ana@mail.example.com")),
+            reply_to: vec![person(address)],
+            ..invitation("Hello")
+        }
+    }
+
+    #[test]
+    fn replies_to_another_domain_are_noted_with_the_address_shown() {
+        assert_eq!(
+            notes(&replying_to("desk@xn--bcher-kva.example")),
+            vec!["Replies go to desk@bücher.example"]
+        );
+    }
+
+    #[test]
+    fn replies_within_the_sender_s_domain_are_not_noted() {
+        assert!(notes(&replying_to("desk@example.com")).is_empty());
+        assert!(notes(&replying_to("Desk@Mail.Example.com")).is_empty());
+    }
+
+    #[test]
+    fn a_first_message_from_an_address_is_noted() {
+        let first = Message {
+            first_from: true,
+            ..replying_to("desk@example.com")
+        };
+        assert_eq!(notes(&first), vec!["First message from this address"]);
     }
 
     #[test]

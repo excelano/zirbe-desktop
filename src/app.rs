@@ -2672,6 +2672,7 @@ impl App {
     /// it.
     fn reading_view(&mut self, ui: &mut Ui, conversation: &Conversation, beside: bool) {
         let palette = self.palette;
+        let account = self.account(&conversation.account);
         let Some(reading) = &mut self.reading else {
             return;
         };
@@ -2750,6 +2751,23 @@ impl App {
                         }
                     });
                 });
+                let judged = conversation
+                    .own_messages()
+                    .iter()
+                    .find(|message| bubbles::key_of(message) == bubbles::key_of(&reading.message));
+                let message = judged.unwrap_or(&reading.message);
+                if !account
+                    .as_ref()
+                    .is_some_and(|account| trust::by_user(message, |address| account.owns(address)))
+                {
+                    ui.add_space(6.0);
+                    bubbles::email_sender(
+                        ui,
+                        &palette,
+                        message,
+                        judged.map_or(&[], |message| &message.warnings),
+                    );
+                }
                 let files = reading.message.shown_attachments();
                 if !files.is_empty() {
                     ui.add_space(4.0);

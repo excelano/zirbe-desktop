@@ -43,6 +43,12 @@ composer suggestions, and invitation cards. Search finds a sender by the name it
 claims as well as by the name shown and its address. Recipients of a reply are
 written with the names shown, never the names claimed.
 
+The reading pane shows the full address of every message from someone else
+above the message, in one-to-one conversations and in Email View too, without
+hovering. Below the address, two facts are noted without alarm: where replies
+go, when the message's Reply-To is at another registrable domain than the
+sender's, and that it is the first message from that address Zirbe holds.
+
 ## Sender warnings
 
 A message from the user is mail the user really sent: it is from one of the
@@ -69,8 +75,9 @@ with, the domain of a known sender, a favorite, an address in the address book,
 one of the account's own addresses or a brand. A domain whose name mixes
 alphabets is warned on its own.
 
-Warnings follow the lists and the address book at once, without waiting for a
-sync. Adding a sender to Known senders overrules every warning about its
+A warning is shown as a banner above its message in the reading pane, and as a
+mark before its conversation's title in the list. Warnings follow the lists and
+the address book at once, without waiting for a sync. Adding a sender to Known senders overrules every warning about its
 messages. Someone the user has written to is any address on To or Cc of a
 message from the user that Zirbe holds; it only keeps the fake reply warning
 away, and grants no name, no trust and no place in the Known view.

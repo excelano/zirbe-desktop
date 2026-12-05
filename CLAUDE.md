@@ -64,7 +64,8 @@ with NOOP before it is used again and closed after three idle minutes; a
 download that finds it busy opens its own and closes it after. A sent message's raw text stays
 in the cache until its copy is seen in the Sent folder, and every sync retries
 saving it there. The app crate is the window: `app.rs` lays it out, `list.rs` draws the
-conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages and their attachment chips,
+conversation rows, `filter.rs` the list's filter, `bubbles.rs` the messages,
+the address each came from with its warnings, and their attachment chips,
 `web_bubble.rs` the newest HTML message drawn inside its bubble,
 `files.rs` opening, saving, picking and dropping files, `composer.rs` the
 new-conversation, forward and draft pane, `people.rs` recipient suggestions

@@ -98,15 +98,17 @@ fn key(address: &str) -> String {
     address.trim().to_lowercase()
 }
 
+pub fn by_user(message: &Message, own: impl Fn(&str) -> bool) -> bool {
+    message.in_sent && message.from.as_ref().is_some_and(|from| own(&from.address))
+}
+
 pub fn judge(
     conversations: &[Conversation],
     trust: &Trust,
     accounts: &[Account],
 ) -> Vec<Conversation> {
     let own = |address: &str| accounts.iter().any(|account| account.owns(address));
-    let mine = |message: &Message| {
-        message.in_sent && message.from.as_ref().is_some_and(|from| own(&from.address))
-    };
+    let mine = |message: &Message| by_user(message, own);
     let known = |address: &str| trust.knows(address);
     let written_to = written_to(conversations, &mine);
     let targets = trust.targets(accounts);

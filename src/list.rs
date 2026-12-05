@@ -67,6 +67,18 @@ pub fn title(conversation: &Conversation) -> String {
     }
 }
 
+pub fn row_title(conversation: &Conversation) -> String {
+    let warned = conversation
+        .own_messages()
+        .iter()
+        .any(|message| !message.warnings.is_empty());
+    if warned {
+        format!("⚠ {}", title(conversation))
+    } else {
+        title(conversation)
+    }
+}
+
 pub fn members(conversation: &Conversation) -> String {
     match conversation.members.as_slice() {
         [] => "Only you".into(),
@@ -229,7 +241,7 @@ pub fn row(
             .galley(pos2(left, rect.top() + top), galley, color);
     };
     line(
-        title(conversation),
+        row_title(conversation),
         14.5,
         palette.text,
         10.0,
@@ -285,9 +297,9 @@ pub fn row(
 
 #[cfg(test)]
 mod tests {
-    use super::{Account, Key, moves, page, snippet, step};
+    use super::{Account, Key, moves, page, row_title, snippet, step};
     use chrono::Utc;
-    use zirbe_store::{Alert, Attendee, Conversation, Invite, Message, Method, Person};
+    use zirbe_store::{Alert, Attendee, Conversation, Invite, Message, Method, Person, Warning};
 
     fn person(address: &str) -> Person {
         Person {
@@ -334,24 +346,28 @@ mod tests {
         }
     }
 
+    fn conversation(messages: Vec<Message>) -> Conversation {
+        Conversation {
+            key: "k".into(),
+            account: "me@example.com".into(),
+            title: "Lunch".into(),
+            list: None,
+            members: Vec::new(),
+            messages,
+            starts_with_context: false,
+            unread: 0,
+            in_inbox: true,
+            flagged: false,
+            pinned: false,
+            alert: Alert::Default,
+            known: false,
+            copies: Vec::new(),
+        }
+    }
+
     fn preview(message: Message) -> String {
         snippet(
-            &Conversation {
-                key: "k".into(),
-                account: "me@example.com".into(),
-                title: "Lunch".into(),
-                list: None,
-                members: Vec::new(),
-                messages: vec![message],
-                starts_with_context: false,
-                unread: 0,
-                in_inbox: true,
-                flagged: false,
-                pinned: false,
-                alert: Alert::Default,
-                known: false,
-                copies: Vec::new(),
-            },
+            &conversation(vec![message]),
             Some(&Account {
                 address: "me@example.com".into(),
                 aliases: vec!["sam@example.org".into()],
@@ -372,6 +388,28 @@ mod tests {
             }],
             ..Invite::default()
         }
+    }
+
+    fn warned(warnings: Vec<Warning>) -> Message {
+        Message {
+            warnings,
+            ..meeting_message("ana@example.com", Invite::default())
+        }
+    }
+
+    #[test]
+    fn a_warned_conversation_s_row_starts_with_the_mark() {
+        let fake = conversation(vec![warned(vec![Warning::FakeReply])]);
+        assert_eq!(row_title(&fake), "⚠ Lunch");
+        let plain = conversation(vec![warned(Vec::new())]);
+        assert_eq!(row_title(&plain), "Lunch");
+    }
+
+    #[test]
+    fn a_warning_on_the_context_message_marks_no_row() {
+        let mut reply = conversation(vec![warned(vec![Warning::FakeReply]), warned(Vec::new())]);
+        reply.starts_with_context = true;
+        assert_eq!(row_title(&reply), "Lunch");
     }
 
     #[test]
