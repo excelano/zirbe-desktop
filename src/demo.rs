@@ -1020,8 +1020,10 @@ fn links() -> String {
          <p>Our winter trail friends at <a href=\"https://fernweh.example/winter\">Fernweh Outfitters</a> \
          have a route guide, and our own seed list is at \
          <a href=\"https://lindenmoor-offers.example/spring\">the spring offers page</a>.</p>\
-         <p>Questions about an order? Write to \
-         <a href=\"https://claims-desk.example/refund\">orders@lindenmoor.example</a>.</p>\
+         <p>Questions about an order? See \
+         <a href=\"https://claims-desk.example/refund\">lindenmoor.example/orders</a>.</p>\
+         <p>Last year's planting calendar is still \
+         <a href=\"https://allotment-notes.example/wp-content/uploads/calendar.html\">on the old club site</a>.</p>\
          <p>Tell us what you grow in \
          <a href=\"https://docs.google.com/forms/d/e/demo/viewform\">our short survey</a>.</p>\
          <a href=\"https://pay-portal.example/q\"><img src=\"data:image/png;base64,{BUTTON_PNG}\" width=\"96\" height=\"28\"></a>\
@@ -1181,7 +1183,12 @@ mod tests {
         assert!(html.contains("href=\"https://lindenmoor-offers.example/spring\""));
         assert!(
             html.contains(
-                "href=\"https://claims-desk.example/refund\">orders@lindenmoor.example</a>"
+                "href=\"https://claims-desk.example/refund\">lindenmoor.example/orders</a>"
+            )
+        );
+        assert!(
+            html.contains(
+                "href=\"https://allotment-notes.example/wp-content/uploads/calendar.html\""
             )
         );
         assert!(html.contains("href=\"https://docs.google.com/forms/d/e/demo/viewform\""));

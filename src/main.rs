@@ -18,6 +18,7 @@ mod filter;
 mod held;
 mod instance;
 mod link;
+mod link_panel;
 mod list;
 mod media;
 mod notify;

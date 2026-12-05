@@ -257,6 +257,20 @@ that customer's subdomain. It is not offered for a numeric address, a host
 where anyone can publish, a click-tracking service, a domain the rules refuse as
 too broad, or a link with any warning.
 
+Clicking a link in a message drawn as HTML opens it at once when its site is
+approved and it has no warning. Any other link, and every web link Zirbe offers
+outside a message's page (a meeting's join link, a list's unsubscribe page),
+opens the link panel first, and nothing opens until the user chooses. The panel
+shows the sender's address and the message's sender warnings; the host the link
+leads to, its registrable domain larger than the rest; the full address, cut to
+300 characters; when the link's text named the site it opens, the host the
+message linked to instead; that the host is a click-tracking service, or one
+where anyone can publish, when it is; and each link warning. It offers Approve
+Site and Open when approving the site is offered, Open Once, Open Without
+Tracking when the address holds tracking parameters, Copy Address and Cancel.
+When a link warning applies, Open Once reads Open Anyway, and it and Open
+Without Tracking stand apart after Cancel, which holds the keyboard focus.
+
 ## How trust is granted
 
 Trust is granted only by the user's deliberate acts: adding a known sender,

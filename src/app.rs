@@ -13,9 +13,9 @@ use eframe::egui::{
     ScrollArea, TextEdit, Ui, UiBuilder, pos2,
 };
 use zirbe_store::{
-    Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind,
+    Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind, Link,
     MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Sites, Status, Store,
-    address_domain, shown_address, too_broad_sender,
+    Warning, address_domain, judge, shown_address, too_broad_sender,
 };
 
 use crate::audio::{self, Audio};
@@ -29,6 +29,7 @@ use crate::filter::{self, Filter, View};
 use crate::held::Held;
 use crate::instance::Instance;
 use crate::link;
+use crate::link_panel;
 use crate::list;
 use crate::media;
 use crate::notify::Notifier;
@@ -321,6 +322,14 @@ fn view_choice(ui: &mut Ui, view: View, unread: usize, searching: bool) -> Optio
     chosen
 }
 
+fn judged_message<'a>(conversation: &'a Conversation, message: &'a Message) -> &'a Message {
+    conversation
+        .messages
+        .iter()
+        .find(|judged| bubbles::key_of(judged) == bubbles::key_of(message))
+        .unwrap_or(message)
+}
+
 fn ask(ctx: &egui::Context, title: &str, text: &str, yes: &str) -> Option<bool> {
     let mut answer = None;
     egui::Window::new(title)
@@ -361,6 +370,11 @@ struct AudioLoad {
     key: String,
     name: String,
     reply: Reply<Vec<u8>>,
+}
+
+struct LinkPanel {
+    link: Link,
+    sender: Option<(String, Vec<Warning>)>,
 }
 
 struct Judged {
@@ -415,7 +429,8 @@ pub struct App {
     aliases: HashMap<String, String>,
     reauth: HashMap<String, (String, Option<Reply>, Option<String>)>,
     confirm_block: Option<(String, Person)>,
-    confirm_link: Option<link::Check>,
+    link_panel: Option<LinkPanel>,
+    opener: Box<dyn FnMut(&str)>,
     unsubscribing: Option<Unsubscribing>,
     thumbs: HashMap<String, bubbles::Thumb>,
     thumb_loads: Vec<(String, Option<String>, Reply<Vec<u8>>)>,
@@ -489,7 +504,10 @@ impl App {
             aliases: HashMap::new(),
             reauth: HashMap::new(),
             confirm_block: None,
-            confirm_link: None,
+            link_panel: None,
+            opener: Box::new(|address| {
+                let _ = open::that_detached(address);
+            }),
             unsubscribing: None,
             thumbs: HashMap::new(),
             thumb_loads: Vec::new(),
@@ -630,12 +648,12 @@ impl App {
             self.leave_composer();
         }
         if self.reading.is_some()
-            && self.confirm_link.is_none()
+            && self.link_panel.is_none()
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.reading = None;
         }
-        if self.confirm_link.is_none()
+        if self.link_panel.is_none()
             && self.web.as_ref().is_some_and(|web| web.borrow().maximized)
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
             && let Some(web) = &self.web
@@ -1807,7 +1825,7 @@ impl App {
             || self.people_open
             || self.confirm_delete.is_some()
             || self.confirm_block.is_some()
-            || self.confirm_link.is_some()
+            || self.link_panel.is_some()
             || matches!(self.unsubscribing, Some(Unsubscribing::Asking { .. }))
             || self.confirm_empty.is_some()
             || self.confirm_sweep.is_some()
@@ -1944,38 +1962,62 @@ impl App {
     }
 
     fn marks_for(&self, conversation: &Conversation, message: &Message, trust: &Trust) -> Marks {
-        let judged = conversation
-            .messages
-            .iter()
-            .find(|judged| bubbles::key_of(judged) == bubbles::key_of(message))
-            .unwrap_or(message);
         Marks {
-            sites: Sites {
-                approved: self
-                    .settings
-                    .approved_entries()
-                    .map(str::to_string)
-                    .collect(),
-                vouched: trust::vouched(judged, trust),
-            },
+            sites: self.sites(Some(judged_message(conversation, message)), trust),
             as_addresses: self.settings.links_as_addresses,
         }
     }
 
-    fn follow(&mut self, href: &str, text: &str, always_ask: bool) {
+    fn sites(&self, judged: Option<&Message>, trust: &Trust) -> Sites {
+        Sites {
+            approved: self
+                .settings
+                .approved_entries()
+                .map(str::to_string)
+                .collect(),
+            vouched: judged.and_then(|message| trust::vouched(message, trust)),
+        }
+    }
+
+    fn follow(&mut self, href: &str, text: &str, from: Option<&Message>) {
         if href.trim().to_ascii_lowercase().starts_with("mailto:") {
-            let _ = open::that_detached(href.trim());
+            (self.opener)(href.trim());
             return;
         }
-        match link::check(href, text) {
-            Some(checked) if always_ask || !checked.warnings.is_empty() => {
-                self.confirm_link = Some(checked);
-            }
-            Some(checked) => {
-                let _ = open::that_detached(&checked.address);
-            }
-            None => {}
+        let trust = self.trust();
+        let sites = self.sites(from, &trust);
+        let sender = from.and_then(|message| message.from.as_ref());
+        let claimed = sender.and_then(|person| person.claimed.as_deref());
+        let Some(link) = judge(href, text, &sites, claimed, trust.targets()) else {
+            return;
+        };
+        if from.is_some() && link.approved && link.warnings.is_empty() {
+            (self.opener)(&link.address);
+            return;
         }
+        self.link_panel = Some(LinkPanel {
+            link,
+            sender: from.and_then(|message| {
+                let person = message.from.as_ref()?;
+                Some((person.address.clone(), message.warnings.clone()))
+            }),
+        });
+    }
+
+    fn link_act(&mut self, act: link_panel::Act, ctx: &egui::Context) {
+        match act {
+            link_panel::Act::ApproveAndOpen(site, address) => {
+                if self.settings.approve(&site).is_ok() {
+                    self.settings.save();
+                    self.rejudge = true;
+                }
+                (self.opener)(&address);
+            }
+            link_panel::Act::Open(address) => (self.opener)(&address),
+            link_panel::Act::Copy(address) => ctx.copy_text(address),
+            link_panel::Act::Cancel => {}
+        }
+        self.link_panel = None;
     }
 
     fn unsubscribe_step(&mut self, ctx: &egui::Context) {
@@ -2023,7 +2065,7 @@ impl App {
                         })
                     } else {
                         match on_web {
-                            Some(address) => self.follow(address, "", true),
+                            Some(address) => self.follow(address, "", None),
                             None => {
                                 self.failures.insert(
                                     conversation,
@@ -2087,12 +2129,11 @@ impl App {
     }
 
     fn link_window(&mut self, ctx: &egui::Context) {
-        let Some(checked) = &self.confirm_link else {
+        let Some(panel) = &self.link_panel else {
             return;
         };
         let palette = self.palette;
-        let mut open = None;
-        let mut close = false;
+        let mut act = None;
         egui::Window::new("Open Link")
             .collapsible(false)
             .resizable(false)
@@ -2100,45 +2141,17 @@ impl App {
             .max_width(460.0)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.label(RichText::new(&checked.host).size(17.0).strong());
-                for warning in &checked.warnings {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(format!("⚠ {warning}")).color(palette.failure));
-                }
-                ui.add_space(6.0);
-                let shown: String = checked.address.chars().take(300).collect();
-                ui.label(RichText::new(shown).size(12.0).color(palette.secondary));
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Open").clicked() {
-                        open = Some(checked.address.clone());
-                    }
-                    if let Some(cleaned) = &checked.cleaned
-                        && ui
-                            .button("Open Without Tracking")
-                            .on_hover_text(cleaned)
-                            .clicked()
-                    {
-                        open = Some(cleaned.clone());
-                    }
-                    if ui.button("Copy Address").clicked() {
-                        ui.ctx().copy_text(checked.address.clone());
-                        close = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        close = true;
-                    }
-                });
+                let sender = panel
+                    .sender
+                    .as_ref()
+                    .map(|(address, warnings)| (address.as_str(), warnings.as_slice()));
+                act = link_panel::show(ui, &panel.link, sender, &palette);
             });
         if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
-            close = true;
+            act = act.or(Some(link_panel::Act::Cancel));
         }
-        if let Some(address) = open {
-            let _ = open::that_detached(&address);
-            close = true;
-        }
-        if close {
-            self.confirm_link = None;
+        if let Some(act) = act {
+            self.link_act(act, ctx);
         }
     }
 
@@ -2829,7 +2842,7 @@ impl App {
                                 at: std::time::Instant::now(),
                             });
                         }
-                        Choice::Join(address) => self.follow(&address, "", false),
+                        Choice::Join(address) => self.follow(&address, "", None),
                         Choice::Sender(act) => self.act_on_sender(act),
                         Choice::OpenInCalendar => {
                             if let Some(invite) = &message.invite {
@@ -3062,6 +3075,7 @@ impl App {
             && !reading.message.seen
             && matches!(&reading.shown, Shown::Ready { page, .. } if page.ready()))
         .then(|| reading.message.clone());
+        let clicked = clicked.map(|clicked| (clicked, reading.message.clone()));
         if let Some(choice) = choice {
             let message = reading.message.clone();
             let account = reading.account.clone();
@@ -3071,8 +3085,9 @@ impl App {
         if let Some(message) = read {
             self.mark_seen(conversation, vec![message]);
         }
-        if let Some(clicked) = clicked {
-            self.follow(&clicked.href, &clicked.text, true);
+        if let Some((clicked, message)) = clicked {
+            let from = judged_message(conversation, &message);
+            self.follow(&clicked.href, &clicked.text, Some(from));
         }
         if let Some(act) = act {
             self.act_on_sender(act);
@@ -3201,7 +3216,11 @@ impl App {
                 };
                 self.attachment(&key, &account, &message, choice);
             }
-            web_bubble::Event::Link(link) => self.follow(&link.href, &link.text, true),
+            web_bubble::Event::Link(link) => {
+                let message = web.borrow().message.clone();
+                let from = judged_message(conversation, &message);
+                self.follow(&link.href, &link.text, Some(from));
+            }
             web_bubble::Event::Read => {
                 let message = web.borrow().message.clone();
                 self.mark_seen(conversation, vec![message]);
@@ -4291,7 +4310,9 @@ fn alert_for(conversations: &[Conversation], arrival: &Arrival) -> Alert {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use zirbe_store::{Account, Alert, Arrival, Conversation, Copy, Kind, Message, Person};
+    use zirbe_store::{
+        Account, Alert, Arrival, Conversation, Copy, Kind, Message, Person, Warning,
+    };
 
     use std::collections::BTreeSet;
     use std::sync::Arc;
@@ -4308,6 +4329,7 @@ mod tests {
     use crate::demo::Demo;
     use crate::filter::View;
     use crate::held::Held;
+    use crate::link_panel::Act;
     use crate::page::{Marks, Page};
     use crate::palette;
     use crate::settings::{HtmlOpens, Settings, Who};
@@ -4315,6 +4337,7 @@ mod tests {
     use crate::trust::Trust;
     use crate::web_bubble::{Shown, WebBubble};
     use std::cell::RefCell;
+    use std::rc::Rc;
 
     fn conversation(message_id: &str, alert: Alert) -> Conversation {
         Conversation {
@@ -4962,6 +4985,105 @@ mod tests {
         let web = app.web.as_ref().expect("a web bubble").borrow();
         assert_eq!(web.images, !before);
         assert!(web.maximized);
+    }
+
+    fn recording(app: &mut App) -> Rc<RefCell<Vec<String>>> {
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&opened);
+        app.opener = Box::new(move |address| log.borrow_mut().push(address.to_string()));
+        opened
+    }
+
+    #[test]
+    fn an_approved_link_opens_without_the_panel() {
+        let mut app = demo_app();
+        let opened = recording(&mut app);
+        app.settings.approve("example.org").unwrap();
+        let message = unread("ana@vendor.example", &[]);
+        app.follow("https://www.example.org/a", "Read more", Some(&message));
+        assert!(app.link_panel.is_none());
+        assert_eq!(*opened.borrow(), ["https://www.example.org/a"]);
+    }
+
+    #[test]
+    fn an_unapproved_link_opens_the_panel() {
+        let mut app = demo_app();
+        let opened = recording(&mut app);
+        app.settings.approve("example.org").unwrap();
+        let message = unread("ana@vendor.example", &[]);
+        let panel_host = |app: &App| app.link_panel.as_ref().map(|panel| panel.link.host.clone());
+        app.follow("https://garden.example/a", "", Some(&message));
+        assert_eq!(panel_host(&app).as_deref(), Some("garden.example"));
+        app.link_panel = None;
+        app.follow("https://www.example.org/wp-admin/x", "", Some(&message));
+        assert_eq!(panel_host(&app).as_deref(), Some("www.example.org"));
+        app.link_panel = None;
+        app.follow("https://www.example.org/a", "", None);
+        assert_eq!(panel_host(&app).as_deref(), Some("www.example.org"));
+        assert!(opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_panel_names_the_sender_and_its_warnings() {
+        let mut app = demo_app();
+        recording(&mut app);
+        let mut message = unread("ana@vendor.example", &[]);
+        message.warnings = vec![Warning::FakeReply];
+        app.follow("https://garden.example/a", "", Some(&message));
+        let panel = app.link_panel.as_ref().expect("the panel");
+        assert_eq!(
+            panel.sender,
+            Some(("ana@vendor.example".to_string(), vec![Warning::FakeReply]))
+        );
+    }
+
+    #[test]
+    fn approving_a_site_redraws_the_open_page() {
+        let mut app = demo_app();
+        let opened = recording(&mut app);
+        app.settings.html_opens = HtmlOpens::Bubble;
+        let conversation = app
+            .conversations()
+            .iter()
+            .find(|conversation| conversation.title == "Spring offers at Lindenmoor")
+            .cloned()
+            .expect("the links sample");
+        app.selected = Some(conversation.key.clone());
+        let ctx = egui::Context::default();
+        pane_frame(&mut app, &ctx);
+        let host = "lindenmoor-offers.example";
+        let approves = |app: &App| {
+            app.web
+                .as_ref()
+                .expect("a web bubble")
+                .borrow()
+                .marks
+                .sites
+                .approves(host)
+        };
+        assert!(!approves(&app));
+        let message = app
+            .web
+            .as_ref()
+            .expect("a web bubble")
+            .borrow()
+            .message
+            .clone();
+        app.follow(
+            "https://lindenmoor-offers.example/spring",
+            "the spring offers page",
+            Some(&message),
+        );
+        let link = app.link_panel.as_ref().expect("the panel").link.clone();
+        let site = link.approve.clone().expect("an approvable site");
+        app.link_act(Act::ApproveAndOpen(site, link.address.clone()), &ctx);
+        assert!(app.link_panel.is_none());
+        assert_eq!(
+            *opened.borrow(),
+            ["https://lindenmoor-offers.example/spring"]
+        );
+        pane_frame(&mut app, &ctx);
+        assert!(approves(&app));
     }
 
     fn demo_app() -> App {

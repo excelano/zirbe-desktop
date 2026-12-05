@@ -92,8 +92,10 @@ attachments are audio or video and a video's first frame through ffmpeg,
 `voice.rs` recording a voice message and preparing it to send, `transcribe.rs`
 running whisper-cli under the calling contract in
 excelano/whisper.cpp-model-small's README, `demo.rs` the sample conversations
-behind `--demo`, `link.rs` what a link's dialog shows before it opens (its real
-host, warnings, an address without tracking), and `page.rs` the Email View:
+behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,
+`link_panel.rs` the panel a link to a site the user has not approved opens (its
+true host, the facts and warnings about it, Approve Site and the ways to open
+it), and `page.rs` the Email View:
 Blitz (`blitz-html`, pinned to an exact beta) lays out and paints a message's
 HTML on its own thread into tiles the reading pane draws, after marking each
 link to a site the user has not approved, and its `NetProvider` is the only
