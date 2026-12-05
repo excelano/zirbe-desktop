@@ -61,7 +61,7 @@ impl PeopleAndSites {
         let mut disapproved = None;
         for site in &settings.approved_sites {
             ui.horizontal(|ui| {
-                ui.label(site);
+                ui.label(zirbe_store::shown_host(site));
                 if remove_button(ui, "Remove from Approved sites") {
                     disapproved = Some(site.clone());
                 }

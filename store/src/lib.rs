@@ -11,6 +11,7 @@ mod content;
 mod design;
 mod email;
 mod folders;
+mod host;
 mod imap;
 mod invite;
 mod kinds;
@@ -167,6 +168,7 @@ use tokio::sync::mpsc;
 
 pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
+pub use host::{is_public_suffix, registrable, shown_address, shown_host};
 pub use kinds::{Kind, is_audio, is_video};
 pub use model::{
     Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,
