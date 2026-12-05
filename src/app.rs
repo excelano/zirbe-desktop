@@ -14,7 +14,7 @@ use eframe::egui::{
 };
 use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind,
-    MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store,
+    MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Sites, Status, Store,
     address_domain, shown_address, too_broad_sender,
 };
 
@@ -32,7 +32,7 @@ use crate::link;
 use crate::list;
 use crate::media;
 use crate::notify::Notifier;
-use crate::page::Page;
+use crate::page::Marks;
 use crate::palette::{self, Palette};
 use crate::people;
 use crate::people_and_sites::{Blocked, PeopleAndSites};
@@ -175,6 +175,7 @@ struct Reading {
     account: String,
     message: Message,
     images: bool,
+    marks: Marks,
     shown: Shown,
 }
 
@@ -1942,6 +1943,25 @@ impl App {
         self.source.mail().mark_read(&part);
     }
 
+    fn marks_for(&self, conversation: &Conversation, message: &Message, trust: &Trust) -> Marks {
+        let judged = conversation
+            .messages
+            .iter()
+            .find(|judged| bubbles::key_of(judged) == bubbles::key_of(message))
+            .unwrap_or(message);
+        Marks {
+            sites: Sites {
+                approved: self
+                    .settings
+                    .approved_entries()
+                    .map(str::to_string)
+                    .collect(),
+                vouched: trust::vouched(judged, trust),
+            },
+            as_addresses: self.settings.links_as_addresses,
+        }
+    }
+
     fn follow(&mut self, href: &str, text: &str, always_ask: bool) {
         if href.trim().to_ascii_lowercase().starts_with("mailto:") {
             let _ = open::that_detached(href.trim());
@@ -2646,7 +2666,10 @@ impl App {
         }
         self.place_web_bubble(&conversation);
         if let Some(web) = &self.web {
-            web.borrow_mut().poll(ui.ctx());
+            let marks = self.marks_for(&conversation, &web.borrow().message, &trust);
+            let mut web = web.borrow_mut();
+            web.mark(marks, ui.ctx());
+            web.poll(ui.ctx());
         }
         let beside = self.reading.is_some() && ui.available_width() >= WEB_VIEW_BESIDE;
         if beside {
@@ -2883,20 +2906,23 @@ impl App {
         let palette = self.palette;
         let account = self.account(&conversation.account);
         let sender_trust = self.trust();
+        let Some(marks) = self
+            .reading
+            .as_ref()
+            .map(|reading| self.marks_for(conversation, &reading.message, &sender_trust))
+        else {
+            return;
+        };
         let Some(reading) = &mut self.reading else {
             return;
         };
-        if let Shown::Loading(reply) = &reading.shown
-            && let Some(result) = arrived(reply, ui.ctx())
-        {
-            reading.shown = match result {
-                Ok(html) => Shown::Ready {
-                    page: Box::new(Page::new(html.clone(), reading.images, ui.ctx().clone())),
-                    html,
-                },
-                Err(error) => Shown::Failed(error),
-            };
+        if marks != reading.marks {
+            reading.marks = marks;
+            reading
+                .shown
+                .redraw(reading.images, &reading.marks, ui.ctx());
         }
+        reading.shown.poll(reading.images, &reading.marks, ui.ctx());
         let mut close = false;
         let mut toggle = false;
         let mut clicked = None;
@@ -3028,9 +3054,9 @@ impl App {
         }
         if toggle {
             reading.images = !reading.images;
-            if let Shown::Ready { html, page } = &mut reading.shown {
-                **page = Page::new(html.clone(), reading.images, ui.ctx().clone());
-            }
+            reading
+                .shown
+                .redraw(reading.images, &reading.marks, ui.ctx());
         }
         let focused = ui
             .ctx()
@@ -3193,6 +3219,7 @@ impl App {
             shown: Shown::Loading(self.source.mail().email(&conversation.account, &message)),
             message,
             images,
+            marks: Marks::default(),
         });
     }
 
@@ -3725,6 +3752,8 @@ impl App {
                             }
                         });
                         ui.checkbox(&mut settings.load_images, "Load remote images");
+                        ui.checkbox(&mut settings.links_as_addresses, "Show links as their addresses")
+                            .on_hover_text("Write each link in an email as the site and path it goes to, in place of the sender's words");
                         if !settings.load_images && !settings.trusted_images.is_empty() {
                             ui.label(
                                 RichText::new("Images always load from:")
@@ -4282,7 +4311,7 @@ mod tests {
     use crate::demo::Demo;
     use crate::filter::View;
     use crate::held::Held;
-    use crate::page::Page;
+    use crate::page::{Marks, Page};
     use crate::palette;
     use crate::settings::{HtmlOpens, Settings, Who};
     use crate::system::Clock;
@@ -5210,9 +5239,15 @@ mod tests {
             account: conversation.account.clone(),
             message,
             images: false,
+            marks: Marks::default(),
             shown: Shown::Ready {
                 html: "<p>Hello</p>".into(),
-                page: Box::new(Page::new("<p>Hello</p>".into(), false, ctx.clone())),
+                page: Box::new(Page::new(
+                    "<p>Hello</p>".into(),
+                    false,
+                    Marks::default(),
+                    ctx.clone(),
+                )),
             },
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

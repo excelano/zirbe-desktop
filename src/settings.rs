@@ -60,6 +60,7 @@ pub struct Settings {
     #[serde(alias = "open_html", deserialize_with = "html_opens")]
     pub html_opens: HtmlOpens,
     pub load_images: bool,
+    pub links_as_addresses: bool,
     pub notify: bool,
     #[serde(deserialize_with = "known_kinds")]
     pub notify_kinds: BTreeMap<Kind, Who>,
@@ -79,6 +80,7 @@ impl Default for Settings {
         Settings {
             html_opens: HtmlOpens::Bubble,
             load_images: false,
+            links_as_addresses: false,
             notify: true,
             notify_kinds: BTreeMap::new(),
             favorites: Vec::new(),
@@ -363,6 +365,22 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(settings.html_opens, HtmlOpens::Bubble);
         assert_eq!(Settings::default().html_opens, HtmlOpens::Bubble);
+    }
+
+    #[test]
+    fn links_show_as_the_sender_wrote_them_until_chosen_otherwise() {
+        let settings: Settings = serde_json::from_str(r#"{"load_images":true}"#).unwrap();
+        assert!(!settings.links_as_addresses);
+        let chosen = Settings {
+            links_as_addresses: true,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&chosen).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .links_as_addresses
+        );
     }
 
     #[test]

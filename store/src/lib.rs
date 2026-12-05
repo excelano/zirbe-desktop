@@ -180,6 +180,7 @@ pub use host::{address_domain, registrable, shown_address, shown_host};
 pub use kinds::{Kind, is_audio, is_video};
 pub use links::{
     CLICK_TRACKERS, Link, LinkWarning, Sites, brand_named, destination, is_click_tracker, judge,
+    names_site,
 };
 pub use model::{
     Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,

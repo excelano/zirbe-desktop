@@ -213,6 +213,12 @@ pub fn judge(
     })
 }
 
+pub fn names_site(text: &str, host: &str) -> bool {
+    shown_url(text)
+        .and_then(|url| url.host_str().map(|named| same_site(named, host)))
+        .unwrap_or(false)
+}
+
 pub fn is_click_tracker(host: &str) -> bool {
     listed(CLICK_TRACKERS, host)
 }
@@ -389,6 +395,16 @@ mod tests {
             plain("https://example.com/", "Read the story").written,
             None
         );
+    }
+
+    #[test]
+    fn text_names_a_site_when_it_is_an_address_on_it() {
+        assert!(names_site("www.evil.example", "evil.example"));
+        assert!(names_site("evil.example", "www.evil.example"));
+        assert!(names_site("https://evil.example/a", "login.evil.example"));
+        assert!(!names_site("login.evil.example", "evil.example"));
+        assert!(!names_site("Click here", "evil.example"));
+        assert!(!names_site("paypal.com@evil.example", "evil.example"));
     }
 
     #[test]

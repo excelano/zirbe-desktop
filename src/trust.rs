@@ -113,6 +113,12 @@ fn key(address: &str) -> String {
     address.trim().to_lowercase()
 }
 
+pub fn vouched(message: &Message, trust: &Trust) -> Option<String> {
+    let from = message.from.as_ref()?;
+    (trust.knows(&from.address) && message.warnings.is_empty())
+        .then(|| address_domain(&from.address))
+}
+
 pub fn by_user(message: &Message, own: impl Fn(&str) -> bool) -> bool {
     message.in_sent && message.from.as_ref().is_some_and(|from| own(&from.address))
 }
@@ -253,7 +259,7 @@ mod tests {
         Account, Alert, Arrival, Attendee, Conversation, Invite, Message, Person, Warning,
     };
 
-    use super::{Trust, judge, sender_of};
+    use super::{Trust, judge, sender_of, vouched};
     use crate::settings::Settings;
 
     fn person(name: Option<&str>, address: &str) -> Person {
@@ -861,5 +867,30 @@ mod tests {
         let mut trust = Trust::new(&Settings::default(), &[]);
         let judged = judge(&[conversation(draft)], &mut trust, &accounts());
         assert!(!judged[0].messages[0].first_from);
+    }
+
+    #[test]
+    fn a_known_senders_own_site_is_vouched_for_while_its_mail_is_clean() {
+        let mut settings = Settings::default();
+        settings
+            .know("orders@shop.example")
+            .expect("a narrow entry");
+        settings.know("friend@gmail.com").expect("a narrow entry");
+        let trust = Trust::new(&settings, &[]);
+        let known = message(person(None, "orders@shop.example"), Vec::new());
+        assert_eq!(vouched(&known, &trust).as_deref(), Some("shop.example"));
+        let warned = Message {
+            warnings: vec![Warning::Invisible],
+            ..known.clone()
+        };
+        assert_eq!(vouched(&warned, &trust), None);
+        let stranger = message(person(None, "orders@other.example"), Vec::new());
+        assert_eq!(vouched(&stranger, &trust), None);
+        let free = message(person(None, "friend@gmail.com"), Vec::new());
+        let sites = zirbe_store::Sites {
+            approved: Vec::new(),
+            vouched: vouched(&free, &trust),
+        };
+        assert!(!sites.approves("gmail.com"));
     }
 }

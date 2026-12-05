@@ -208,7 +208,22 @@ registrable domain is the domain of a known sender that vouches for the
 message, unless that domain is a free mail service, a public suffix or a host
 where anyone can publish, from which anyone can write. A host where anyone can
 publish, or a click-tracking service, is never approved, whatever the lists
-hold.
+hold. A sender vouches for a message when the sender is known and the message
+raises no sender warning.
+
+In a message drawn as HTML, in its bubble or in Web View, each link that leads
+to an `https` or `http` address is drawn by where it leads; a `mailto:` link,
+and a link that is not judged, is left as the sender drew it. A link to an
+approved site is left as the sender styled it. Any other link's text is drawn in
+red (`#C62828`) and bold, whatever the sender's style says, and is followed by
+its host in parentheses in the same style, unless the text is itself an address
+on that host's site by the rule above. A link that holds an image and no text
+gets a yellow lock badge over the image's top left corner in place of the host,
+and no badge while the image is not shown. With "Show links as their
+addresses" on, each link with text is written as the host and path it leads to,
+the path cut to 60 characters, and a link that holds only an image keeps its
+image. The page is drawn again when Approved sites, the setting or the sender's
+vouching changes.
 
 A link is checked for six warnings, about the host it leads to. A numeric
 address warning is given when the host is an IPv4 or IPv6 address. An

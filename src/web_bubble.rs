@@ -7,7 +7,7 @@ use zirbe_store::{Conversation, Message, Reply};
 
 use crate::app::arrived;
 use crate::bubbles::{self, Choice};
-use crate::page::{FLUID, Link, Page, Sizing};
+use crate::page::{FLUID, Link, Marks, Page, Sizing};
 use crate::palette::Palette;
 use crate::settings::Settings;
 
@@ -17,6 +17,28 @@ pub enum Shown {
     Loading(Reply<String>),
     Ready { html: String, page: Box<Page> },
     Failed(String),
+}
+
+impl Shown {
+    pub fn poll(&mut self, images: bool, marks: &Marks, ctx: &egui::Context) {
+        if let Shown::Loading(reply) = self
+            && let Some(result) = arrived(reply, ctx)
+        {
+            *self = match result {
+                Ok(html) => Shown::Ready {
+                    page: Box::new(Page::new(html.clone(), images, marks.clone(), ctx.clone())),
+                    html,
+                },
+                Err(error) => Shown::Failed(error),
+            };
+        }
+    }
+
+    pub fn redraw(&mut self, images: bool, marks: &Marks, ctx: &egui::Context) {
+        if let Shown::Ready { html, page } = self {
+            **page = Page::new(html.clone(), images, marks.clone(), ctx.clone());
+        }
+    }
 }
 
 pub enum Event {
@@ -35,6 +57,7 @@ pub struct WebBubble {
     pub account: String,
     pub message: Message,
     pub images: bool,
+    pub marks: Marks,
     pub shown: Shown,
     pub maximized: bool,
     pub as_text: bool,
@@ -63,6 +86,7 @@ impl WebBubble {
             account: conversation.account.clone(),
             message,
             images,
+            marks: Marks::default(),
             shown: Shown::Loading(reply),
             maximized: false,
             as_text: false,
@@ -73,23 +97,18 @@ impl WebBubble {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
-        if let Shown::Loading(reply) = &self.shown
-            && let Some(result) = arrived(reply, ctx)
-        {
-            self.shown = match result {
-                Ok(html) => Shown::Ready {
-                    page: Box::new(Page::new(html.clone(), self.images, ctx.clone())),
-                    html,
-                },
-                Err(error) => Shown::Failed(error),
-            };
-        }
+        self.shown.poll(self.images, &self.marks, ctx);
     }
 
     pub fn toggle_images(&mut self, ctx: &egui::Context) {
         self.images = !self.images;
-        if let Shown::Ready { html, page } = &mut self.shown {
-            **page = Page::new(html.clone(), self.images, ctx.clone());
+        self.shown.redraw(self.images, &self.marks, ctx);
+    }
+
+    pub fn mark(&mut self, marks: Marks, ctx: &egui::Context) {
+        if marks != self.marks {
+            self.marks = marks;
+            self.shown.redraw(self.images, &self.marks, ctx);
         }
     }
 
@@ -283,12 +302,72 @@ pub fn draw_maximized(
 #[cfg(test)]
 mod tests {
     use super::{Look, Shown, WebBubble, draw, sender_to_trust};
-    use crate::page::Page;
+    use crate::page::{Marks, Page};
     use crate::palette::LIGHT;
     use crate::settings::Settings;
     use eframe::egui;
     use std::time::{Duration, Instant};
     use zirbe_store::{Message, Person};
+
+    #[test]
+    fn the_page_is_drawn_again_only_when_its_marks_change() {
+        let html = "<p><a href=\"https://evil.example/\">Click</a></p>".to_string();
+        let ctx = egui::Context::default();
+        let mut bubble = WebBubble {
+            conversation: "c".into(),
+            account: "a".into(),
+            message: from("news@example.com"),
+            images: false,
+            marks: Marks::default(),
+            shown: Shown::Ready {
+                page: Box::new(Page::new(
+                    html.clone(),
+                    false,
+                    Marks::default(),
+                    ctx.clone(),
+                )),
+                html,
+            },
+            maximized: false,
+            as_text: false,
+            chosen: false,
+            events: Vec::new(),
+            scrolled: false,
+        };
+        let settings = Settings::default();
+        let look = Look {
+            text: LIGHT.text,
+            tone: LIGHT.secondary,
+            mine: false,
+            palette: &LIGHT,
+            settings: &settings,
+        };
+        let ready = |bubble: &mut WebBubble| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut shown = false;
+            while !shown && Instant::now() < deadline {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    draw(ui, bubble, 600.0, &look);
+                })
+                .textures_delta
+                .clear();
+                shown = matches!(&bubble.shown, Shown::Ready { page, .. } if page.ready());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            shown
+        };
+        let drawn =
+            |bubble: &WebBubble| matches!(&bubble.shown, Shown::Ready { page, .. } if page.ready());
+        assert!(ready(&mut bubble));
+        bubble.mark(Marks::default(), &ctx);
+        assert!(drawn(&bubble));
+        let mut approving = Marks::default();
+        approving.sites.approved = vec!["evil.example".into()];
+        bubble.mark(approving.clone(), &ctx);
+        assert!(!drawn(&bubble));
+        assert_eq!(bubble.marks, approving);
+        assert!(ready(&mut bubble));
+    }
 
     #[test]
     fn a_long_email_is_drawn_at_its_full_length() {
@@ -299,8 +378,14 @@ mod tests {
             account: "a".into(),
             message: from("news@example.com"),
             images: false,
+            marks: Marks::default(),
             shown: Shown::Ready {
-                page: Box::new(Page::new(html.clone(), false, ctx.clone())),
+                page: Box::new(Page::new(
+                    html.clone(),
+                    false,
+                    Marks::default(),
+                    ctx.clone(),
+                )),
                 html,
             },
             maximized: false,

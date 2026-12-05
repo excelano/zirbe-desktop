@@ -12,8 +12,8 @@ use anyrender_vello_cpu::VelloCpuImageRenderer;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use blitz_dom::{
-    Attribute, BaseDocument, BoundingRect, CopyStyleGetters, DocumentConfig, NodeData, NodeId,
-    QualName, local_name, ns,
+    Attribute, BaseDocument, BoundingRect, CopyStyleGetters, DocumentConfig, LocalName, NodeData,
+    NodeId, QualName, UserAgentStylesheet, local_name, ns,
 };
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
@@ -24,6 +24,7 @@ use eframe::egui::{
 };
 use style::computed_values::overflow_x::T as Overflow;
 use style::values::computed::Size;
+use zirbe_store::{Sites, judge, names_site, shown_host};
 
 pub const PROBE: f32 = 320.0;
 pub const FLUID: f32 = 720.0;
@@ -35,6 +36,37 @@ const IMAGE_TIMEOUT: Duration = Duration::from_secs(20);
 const FETCHERS: usize = 4;
 const SETTLE: Duration = Duration::from_millis(250);
 const TRACKING_PIXEL_AREA: f32 = 25.0;
+const MARK: &str = "data-zirbe";
+const SHOWN_PATH: usize = 60;
+const PLACING: usize = 3;
+const MARKS_CSS: &str = "\
+[data-zirbe=link], [data-zirbe=link] *, [data-zirbe=host] {
+  color: #C62828 !important; font-weight: bold !important;
+}
+[data-zirbe=host] {
+  display: inline !important; visibility: visible !important; opacity: 1 !important;
+  position: static !important; font-style: normal !important; font-size: inherit !important;
+}
+[data-zirbe=lock] {
+  position: absolute !important; display: block !important; box-sizing: border-box !important;
+  width: 20px !important; height: 20px !important; margin: 0 !important; padding: 2px 0 0 !important;
+  border: 2px solid #212121 !important; border-radius: 3px !important; background: #FFD600 !important;
+  visibility: visible !important; opacity: 1 !important; z-index: 2147483647 !important;
+  line-height: 0 !important; font-size: 0 !important;
+}
+[data-zirbe=unseen] { display: none !important; }
+[data-zirbe=shackle] {
+  display: block !important; visibility: visible !important; box-sizing: border-box !important;
+  width: 8px !important; height: 6px !important; margin: 0 auto !important;
+  border: 2px solid #212121 !important; border-bottom: 0 !important;
+  border-radius: 4px 4px 0 0 !important;
+}
+[data-zirbe=case] {
+  display: block !important; visibility: visible !important; width: 12px !important;
+  height: 7px !important; margin: 0 auto !important; border-radius: 1px !important;
+  background: #212121 !important;
+}
+";
 const BLOCKED_STYLE: &str = "display: inline-block; border: 1px solid #c8c8c8; padding: 2px 6px; \
      color: #666; font: 12px sans-serif; word-break: normal; overflow-wrap: normal";
 
@@ -69,6 +101,12 @@ enum Reply {
 pub struct Link {
     pub href: String,
     pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marks {
+    pub sites: Sites,
+    pub as_addresses: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,13 +167,15 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(html: String, images: bool, window: egui::Context) -> Page {
+    pub fn new(html: String, images: bool, marks: Marks, window: egui::Context) -> Page {
         let (commands, inbox) = mpsc::channel();
         let (outbox, replies) = mpsc::channel();
         let wake = commands.clone();
         std::thread::Builder::new()
             .name("web view".into())
-            .spawn(move || Renderer::new(html, images, wake, Answers { outbox, window }).run(inbox))
+            .spawn(move || {
+                Renderer::new(html, images, marks, wake, Answers { outbox, window }).run(inbox)
+            })
             .expect("a thread for the web view");
         Page {
             commands,
@@ -316,9 +356,11 @@ impl Answers {
 struct Renderer {
     html: String,
     images: bool,
+    marks: Marks,
     wake: Sender<Command>,
     answers: Answers,
     document: Option<HtmlDocument>,
+    marked: Marked,
     built: Option<(u32, f32, bool)>,
     fetched: Fetched,
     size: Option<(u32, f32, bool)>,
@@ -327,13 +369,21 @@ struct Renderer {
 }
 
 impl Renderer {
-    fn new(html: String, images: bool, wake: Sender<Command>, answers: Answers) -> Renderer {
+    fn new(
+        html: String,
+        images: bool,
+        marks: Marks,
+        wake: Sender<Command>,
+        answers: Answers,
+    ) -> Renderer {
         Renderer {
             html: format!("<!DOCTYPE html>\n{html}"),
             images,
+            marks,
             wake,
             answers,
             document: None,
+            marked: Marked::default(),
             built: None,
             fetched: Fetched::default(),
             size: None,
@@ -392,21 +442,27 @@ impl Renderer {
 
     fn document(&mut self, width: u32, scale: f32, fetch: bool) -> &mut HtmlDocument {
         if self.built != Some((width, scale, fetch)) {
-            let config = |allowed: HashSet<String>| DocumentConfig {
-                viewport: Some(Viewport::new(width, 800, scale, ColorScheme::Light)),
-                base_url: Some(BASE_URL.into()),
-                net_provider: Some(Arc::new(Provider {
-                    allowed,
-                    fetched: Arc::clone(&self.fetched),
-                    wake: self.wake.clone(),
-                    fetches: OnceLock::new(),
-                })),
-                ..DocumentConfig::default()
+            let parse = |allowed: HashSet<String>| {
+                let config = DocumentConfig {
+                    viewport: Some(Viewport::new(width, 800, scale, ColorScheme::Light)),
+                    base_url: Some(BASE_URL.into()),
+                    ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), marks_sheet()],
+                    net_provider: Some(Arc::new(Provider {
+                        allowed,
+                        fetched: Arc::clone(&self.fetched),
+                        wake: self.wake.clone(),
+                        fetches: OnceLock::new(),
+                    })),
+                    ..DocumentConfig::default()
+                };
+                let mut document = HtmlDocument::from_html(&self.html, config);
+                if !self.images {
+                    label_blocked_images(&mut document);
+                }
+                let marked = mark_links(&mut document, &self.marks);
+                (document, marked)
             };
-            let mut probe = HtmlDocument::from_html(&self.html, config(HashSet::new()));
-            if !self.images {
-                label_blocked_images(&mut probe);
-            }
+            let (mut probe, marked) = parse(HashSet::new());
             probe.resolve(0.0);
             let cells = cellless_runs(&probe);
             let allowed = if self.images && fetch {
@@ -414,18 +470,16 @@ impl Renderer {
             } else {
                 HashSet::new()
             };
-            let document = if cells.is_empty() && allowed.is_empty() {
-                probe
+            let (document, marked) = if cells.is_empty() && allowed.is_empty() {
+                (probe, marked)
             } else {
-                let mut document = HtmlDocument::from_html(&self.html, config(allowed));
-                if !self.images {
-                    label_blocked_images(&mut document);
-                }
+                let (mut document, marked) = parse(allowed);
                 add_cells(&mut document, &cells);
                 document.resolve(0.0);
-                document
+                (document, marked)
             };
             self.document = Some(document);
+            self.marked = marked;
             self.built = Some((width, scale, fetch));
         }
         self.document.as_mut().expect("a document")
@@ -437,13 +491,20 @@ impl Renderer {
             self.natural = Some(content_width(self.document(probe, scale, false)));
         }
         let natural = self.natural;
-        let document = self.document(width, scale, true);
+        self.document(width, scale, true);
+        let document = self.document.as_mut().expect("a document");
         document.handle_messages();
         document.set_viewport(Viewport::new(width, 800, scale, ColorScheme::Light));
         document.resolve(0.0);
         let height = ((content_height(document) * scale).ceil() as u32).clamp(1, TALLEST);
         document.set_viewport(Viewport::new(width, height, scale, ColorScheme::Light));
         document.resolve(0.0);
+        for _ in 0..PLACING {
+            if !place_locks(document, &mut self.marked.locks) {
+                break;
+            }
+            document.resolve(0.0);
+        }
         let tiles = (0..height)
             .step_by(TILE as usize)
             .map(|top| {
@@ -495,10 +556,12 @@ impl Renderer {
             })
             .map(|(id, href)| Link {
                 href,
-                text: document
-                    .get_node(id)
-                    .map(|node| node.text_content())
-                    .unwrap_or_default(),
+                text: self.marked.texts.get(&id).cloned().unwrap_or_else(|| {
+                    document
+                        .get_node(id)
+                        .map(|node| node.text_content())
+                        .unwrap_or_default()
+                }),
             })
     }
 }
@@ -669,6 +732,198 @@ fn label_blocked_images(document: &mut BaseDocument) {
         mutator.append_children(label, &[text]);
         mutator.replace_node_with(id, &[label]);
     }
+}
+
+fn marks_sheet() -> UserAgentStylesheet {
+    static SHEET: OnceLock<UserAgentStylesheet> = OnceLock::new();
+    SHEET
+        .get_or_init(|| UserAgentStylesheet::parse(MARKS_CSS))
+        .clone()
+}
+
+enum Content {
+    Text(String),
+    Image(NodeId),
+    Empty,
+}
+
+struct Marking {
+    link: NodeId,
+    approved: bool,
+    host: String,
+    address: String,
+    content: Content,
+}
+
+#[derive(Default)]
+struct Marked {
+    texts: HashMap<NodeId, String>,
+    locks: Vec<Lock>,
+}
+
+struct Lock {
+    badge: NodeId,
+    image: NodeId,
+    at: (f64, f64),
+    seen: bool,
+}
+
+fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
+    let markings: Vec<Marking> = document
+        .tree()
+        .iter()
+        .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("a")))
+        .filter_map(|(id, node)| {
+            let href = followable(node.data.attr(local_name!("href"))?)?;
+            if href.to_ascii_lowercase().starts_with("mailto:") {
+                return None;
+            }
+            let text = node.text_content();
+            let judged = judge(&href, &text, &marks.sites, None, &Default::default())?;
+            let content = if !text.trim().is_empty() {
+                Content::Text(text)
+            } else {
+                first_image(document, id).map_or(Content::Empty, Content::Image)
+            };
+            Some(Marking {
+                link: id,
+                approved: judged.approved,
+                host: judged.host,
+                address: judged.address,
+                content,
+            })
+        })
+        .collect();
+    let body = document
+        .tree()
+        .iter()
+        .find(|(_, node)| node.data.is_element_with_tag_name(&local_name!("body")))
+        .map_or(document.root_element().id, |(id, _)| id);
+    let mark = |value: &str| Attribute {
+        name: mark_name(),
+        value: value.into(),
+    };
+    let mut marked = Marked::default();
+    let mut mutator = document.mutate();
+    for marking in markings {
+        if !marking.approved {
+            mutator.set_attribute(marking.link, mark_name(), "link");
+        }
+        match marking.content {
+            Content::Text(text) => {
+                let named = if marks.as_addresses {
+                    let address = shown_address_of(&marking.address, &marking.host);
+                    let written = mutator.create_text_node(&address);
+                    mutator.replace_children(marking.link, &[written]);
+                    marked.texts.insert(marking.link, text);
+                    true
+                } else {
+                    names_site(&text, &marking.host)
+                };
+                if !marking.approved && !named {
+                    let host = mutator.create_element(
+                        QualName::new(None, ns!(html), local_name!("span")),
+                        vec![mark("host")],
+                    );
+                    let shown =
+                        mutator.create_text_node(&format!(" ({})", shown_host(&marking.host)));
+                    mutator.append_children(host, &[shown]);
+                    mutator.insert_nodes_after(marking.link, &[host]);
+                }
+            }
+            Content::Image(image) if !marking.approved => {
+                let span = |mutator: &mut blitz_dom::DocumentMutator, value: &str| {
+                    mutator.create_element(
+                        QualName::new(None, ns!(html), local_name!("span")),
+                        vec![mark(value)],
+                    )
+                };
+                let lock = span(&mut mutator, "lock");
+                mutator.set_attribute(lock, style(), &placed((0.0, 0.0)));
+                let shackle = span(&mut mutator, "shackle");
+                let case = span(&mut mutator, "case");
+                mutator.append_children(lock, &[shackle, case]);
+                mutator.append_children(body, &[lock]);
+                marked.locks.push(Lock {
+                    badge: lock,
+                    image,
+                    at: (0.0, 0.0),
+                    seen: true,
+                });
+            }
+            Content::Image(_) | Content::Empty => {}
+        }
+    }
+    marked
+}
+
+fn mark_name() -> QualName {
+    QualName::new(None, ns!(), LocalName::from(MARK))
+}
+
+fn style() -> QualName {
+    QualName::new(None, ns!(), local_name!("style"))
+}
+
+fn placed((left, top): (f64, f64)) -> String {
+    format!("left: {left}px !important; top: {top}px !important")
+}
+
+fn place_locks(document: &mut BaseDocument, locks: &mut [Lock]) -> bool {
+    let mut changes = Vec::new();
+    for lock in locks.iter_mut() {
+        let image = document
+            .get_client_bounding_rect(lock.image)
+            .filter(|image| image.width > 0.0 && image.height > 0.0);
+        let badge = document
+            .get_client_bounding_rect(lock.badge)
+            .filter(|_| lock.seen);
+        let at = match (image, badge) {
+            (Some(image), Some(badge)) => {
+                (lock.at.0 + image.x - badge.x, lock.at.1 + image.y - badge.y)
+            }
+            _ => lock.at,
+        };
+        let seen = image.is_some();
+        if seen != lock.seen || (at.0 - lock.at.0).abs() > 0.5 || (at.1 - lock.at.1).abs() > 0.5 {
+            lock.seen = seen;
+            lock.at = at;
+            changes.push((lock.badge, seen, at));
+        }
+    }
+    let changed = !changes.is_empty();
+    let mut mutator = document.mutate();
+    for (badge, seen, at) in changes {
+        mutator.set_attribute(badge, mark_name(), if seen { "lock" } else { "unseen" });
+        mutator.set_attribute(badge, style(), &placed(at));
+    }
+    changed
+}
+
+fn first_image(document: &BaseDocument, id: NodeId) -> Option<NodeId> {
+    let node = document.get_node(id)?;
+    node.children.iter().find_map(|&child| {
+        let found = document.get_node(child)?;
+        if found.data.is_element_with_tag_name(&local_name!("img")) {
+            Some(child)
+        } else {
+            first_image(document, child)
+        }
+    })
+}
+
+fn shown_address_of(address: &str, host: &str) -> String {
+    let path = url::Url::parse(address)
+        .map(|url| url.path().to_string())
+        .unwrap_or_default();
+    let path = if path == "/" { "" } else { path.as_str() };
+    let cut: String = path.chars().take(SHOWN_PATH).collect();
+    let ellipsis = if path.chars().count() > SHOWN_PATH {
+        "…"
+    } else {
+        ""
+    };
+    format!("{}{cut}{ellipsis}", shown_host(host))
 }
 
 /// The runs of children that a table or a table row holds outside any cell, as
@@ -915,10 +1170,10 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Answers, Command, FLUID, PROBE, Page, Renderer, Sizing, data_url, fit, image_agent,
+        Answers, Command, FLUID, Marks, PROBE, Page, Renderer, Sizing, data_url, fit, image_agent,
         image_sources, remote,
     };
-    use blitz_dom::{DocumentConfig, local_name};
+    use blitz_dom::{BaseDocument, DocumentConfig, LocalName, NodeId, local_name};
     use blitz_html::HtmlDocument;
     use eframe::egui;
     use std::sync::mpsc;
@@ -940,16 +1195,263 @@ mod tests {
     }
 
     fn link_finder(body: &str) -> Renderer {
+        marked(body, Marks::default())
+    }
+
+    fn marked(body: &str, marks: Marks) -> Renderer {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, wake, answers());
+        let mut renderer = Renderer::new(html, false, marks, wake, answers());
         renderer.render(800, 1.0, true);
         renderer
     }
 
+    fn approving(site: &str) -> Marks {
+        let mut marks = Marks::default();
+        marks.sites.approved = vec![site.into()];
+        marks
+    }
+
+    fn the_link(document: &BaseDocument) -> NodeId {
+        document
+            .tree()
+            .iter()
+            .find(|(_, node)| node.data.is_element_with_tag_name(&local_name!("a")))
+            .map(|(id, _)| id)
+            .expect("a link")
+    }
+
+    fn page_text(document: &BaseDocument) -> String {
+        document.root_element().text_content()
+    }
+
+    const RED: &str = "rgb(198, 40, 40)";
+
+    #[test]
+    fn an_unapproved_link_is_red_and_bold_with_its_host_after_it() {
+        let renderer = marked(
+            "<p><a href=\"https://evil.example/a\" style=\"color:#0000ee !important;\
+             font-weight:normal !important\">Click <span style=\"color:#00ee00\">here</span></a></p>",
+            Marks::default(),
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let link = the_link(document);
+        assert_eq!(document.resolved_style_value(link, "color"), RED);
+        assert_eq!(document.resolved_style_value(link, "font-weight"), "700");
+        let inner = document.get_node(link).expect("the link").children[1];
+        assert_eq!(document.resolved_style_value(inner, "color"), RED);
+        assert!(
+            page_text(document).contains("Click here (evil.example)"),
+            "{}",
+            page_text(document)
+        );
+        let host = document
+            .get_node(link)
+            .and_then(|node| node.parent)
+            .and_then(|parent| document.get_node(parent))
+            .map(|parent| parent.children.clone())
+            .and_then(|children| children.last().copied())
+            .expect("the host after the link");
+        assert_eq!(document.resolved_style_value(host, "color"), RED);
+        assert_eq!(document.resolved_style_value(host, "font-weight"), "700");
+    }
+
+    #[test]
+    fn an_approved_link_keeps_the_senders_style() {
+        let renderer = marked(
+            "<p><a href=\"https://evil.example/a\" style=\"color:#0000ee\">Click here</a></p>",
+            approving("evil.example"),
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let link = the_link(document);
+        assert_eq!(
+            document.resolved_style_value(link, "color"),
+            "rgb(0, 0, 238)"
+        );
+        assert!(!page_text(document).contains("(evil.example)"));
+    }
+
+    #[test]
+    fn a_link_whose_text_is_its_host_gets_no_host_after_it() {
+        for text in [
+            "www.evil.example",
+            "evil.example",
+            "https://www.evil.example/",
+        ] {
+            let renderer = link_finder(&format!(
+                "<p><a href=\"https://www.evil.example/\">{text}</a></p>"
+            ));
+            let document = renderer.document.as_ref().expect("a document");
+            assert_eq!(page_text(document).trim(), text);
+            assert_eq!(
+                document.resolved_style_value(the_link(document), "color"),
+                RED
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_whose_text_is_another_sites_address_is_marked_for_that_site() {
+        let renderer = marked(
+            "<p><a href=\"https://evil.example/\">www.paypal.com</a> \
+             <a href=\"https://www.paypal.com/\">evil.example</a></p>",
+            approving("evil.example"),
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        assert_eq!(page_text(document).trim(), "www.paypal.com evil.example");
+        let links: Vec<String> = document
+            .tree()
+            .iter()
+            .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("a")))
+            .map(|(id, _)| document.resolved_style_value(id, "color"))
+            .collect();
+        assert_eq!(links[0], RED);
+        assert_ne!(links[1], RED);
+    }
+
+    #[test]
+    fn an_image_link_gets_a_lock_badge() {
+        let mut renderer = link_finder(
+            "<p style=\"text-align:center\">Pay now: <a href=\"https://evil.example/\">\
+             <img src=\"data:image/png;base64,iVBORw0KGgo=\" width=\"40\" height=\"40\"></a></p>\
+             <p><a href=\"https://evil.example/b\"><img style=\"display:block;margin:0 auto\" \
+             src=\"data:image/png;base64,iVBORw0KGgo=\" width=\"60\" height=\"30\"></a></p>",
+        );
+        for width in [800, 400] {
+            renderer.render(width, 1.0, true);
+            let document = renderer.document.as_ref().expect("a document");
+            let badge = LocalName::from("data-zirbe");
+            let badges: Vec<NodeId> = document
+                .tree()
+                .iter()
+                .filter(|(_, node)| node.data.attr(badge.clone()) == Some("lock"))
+                .map(|(id, _)| id)
+                .collect();
+            let images: Vec<NodeId> = document
+                .tree()
+                .iter()
+                .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("img")))
+                .map(|(id, _)| id)
+                .collect();
+            assert_eq!(badges.len(), 2);
+            assert!(!page_text(document).contains("(evil.example)"));
+            for (badge, image) in badges.into_iter().zip(images) {
+                let badge = document.get_client_bounding_rect(badge).expect("a badge");
+                let image = document.get_client_bounding_rect(image).expect("an image");
+                assert!(badge.width > 8.0 && badge.height > 8.0, "{badge:?}");
+                assert!(
+                    (badge.x - image.x).abs() <= 1.0,
+                    "{width}: {badge:?} {image:?}"
+                );
+                assert!(
+                    (badge.y - image.y).abs() <= 1.0,
+                    "{width}: {badge:?} {image:?}"
+                );
+            }
+        }
+        let height = |marks: Marks| {
+            let renderer = marked(
+                "<a href=\"https://evil.example/b\"><img style=\"display:block\" \
+                 src=\"data:image/png;base64,iVBORw0KGgo=\" width=\"60\" height=\"30\"></a>",
+                marks,
+            );
+            let document = renderer.document.as_ref().expect("a document");
+            super::content_height(document)
+        };
+        assert_eq!(height(Marks::default()), height(approving("evil.example")));
+    }
+
+    #[test]
+    fn a_hidden_image_link_shows_no_badge() {
+        let renderer = link_finder(
+            "<p>Text</p><a href=\"https://evil.example/\"><img style=\"display:none\" \
+             src=\"data:image/png;base64,iVBORw0KGgo=\" width=\"40\" height=\"40\"></a>",
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let badge = LocalName::from("data-zirbe");
+        let shown: Vec<_> = document
+            .tree()
+            .iter()
+            .filter(|(_, node)| node.data.attr(badge.clone()) == Some("lock"))
+            .filter_map(|(id, _)| document.get_client_bounding_rect(id))
+            .filter(|rect| rect.width > 0.0)
+            .collect();
+        assert!(shown.is_empty(), "{shown:?}");
+    }
+
+    #[test]
+    fn an_approved_image_link_gets_no_badge() {
+        let renderer = marked(
+            "<a href=\"https://evil.example/\"><img src=\"data:image/png;base64,iVBORw0KGgo=\" \
+             width=\"40\" height=\"40\"></a>",
+            approving("evil.example"),
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let badge = LocalName::from("data-zirbe");
+        assert!(
+            !document
+                .tree()
+                .iter()
+                .any(|(_, node)| node.data.attr(badge.clone()).is_some())
+        );
+    }
+
+    #[test]
+    fn links_shown_as_addresses_read_their_host_and_path() {
+        let long = "a".repeat(80);
+        let renderer = marked(
+            &format!(
+                "<p><a href=\"https://evil.example/account/verify?id=1\">Verify</a></p>\
+                 <p><a href=\"https://good.example/\">Home</a></p>\
+                 <p><a href=\"https://good.example/{long}\">Long</a></p>\
+                 <p><a href=\"https://evil.example/q\"><img src=\"data:image/png;base64,iVBORw0KGgo=\" \
+                 width=\"40\" height=\"40\"></a></p>"
+            ),
+            Marks {
+                as_addresses: true,
+                ..approving("good.example")
+            },
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let texts: Vec<String> = document
+            .tree()
+            .iter()
+            .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("a")))
+            .map(|(_, node)| node.text_content())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "evil.example/account/verify".to_string(),
+                "good.example".to_string(),
+                format!("good.example/{}…", "a".repeat(59)),
+                String::new(),
+            ]
+        );
+        assert!(!page_text(document).contains("(evil.example)"));
+        assert_eq!(
+            renderer.link_at(1.0, 25.0).map(|link| link.text).as_deref(),
+            Some("Verify")
+        );
+    }
+
+    #[test]
+    fn a_mailto_link_is_left_alone() {
+        let renderer = link_finder(
+            "<p><a href=\"mailto:help@evil.example\" style=\"color:#0000ee\">Write to us</a></p>",
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let link = the_link(document);
+        assert_eq!(
+            document.resolved_style_value(link, "color"),
+            "rgb(0, 0, 238)"
+        );
+        assert_eq!(page_text(document).trim(), "Write to us");
+    }
+
     fn rendered_height(html: String) -> u32 {
         let (wake, _) = mpsc::channel();
-        Renderer::new(html, false, wake, answers())
+        Renderer::new(html, false, Marks::default(), wake, answers())
             .render(800, 1.0, true)
             .height
     }
@@ -1059,10 +1561,11 @@ mod tests {
         };
         let fresh = {
             let (wake, _) = mpsc::channel();
-            Renderer::new(html.clone(), false, wake, answers()).render(500, 1.0, false)
+            Renderer::new(html.clone(), false, Marks::default(), wake, answers())
+                .render(500, 1.0, false)
         };
         let (wake, _) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, wake, answers());
+        let mut renderer = Renderer::new(html, false, Marks::default(), wake, answers());
         renderer.render(634, 1.0, true);
         let redrawn = renderer.render(500, 1.0, true);
         assert_eq!(redrawn.height, fresh.height);
@@ -1082,7 +1585,12 @@ mod tests {
 
     #[test]
     fn the_render_thread_ends_when_its_page_goes() {
-        let mut page = Page::new("<p>Hello</p>".into(), false, egui::Context::default());
+        let mut page = Page::new(
+            "<p>Hello</p>".into(),
+            false,
+            Marks::default(),
+            egui::Context::default(),
+        );
         let replies = std::mem::replace(&mut page.replies, mpsc::channel().1);
         drop(page);
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1106,7 +1614,12 @@ mod tests {
                 .clear();
         }
         assert!(!window.has_requested_repaint());
-        let page = Page::new("<p>Hello</p>".into(), false, window.clone());
+        let page = Page::new(
+            "<p>Hello</p>".into(),
+            false,
+            Marks::default(),
+            window.clone(),
+        );
         let _ = page.commands.send(Command::Point {
             x: 1.0,
             y: 1.0,
@@ -1122,7 +1635,7 @@ mod tests {
     fn natural(body: &str) -> f32 {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
-        Renderer::new(html, false, wake, answers())
+        Renderer::new(html, false, Marks::default(), wake, answers())
             .render(800, 1.0, true)
             .natural
             .expect("a measured width")
@@ -1133,7 +1646,7 @@ mod tests {
         let render = |body: &str| {
             let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
             let (wake, _) = mpsc::channel();
-            Renderer::new(html, false, wake, answers())
+            Renderer::new(html, false, Marks::default(), wake, answers())
                 .render(800, 1.0, false)
                 .natural
         };
@@ -1149,7 +1662,7 @@ mod tests {
                     Fluid text in a full-width block with padding.</div></body></html>";
         for room in [480.0, 634.0, 900.0] {
             let (wake, _) = mpsc::channel();
-            let mut renderer = Renderer::new(html.into(), false, wake, answers());
+            let mut renderer = Renderer::new(html.into(), false, Marks::default(), wake, answers());
             let mut natural = None;
             let mut asked = Vec::new();
             for _ in 0..4 {
@@ -1252,7 +1765,7 @@ mod tests {
                     left:1000px;top:0;width:100px;height:40px;display:block\">Far</a></div>\
                     </body></html>";
         let ctx = egui::Context::default();
-        let mut page = Page::new(html.into(), false, ctx.clone());
+        let mut page = Page::new(html.into(), false, Marks::default(), ctx.clone());
         let origin = std::cell::Cell::new(egui::Pos2::ZERO);
         let draw = |page: &mut Page, ui: &mut egui::Ui| {
             origin.set(ui.next_widget_position());
@@ -1292,7 +1805,7 @@ mod tests {
     #[test]
     fn a_drawn_page_offers_its_area_for_a_menu() {
         let ctx = egui::Context::default();
-        let mut page = Page::new("<p>Hello</p>".into(), false, ctx.clone());
+        let mut page = Page::new("<p>Hello</p>".into(), false, Marks::default(), ctx.clone());
         frame(&ctx, Vec::new(), &mut |ui| {
             page.show_fitted(ui, Sizing::Bubble, 600.0);
         });
@@ -1314,7 +1827,7 @@ mod tests {
             "<p>words that wrap </p>".repeat(20)
         );
         let ctx = egui::Context::default();
-        let mut page = Page::new(html, false, ctx.clone());
+        let mut page = Page::new(html, false, Marks::default(), ctx.clone());
         let mut width = 0.0;
         let mut draw = |page: &mut Page, room: f32| {
             frame(&ctx, Vec::new(), &mut |ui| {
@@ -1336,7 +1849,7 @@ mod tests {
         let html = "<html><body style=\"margin:0\"><table width=1200 style=\"width:1200px\">\
                     <tr><td>Wide</td></tr></table></body></html>";
         let ctx = egui::Context::default();
-        let mut page = Page::new(html.into(), false, ctx.clone());
+        let mut page = Page::new(html.into(), false, Marks::default(), ctx.clone());
         let mut widths = Vec::new();
         until(&mut || {
             frame(&ctx, Vec::new(), &mut |ui| {
@@ -1357,7 +1870,7 @@ mod tests {
                     @media (max-width:480px){.card{width:100%}}</style>\
                     <div class=\"card\">Statement</div></body></html>";
         let (wake, _) = mpsc::channel();
-        let width = Renderer::new(html.into(), false, wake, answers())
+        let width = Renderer::new(html.into(), false, Marks::default(), wake, answers())
             .render(600, 1.0, true)
             .natural
             .expect("a measured width");
@@ -1381,7 +1894,14 @@ mod tests {
             window: egui::Context::default(),
         };
         std::thread::spawn(move || {
-            Renderer::new("<p>Hello</p>".into(), false, wake, answers).run(inbox)
+            Renderer::new(
+                "<p>Hello</p>".into(),
+                false,
+                Marks::default(),
+                wake,
+                answers,
+            )
+            .run(inbox)
         });
         let _ = commands.send(Command::Render {
             width: 400,
@@ -1432,7 +1952,13 @@ mod tests {
             .map(|n| format!("<img width=100 height=100 src=\"http://127.0.0.1:{port}/{n}.gif\">"))
             .collect();
         let (wake, _keep) = mpsc::channel();
-        let mut renderer = Renderer::new(format!("<p>{images}</p>"), true, wake, answers());
+        let mut renderer = Renderer::new(
+            format!("<p>{images}</p>"),
+            true,
+            Marks::default(),
+            wake,
+            answers(),
+        );
         renderer.render(400, 1.0, true);
         let deadline = Instant::now() + Duration::from_secs(10);
         while served.load(Ordering::SeqCst) < 12 && Instant::now() < deadline {
@@ -1465,7 +1991,7 @@ mod tests {
         let html =
             format!("<p><img width=100 height=100 src=\"http://127.0.0.1:{port}/a.gif\"></p>");
         let (wake, _keep) = mpsc::channel();
-        let mut renderer = Renderer::new(html, true, wake, answers());
+        let mut renderer = Renderer::new(html, true, Marks::default(), wake, answers());
         renderer.render(400, 1.0, true);
         let deadline = Instant::now() + Duration::from_secs(10);
         while served.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
@@ -1486,7 +2012,8 @@ mod tests {
             <img src=\" \"><p>Text</p></body></html>";
         for images in [false, true] {
             let (wake, _) = mpsc::channel();
-            let mut renderer = Renderer::new(html.into(), images, wake, answers());
+            let mut renderer =
+                Renderer::new(html.into(), images, Marks::default(), wake, answers());
             assert!(renderer.render(800, 1.0, true).height > 0);
         }
     }
