@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use zirbe_store::{Account, BRANDS, Judge, Message, Warning, registrable};
+use zirbe_store::{Account, BRANDS, Judge, Message, Targets, Warning, registrable};
 
 const USAGE: &str =
     "usage: signals --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]";
@@ -64,6 +64,7 @@ fn main() {
     targets.sort();
     targets.dedup();
     println!("targets: {} domains", targets.len());
+    let targets = Targets::new(targets);
     let nobody = |_: &str| false;
     let own = |address: &str| account.owns(address);
     let judge = Judge {

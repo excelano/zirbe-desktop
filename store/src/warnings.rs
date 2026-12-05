@@ -1,7 +1,7 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use unicode_security::{MixedScript, skeleton};
 
@@ -72,11 +72,53 @@ impl Warning {
     }
 }
 
+#[derive(Default)]
+pub struct Targets {
+    exact: HashSet<String>,
+    by_suffix: HashMap<String, Vec<Target>>,
+}
+
+struct Target {
+    domain: String,
+    label: String,
+    long: bool,
+    skeleton: String,
+    free: bool,
+}
+
+impl Targets {
+    pub fn new(domains: impl IntoIterator<Item = String>) -> Targets {
+        let mut targets = Targets::default();
+        for domain in domains {
+            let domain = domain_of(&domain);
+            if !targets.exact.insert(domain.clone()) {
+                continue;
+            }
+            let shown = unicode(&domain);
+            let Some((label, suffix)) = shown.split_once('.') else {
+                continue;
+            };
+            targets
+                .by_suffix
+                .entry(suffix.to_string())
+                .or_default()
+                .push(Target {
+                    label: label.to_string(),
+                    long: label.chars().count() >= SHORTEST_EDITED,
+                    skeleton: skeleton(&shown).collect(),
+                    free: FREE_MAIL.contains(&domain.as_str()),
+                    domain,
+                });
+        }
+        targets
+    }
+}
+
 pub struct Judge<'a> {
     pub known: &'a dyn Fn(&str) -> bool,
     pub own: &'a dyn Fn(&str) -> bool,
     pub written_to: &'a HashSet<String>,
-    pub targets: &'a [String],
+    pub targets: &'a Targets,
 }
 
 pub fn warnings(conversation: &Conversation, message: &Message, judge: &Judge) -> Vec<Warning> {
@@ -210,40 +252,30 @@ fn fake_reply(conversation: &Conversation, message: &Message, judge: &Judge) -> 
     is_reply(&message.subject) && to_user && !user_wrote && !vouched && !listed
 }
 
-fn look_alike<'a>(domain: &str, targets: &'a [String]) -> Option<&'a str> {
-    if targets.iter().any(|target| target == domain) {
+fn look_alike<'a>(domain: &str, targets: &'a Targets) -> Option<&'a str> {
+    if targets.exact.contains(domain) {
         return None;
     }
-    let (label, suffix) = split_domain(domain)?;
-    let free = FREE_MAIL.contains(&domain);
-    let peers: Vec<(&str, String)> = targets
-        .iter()
-        .filter(|target| !(free && FREE_MAIL.contains(&target.as_str())))
-        .filter_map(|target| {
-            let (target_label, target_suffix) = split_domain(target)?;
-            (target_suffix == suffix).then_some((target.as_str(), target_label))
-        })
-        .collect();
     let shown = unicode(domain);
-    peers
+    let (label, suffix) = shown.split_once('.')?;
+    let free = FREE_MAIL.contains(&domain);
+    let long = label.chars().count() >= SHORTEST_EDITED;
+    let shape: String = skeleton(&shown).collect();
+    targets
+        .by_suffix
+        .get(suffix)?
         .iter()
-        .find(|(target, target_label)| {
-            let both_long = label.chars().count() >= SHORTEST_EDITED
-                && target_label.chars().count() >= SHORTEST_EDITED;
-            (both_long && one_edit(&label, target_label))
-                || skeleton(&shown).eq(skeleton(&unicode(target)))
+        .filter(|target| !(free && target.free))
+        .find(|target| {
+            (long && target.long && one_edit(label, &target.label)) || target.skeleton == shape
         })
-        .map(|(target, _)| *target)
+        .map(|target| target.domain.as_str())
 }
 
 fn mixed_script(domain: &str) -> bool {
-    split_domain(domain).is_some_and(|(label, _)| !label.as_str().is_single_script())
-}
-
-fn split_domain(domain: &str) -> Option<(String, String)> {
-    let shown = unicode(domain);
-    let (label, suffix) = shown.split_once('.')?;
-    Some((label.to_string(), suffix.to_string()))
+    unicode(domain)
+        .split_once('.')
+        .is_some_and(|(label, _)| !label.is_single_script())
 }
 
 fn unicode(domain: &str) -> String {
@@ -299,11 +331,12 @@ mod tests {
         let written_to: HashSet<String> = written_to.iter().map(|a| a.to_string()).collect();
         let known = |address: &str| known.contains(&address);
         let own = |address: &str| address == ME;
-        let targets: Vec<String> = BRANDS
-            .iter()
-            .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string()))
-            .chain(["example.org".to_string(), "gmail.com".to_string()])
-            .collect();
+        let targets = Targets::new(
+            BRANDS
+                .iter()
+                .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string()))
+                .chain(["example.org", "gmail.com", "mel.org", "bücher.de"].map(String::from)),
+        );
         let judge = Judge {
             known: &known,
             own: &own,
@@ -573,7 +606,25 @@ mod tests {
             judge_one(from("Ana", "ana@k\u{0430}tzen.com")),
             [mixed_script("xn--ktzen-4ve.com")]
         );
+        assert!(judge_one(from("Anna", "anna@xn--caf-dma.de")).is_empty());
+    }
+
+    #[test]
+    fn a_confusable_domain_looks_alike_however_short_its_name() {
+        assert_eq!(
+            judge_one(from("Mel", "mel@rnel.org")),
+            [look_alike("rnel.org", "mel.org")]
+        );
+    }
+
+    #[test]
+    fn a_target_written_in_unicode_is_matched_in_either_form() {
         assert!(judge_one(from("Anna", "anna@xn--bcher-kva.de")).is_empty());
+        assert!(judge_one(from("Anna", "anna@bücher.de")).is_empty());
+        assert_eq!(
+            judge_one(from("Anna", "anna@bucher.de")),
+            [look_alike("bucher.de", "xn--bcher-kva.de")]
+        );
     }
 
     #[test]
