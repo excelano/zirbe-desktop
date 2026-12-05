@@ -18,13 +18,13 @@ pub fn show(
     ui: &mut Ui,
     palette: &Palette,
     from: &Person,
-    warnings: &[Warning],
+    weighed: Option<&[Warning]>,
     trust: &Trust,
 ) -> Option<Act> {
     let id = Id::unique("sender panel clearing");
     let mut clearing: Clearing = ui.data(|data| data.get_temp(id)).unwrap_or_default();
     clearing.drawn(ui.ctx().cumulative_frame_nr());
-    let act = panel(ui, palette, from, warnings, trust, &mut clearing);
+    let act = panel(ui, palette, from, weighed, trust, &mut clearing);
     ui.data_mut(|data| data.insert_temp(id, clearing));
     act
 }
@@ -33,18 +33,11 @@ fn panel(
     ui: &mut Ui,
     palette: &Palette,
     from: &Person,
-    warnings: &[Warning],
+    weighed: Option<&[Warning]>,
     trust: &Trust,
     clearing: &mut Clearing,
 ) -> Option<Act> {
     let claimed = claimed(from);
-    let (accept, add) = offers(
-        from,
-        warnings,
-        trust.knows(&from.address),
-        trust.name(&from.address).as_deref(),
-    );
-    let asking = add && clearing.asking(&from.address);
     ui.set_max_width(WIDEST);
     match claimed {
         Some(name) => ui.label(RichText::new(visible(name)).strong().color(palette.text)),
@@ -66,6 +59,14 @@ fn panel(
             );
         }
     }
+    let warnings = weighed?;
+    let (accepting, adding) = offers(
+        from,
+        warnings,
+        trust.knows(&from.address),
+        trust.name(&from.address).as_deref(),
+    );
+    let asking = adding && clearing.asking(&from.address);
     if !warnings.is_empty() {
         ui.add_space(4.0);
         if asking {
@@ -75,7 +76,7 @@ fn panel(
             ui.label(RichText::new(warning.text()).color(palette.failure));
         }
     }
-    if !accept && !add {
+    if !accepting && !adding {
         return None;
     }
     let mut act = None;
@@ -91,15 +92,14 @@ fn panel(
             }
             return;
         }
-        if let Some(name) = claimed.filter(|_| accept)
+        if let Some(name) = claimed.filter(|_| accepting)
             && ui.button("Accept Name").clicked()
         {
             act = Some(Act::Accept(from.address.clone(), name.to_string()));
         }
-        if add && ui.button("Add to Known senders").clicked() {
-            if warnings.is_empty() {
-                act = Some(Act::Know(from.address.clone()));
-            } else {
+        if adding && ui.button("Add to Known senders").clicked() {
+            act = add(from, warnings);
+            if act.is_none() {
                 let pause = ui
                     .ctx()
                     .options(|options| options.input_options.max_double_click_delay);
@@ -128,6 +128,10 @@ pub fn offers(
             Some(name) != shown.map(str::trim) && name_warnings(name, &from.address).is_empty()
         });
     (accept, !known)
+}
+
+pub fn add(from: &Person, warnings: &[Warning]) -> Option<Act> {
+    warnings.is_empty().then(|| Act::Know(from.address.clone()))
 }
 
 #[derive(Clone, Default)]

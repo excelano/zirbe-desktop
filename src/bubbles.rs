@@ -279,8 +279,7 @@ pub fn show(
                         .map(|from| from.address.to_lowercase())
         }) && !new_day
             && !long_pause;
-        let context = conversation.starts_with_context && index == 0;
-        let warnings: &[Warning] = if context { &[] } else { &message.warnings };
+        let warnings = banner_warnings(conversation, index);
         let notes = if mine { Vec::new() } else { notes(message) };
         let mut act = None;
         if !mine && (!same_sender || !warnings.is_empty() || !notes.is_empty()) {
@@ -297,7 +296,8 @@ pub fn show(
                 ui.add_space(EDGE + AVATAR + 8.0 + PADDING.x);
                 ui.vertical(|ui| {
                     ui.set_max_width(widest);
-                    act = about_sender(ui, palette, view.trust, message, warnings, &notes, called);
+                    let weighed = Some(&message.warnings[..]);
+                    act = about_sender(ui, palette, view.trust, message, warnings, weighed, called);
                 });
             });
         }
@@ -427,6 +427,28 @@ pub fn sender_line(ui: &mut Ui, palette: &Palette, from: &Person) -> Response {
     )
 }
 
+fn banner_warnings(conversation: &Conversation, index: usize) -> &[Warning] {
+    if conversation.starts_with_context && index == 0 {
+        &[]
+    } else {
+        &conversation.messages[index].warnings
+    }
+}
+
+fn judged_copy<'a>(
+    conversation: &'a Conversation,
+    message: &Message,
+) -> Option<(&'a Message, &'a [Warning])> {
+    let index = conversation
+        .messages
+        .iter()
+        .position(|held| key_of(held) == key_of(message))?;
+    Some((
+        &conversation.messages[index],
+        banner_warnings(conversation, index),
+    ))
+}
+
 pub fn email_sender(
     ui: &mut Ui,
     palette: &Palette,
@@ -435,17 +457,15 @@ pub fn email_sender(
     me: Option<&Account>,
     trust: &Trust,
 ) -> Option<Act> {
-    let judged = conversation
-        .own_messages()
-        .iter()
-        .find(|own| key_of(own) == key_of(message));
-    let message = judged.unwrap_or(message);
+    let judged = judged_copy(conversation, message);
+    let message = judged.map_or(message, |(judged, _)| judged);
     if me.is_some_and(|me| trust::by_user(message, |address| me.owns(address))) {
         return None;
     }
     ui.add_space(6.0);
-    let warnings = judged.map_or(&[][..], |judged| &judged.warnings);
-    about_sender(ui, palette, trust, message, warnings, &notes(message), None)
+    let banner = judged.map_or(&[][..], |(_, banner)| banner);
+    let weighed = judged.map(|(judged, _)| &judged.warnings[..]);
+    about_sender(ui, palette, trust, message, banner, weighed, None)
 }
 
 fn about_sender(
@@ -454,7 +474,7 @@ fn about_sender(
     trust: &Trust,
     message: &Message,
     warnings: &[Warning],
-    notes: &[String],
+    weighed: Option<&[Warning]>,
     called: Option<String>,
 ) -> Option<Act> {
     let mut act = None;
@@ -469,7 +489,7 @@ fn about_sender(
         match &message.from {
             Some(from) => {
                 sender_line(ui, palette, from).on_hover_ui(|ui| {
-                    act = sender_panel::show(ui, palette, from, warnings, trust);
+                    act = sender_panel::show(ui, palette, from, weighed, trust);
                 });
             }
             None => {
@@ -477,7 +497,7 @@ fn about_sender(
             }
         }
     });
-    for note in notes {
+    for note in notes(message) {
         ui.label(RichText::new(note).size(11.5).color(palette.secondary));
     }
     act
@@ -1475,9 +1495,10 @@ fn bubble(
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use zirbe_store::{Invite, Message, Person};
+    use zirbe_store::{Alert, Conversation, Invite, Message, Person, Warning};
 
-    use super::{folds_more, notes, shown};
+    use super::{folds_more, judged_copy, notes, shown};
+    use crate::sender_panel;
 
     fn invitation(text: &str) -> Message {
         Message {
@@ -1530,6 +1551,67 @@ mod tests {
             reply_to: vec![person(address)],
             ..invitation("Hello")
         }
+    }
+
+    fn with_context(post: Message, reply: Message) -> Conversation {
+        Conversation {
+            key: "<a@x>".into(),
+            account: "me@example.com".into(),
+            title: "Trail day".into(),
+            list: None,
+            members: Vec::new(),
+            messages: vec![post, reply],
+            starts_with_context: true,
+            unread: 0,
+            in_inbox: true,
+            flagged: false,
+            pinned: false,
+            alert: Alert::Default,
+            known: false,
+            copies: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_context_post_keeps_its_own_warnings_for_the_panel_and_hides_its_banner() {
+        let post = Message {
+            message_id: Some("<post@x>".into()),
+            warnings: vec![Warning::FakeReply],
+            ..replying_to("desk@example.com")
+        };
+        let reply = Message {
+            message_id: Some("<reply@x>".into()),
+            ..replying_to("desk@example.com")
+        };
+        let conversation = with_context(post.clone(), reply);
+        let stale = Message {
+            warnings: Vec::new(),
+            ..post
+        };
+        let (judged, banner) = judged_copy(&conversation, &stale).unwrap();
+        assert!(banner.is_empty());
+        assert_eq!(judged.warnings, vec![Warning::FakeReply]);
+        let from = judged.from.as_ref().unwrap();
+        assert!(sender_panel::add(from, &judged.warnings).is_none());
+    }
+
+    #[test]
+    fn a_message_outside_the_judged_view_has_no_judged_copy() {
+        let conversation = with_context(
+            Message {
+                message_id: Some("<post@x>".into()),
+                ..replying_to("desk@example.com")
+            },
+            Message {
+                message_id: Some("<reply@x>".into()),
+                ..replying_to("desk@example.com")
+            },
+        );
+        let elsewhere = Message {
+            message_id: Some("<gone@x>".into()),
+            ..replying_to("desk@example.com")
+        };
+        assert!(judged_copy(&conversation, &elsewhere).is_none());
     }
 
     #[test]
