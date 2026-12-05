@@ -35,9 +35,9 @@ const LINK_KINDS: [&str; 9] = [
     "Look-alike",
     "Outside brand",
     "Outside brand through a click tracker",
-    "Shared",
     "Unfollowed",
     "Through a click tracker (a fact, not a warning)",
+    "On a shared host (a fact, not a warning)",
 ];
 const LINK_EXAMPLES: usize = 5;
 
@@ -280,7 +280,8 @@ fn measure_links(
                 .warnings
                 .iter()
                 .map(link_kind)
-                .chain(link.tracking.then_some(LINK_KINDS.len() - 1));
+                .chain(link.tracking.then_some(LINK_KINDS.len() - 2))
+                .chain(link.shared.then_some(LINK_KINDS.len() - 1));
             for kind in kinds {
                 fired[kind].get_or_insert(&link.host);
             }
@@ -357,8 +358,7 @@ fn link_kind(warning: &LinkWarning) -> usize {
             tracking: false, ..
         } => 4,
         LinkWarning::OutsideBrand { tracking: true, .. } => 5,
-        LinkWarning::Shared => 6,
-        LinkWarning::Unfollowed => 7,
+        LinkWarning::Unfollowed => 6,
     }
 }
 

@@ -210,7 +210,7 @@ where anyone can publish, from which anyone can write. A host where anyone can
 publish, or a click-tracking service, is never approved, whatever the lists
 hold.
 
-A link is checked for seven warnings, about the host it leads to. A numeric
+A link is checked for six warnings, about the host it leads to. A numeric
 address warning is given when the host is an IPv4 or IPv6 address. An
 international letters warning is given when any label of the host is written
 in its encoded `xn--` form; it shows both the name as it reads and as it is. A
@@ -224,10 +224,12 @@ neither one of that brand's domains nor a subdomain of one; when the host is a
 click-tracking service, the warning says that where the link ends up is not
 known until it opens. The click-tracking services are the `CLICK_TRACKERS`
 table in `store/src/links.rs`, matched as the entry itself or a subdomain of
-it. A shared host warning is given when the host is one where anyone can
-publish. An unfollowed warning is given when the link is still a recognized
+it. An unfollowed warning is given when the link is still a recognized
 redirect, because its wrapped address cannot be followed or it is wrapped more
-than five levels deep, since where it ends up is not known.
+than five levels deep, since where it ends up is not known. A host where
+anyone can publish gets no warning, because links to one are common in
+legitimate mail; the link is marked as shared instead, a plain fact that who
+wrote the page is unknown.
 
 Approving a link's site approves the registrable domain of its host, which on a
 platform that gives customers their own subdomains, such as `github.io`, is

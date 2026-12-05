@@ -89,7 +89,6 @@ pub enum LinkWarning {
     WordPress,
     LookAlike { like: String },
     OutsideBrand { brand: String, tracking: bool },
-    Shared,
     Unfollowed,
 }
 
@@ -120,9 +119,6 @@ impl LinkWarning {
             } => format!(
                 "The sender calls itself {brand}, but this link goes through {shown}, a click-tracking service, so where it ends up isn't known until it opens."
             ),
-            LinkWarning::Shared => {
-                format!("Anyone can publish on {shown}, so who wrote this page is unknown.")
-            }
             LinkWarning::Unfollowed => "This link passes through more redirects than Zirbe follows, so where it ends up isn't known.".into(),
         }
     }
@@ -137,6 +133,7 @@ pub struct Link {
     pub approve: Option<String>,
     pub warnings: Vec<LinkWarning>,
     pub tracking: bool,
+    pub shared: bool,
     pub cleaned: Option<String>,
 }
 
@@ -159,6 +156,7 @@ pub fn judge(
     let host = normalized(to.host_str()?);
     let numeric = matches!(to.host(), Some(Host::Ipv4(_) | Host::Ipv6(_)));
     let tracking = is_click_tracker(&host);
+    let shared = is_shared_host(&host);
     let site = registrable(&host).unwrap_or_else(|| host.clone());
     let mut warnings = Vec::new();
     if numeric {
@@ -192,9 +190,6 @@ pub fn judge(
             tracking,
         });
     }
-    if is_shared_host(&host) {
-        warnings.push(LinkWarning::Shared);
-    }
     if unfollowed {
         warnings.push(LinkWarning::Unfollowed);
     }
@@ -213,6 +208,7 @@ pub fn judge(
         approve,
         warnings,
         tracking,
+        shared,
         cleaned,
     })
 }
@@ -482,10 +478,7 @@ mod tests {
             }]
         );
         assert!(w("https://www.paypal.com/", None).is_empty());
-        assert_eq!(
-            w("https://docs.google.com/forms/d/x", None),
-            [LinkWarning::Shared]
-        );
+        assert!(w("https://docs.google.com/forms/d/x", None).is_empty());
         assert_eq!(
             w("https://evil.example/", Some("Microsoft 365")),
             [LinkWarning::OutsideBrand {
@@ -521,6 +514,26 @@ mod tests {
         )
         .unwrap();
         assert!(tracked.tracking && tracked.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_shared_host_is_a_fact_not_a_warning() {
+        let listed = sites(&["docs.google.com"], None);
+        let targets = Targets::default();
+        let shared = judge(
+            "https://docs.google.com/forms/d/x",
+            "",
+            &listed,
+            None,
+            &targets,
+        )
+        .unwrap();
+        assert!(shared.shared);
+        assert!(shared.warnings.is_empty());
+        assert!(!shared.approved);
+        assert_eq!(shared.approve, None);
+        let own = judge("https://www.example.org/", "", &listed, None, &targets).unwrap();
+        assert!(!own.shared);
     }
 
     #[test]
@@ -563,7 +576,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(shared.host, "docs.google.com");
-        assert_eq!(shared.warnings, [LinkWarning::Shared]);
+        assert!(shared.shared);
+        assert!(shared.warnings.is_empty());
         assert_eq!(shared.approve, None);
         let brand = judge(
             "https://login.microsoftonline.com./",
@@ -898,10 +912,6 @@ mod tests {
             }
             .text("u1.ct.sendgrid.net"),
             "The sender calls itself Microsoft, but this link goes through u1.ct.sendgrid.net, a click-tracking service, so where it ends up isn't known until it opens."
-        );
-        assert_eq!(
-            LinkWarning::Shared.text("docs.google.com"),
-            "Anyone can publish on docs.google.com, so who wrote this page is unknown."
         );
         assert_eq!(
             LinkWarning::LookAlike {
