@@ -64,7 +64,11 @@ another domain. A known sender's name is judged that way too, since knowing a
 sender overrules its messages' warnings and not a fault in its name. It offers
 Add to Known senders when the sender is not known; when the message has
 warnings, the panel first says that this clears them and adds the sender only
-when the user confirms. The panel changes nothing until the user clicks,
+when the user confirms. On the post that a private reply answers, the panel
+lists that post's warnings, though its banner is hidden there. For a message
+Zirbe has not judged, such as one Email View still shows after it has left its
+conversation, the panel shows only the name it claims and the other addresses at
+which the user knows that name. The panel changes nothing until the user clicks,
 and Zirbe never prompts the user to accept a name.
 
 ## Sender warnings
@@ -78,9 +82,9 @@ outside Sent, is judged like anyone else's and drawn on the other side of the
 conversation, with its address above it.
 
 A message from an address that is not a known sender, and not from the user, is
-checked for six warnings, unless it is a reaction. A brand warning is given when the name the sender
-claims holds the name of a brand Zirbe ships a list for, and the sender's domain
-is not one of that brand's domains. An invisible characters warning is given
+checked for six warnings, unless it is a reaction. A brand warning is given when
+the name the sender claims holds the name of a brand Zirbe ships a list for, and
+the sender's domain is not one of that brand's domains. An invisible characters warning is given
 when the claimed name or the address holds format characters, such as
 zero-width spaces or direction overrides. An address in the name is warned when
 the claimed name holds an email address at another domain than the sender's. A
