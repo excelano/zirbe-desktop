@@ -375,7 +375,7 @@ struct Renderer {
     built: Option<(u32, f32, bool)>,
     fetched: Fetched,
     scanned: Scanned,
-    chipped: usize,
+    seen: HashMap<u64, Vec<String>>,
     size: Option<(u32, f32, bool)>,
     natural: Option<f32>,
     grown: bool,
@@ -400,7 +400,7 @@ impl Renderer {
             built: None,
             fetched: Fetched::default(),
             scanned: Scanned::default(),
-            chipped: 0,
+            seen: HashMap::new(),
             size: None,
             natural: None,
             grown: false,
@@ -457,7 +457,7 @@ impl Renderer {
 
     fn document(&mut self, width: u32, scale: f32, fetch: bool) -> &mut HtmlDocument {
         if self.built != Some((width, scale, fetch)) {
-            let mut scans = self.scanned.lock().expect("scanned lock").clone();
+            let mut seen = HashMap::new();
             let mut parse = |allowed: HashSet<String>| {
                 let config = DocumentConfig {
                     viewport: Some(Viewport::new(width, 800, scale, ColorScheme::Light)),
@@ -476,7 +476,7 @@ impl Renderer {
                 if !self.images {
                     label_blocked_images(&mut document);
                 }
-                add_qr_links(&mut document, &mut scans);
+                add_qr_links(&mut document, &self.scanned, &mut seen);
                 let marked = mark_links(&mut document, &self.marks);
                 (document, marked)
             };
@@ -499,11 +499,7 @@ impl Renderer {
             self.document = Some(document);
             self.marked = marked;
             self.built = Some((width, scale, fetch));
-            self.chipped = scans.values().filter(|links| !links.is_empty()).count();
-            let mut scanned = self.scanned.lock().expect("scanned lock");
-            for (source, links) in scans {
-                scanned.entry(source).or_insert(links);
-            }
+            self.seen = seen;
         }
         self.document.as_mut().expect("a document")
     }
@@ -514,7 +510,7 @@ impl Renderer {
             self.natural = Some(content_width(self.document(probe, scale, false)));
         }
         let natural = self.natural;
-        if scanned_links(&self.scanned) != self.chipped {
+        if self.scanned_since() {
             self.built = None;
         }
         self.document(width, scale, true);
@@ -560,6 +556,13 @@ impl Renderer {
             natural,
             tiles,
         }
+    }
+
+    fn scanned_since(&self) -> bool {
+        let scanned = self.scanned.lock().expect("scanned lock");
+        self.seen.iter().any(|(key, links)| {
+            links.is_empty() && scanned.get(key).is_some_and(|found| !found.is_empty())
+        })
     }
 
     fn link_at(&self, x: f32, y: f32) -> Option<Link> {
@@ -760,40 +763,61 @@ fn label_blocked_images(document: &mut BaseDocument) {
     }
 }
 
-fn scanned_links(scanned: &Scanned) -> usize {
-    scanned
-        .lock()
-        .expect("scanned lock")
-        .values()
-        .filter(|links| !links.is_empty())
-        .count()
+fn source_key(source: &str) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(source, &mut hasher);
+    std::hash::Hasher::finish(&hasher)
 }
 
-fn add_qr_links(document: &mut BaseDocument, scans: &mut HashMap<String, Vec<String>>) {
-    let sources: Vec<(NodeId, String)> = document
+fn image_key(source: &str) -> Option<(u64, bool)> {
+    let source = source.trim();
+    if remote(source) {
+        let url = url::Url::parse(source).ok()?;
+        Some((source_key(url.as_str()), true))
+    } else {
+        Some((source_key(source), false))
+    }
+}
+
+fn add_qr_links(
+    document: &mut BaseDocument,
+    scanned: &Scanned,
+    seen: &mut HashMap<u64, Vec<String>>,
+) {
+    let images: Vec<(NodeId, u64, bool)> = document
         .tree()
         .iter()
         .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("img")))
-        .filter_map(|(id, node)| Some((id, node.data.attr(local_name!("src"))?.trim().to_string())))
+        .filter_map(|(id, node)| {
+            let (key, is_remote) = image_key(node.data.attr(local_name!("src"))?)?;
+            Some((id, key, is_remote))
+        })
         .collect();
     let mut found = Vec::new();
-    for (image, source) in sources {
-        let key = if remote(&source) {
-            match url::Url::parse(&source) {
-                Ok(url) => url.to_string(),
-                Err(_) => continue,
-            }
-        } else {
-            source
-        };
-        let links = match scans.get(&key) {
+    for (image, key, is_remote) in images {
+        let links = match seen.get(&key) {
             Some(links) => links.clone(),
-            None if !remote(&key) => {
-                let links = crate::qr::links(&data_url(&key));
-                scans.insert(key, links.clone());
+            None => {
+                let known = scanned.lock().expect("scanned lock").get(&key).cloned();
+                let links = match known {
+                    Some(links) => links,
+                    None if is_remote => Vec::new(),
+                    None => {
+                        let source = document
+                            .get_node(image)
+                            .and_then(|node| node.data.attr(local_name!("src")))
+                            .unwrap_or_default();
+                        let links = crate::qr::links(&data_url(source.trim()));
+                        scanned
+                            .lock()
+                            .expect("scanned lock")
+                            .insert(key, links.clone());
+                        links
+                    }
+                };
+                seen.insert(key, links.clone());
                 links
             }
-            None => continue,
         };
         if !links.is_empty() {
             found.push((outermost_link(document, image).unwrap_or(image), links));
@@ -1168,7 +1192,7 @@ fn add_cells(document: &mut BaseDocument, runs: &[Vec<Vec<usize>>]) {
 }
 
 type Fetched = Arc<Mutex<HashMap<String, Bytes>>>;
-type Scanned = Arc<Mutex<HashMap<String, Vec<String>>>>;
+type Scanned = Arc<Mutex<HashMap<u64, Vec<String>>>>;
 
 struct Provider {
     allowed: HashSet<String>,
@@ -1202,7 +1226,7 @@ impl Provider {
                         scanned
                             .lock()
                             .expect("scanned lock")
-                            .insert(url.clone(), crate::qr::links(&bytes));
+                            .insert(source_key(&url), crate::qr::links(&bytes));
                         fetched
                             .lock()
                             .expect("fetched lock")

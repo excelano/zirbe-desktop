@@ -330,25 +330,43 @@ enum Picture {
 
 type Decoded = (egui::ColorImage, Vec<String>);
 
-fn thumbnail(bytes: Vec<u8>, scan: bool) -> Reply<Decoded> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let decoded = image::load_from_memory(&bytes)
-            .map_err(|error| error.to_string())
-            .map(|image| {
-                let small = image.thumbnail(480, 480).to_rgba8();
-                let size = [small.width() as usize, small.height() as usize];
-                let pixels = egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());
-                let links = if scan {
-                    crate::qr::links_in(&image)
-                } else {
-                    Vec::new()
-                };
-                (pixels, links)
+type ThumbJob = (
+    Vec<u8>,
+    bool,
+    std::sync::mpsc::Sender<Result<Decoded, String>>,
+);
+
+#[derive(Default)]
+struct Thumbnailer(std::cell::OnceCell<std::sync::mpsc::Sender<ThumbJob>>);
+
+impl Thumbnailer {
+    fn decode(&self, bytes: Vec<u8>, scan: bool) -> Reply<Decoded> {
+        let jobs = self.0.get_or_init(|| {
+            let (jobs, queue) = std::sync::mpsc::channel::<ThumbJob>();
+            std::thread::spawn(move || {
+                for (bytes, scan, reply) in queue {
+                    let _ = reply.send(thumbnail(&bytes, scan));
+                }
             });
-        let _ = sender.send(decoded);
-    });
-    receiver
+            jobs
+        });
+        let (reply, receiver) = std::sync::mpsc::channel();
+        let _ = jobs.send((bytes, scan, reply));
+        receiver
+    }
+}
+
+fn thumbnail(bytes: &[u8], scan: bool) -> Result<Decoded, String> {
+    let image = crate::qr::decode(bytes)?;
+    let small = image.thumbnail(480, 480).to_rgba8();
+    let size = [small.width() as usize, small.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());
+    let links = if scan {
+        crate::qr::links_in(&image)
+    } else {
+        Vec::new()
+    };
+    Ok((pixels, links))
 }
 
 fn judged_message<'a>(conversation: &'a Conversation, message: &'a Message) -> &'a Message {
@@ -466,6 +484,7 @@ pub struct App {
     thumbs: HashMap<String, bubbles::Thumb>,
     thumb_loads: Vec<(String, Picture, Reply<Vec<u8>>)>,
     thumb_decodes: Vec<(String, Reply<Decoded>)>,
+    thumbnailer: Thumbnailer,
     audio: Audio,
     audio_load: Option<AudioLoad>,
     hearing: Option<Hearing>,
@@ -544,6 +563,7 @@ impl App {
             thumbs: HashMap::new(),
             thumb_loads: Vec::new(),
             thumb_decodes: Vec::new(),
+            thumbnailer: Thumbnailer::default(),
             audio: Audio::default(),
             audio_load: None,
             hearing: None,
@@ -742,7 +762,8 @@ impl App {
                 }
                 (Some(Ok(bytes)), picture) => {
                     let scan = matches!(picture, Picture::Image);
-                    self.thumb_decodes.push((key, thumbnail(bytes, scan)));
+                    self.thumb_decodes
+                        .push((key, self.thumbnailer.decode(bytes, scan)));
                 }
                 (Some(Err(_)), _) => {
                     self.thumbs.insert(key, bubbles::Thumb::Failed);
@@ -5252,6 +5273,33 @@ mod tests {
         };
         assert_eq!(links, &["https://big.example/scan"]);
         assert_eq!(texture.size(), [480, 480]);
+    }
+
+    #[test]
+    fn a_picture_claiming_more_than_the_cap_fails_without_decoding() {
+        let claimed = crate::qr::tests::claiming(8001, 5000);
+        assert_eq!(
+            super::thumbnail(&claimed, true).err().as_deref(),
+            Some(crate::qr::TOO_LARGE)
+        );
+        let mut app = demo_app();
+        let ctx = egui::Context::default();
+        let (reply, receiver) = std::sync::mpsc::channel();
+        reply.send(Ok(claimed)).expect("the bytes");
+        app.thumbs
+            .insert("huge".into(), crate::bubbles::Thumb::Loading);
+        app.thumb_loads
+            .push(("huge".into(), super::Picture::Image, receiver));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while matches!(app.thumbs.get("huge"), Some(crate::bubbles::Thumb::Loading)) {
+            assert!(std::time::Instant::now() < deadline, "never answered");
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll_thumbs(&ctx);
+        }
+        assert!(matches!(
+            app.thumbs.get("huge"),
+            Some(crate::bubbles::Thumb::Failed)
+        ));
     }
 
     fn demo_app() -> App {

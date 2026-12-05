@@ -9,21 +9,25 @@ use url::Url;
 const LONG_SIDE: u32 = 1600;
 const PIXEL_CAP: u64 = 40_000_000;
 
-pub fn links(bytes: &[u8]) -> Vec<String> {
+pub const TOO_LARGE: &str = "The picture is too large to show.";
+
+pub fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
     let reader = || {
         ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
-            .ok()
+            .map_err(|error| error.to_string())
     };
-    let fits = reader()
-        .and_then(|reader| reader.into_dimensions().ok())
-        .is_some_and(|(width, height)| scannable(width, height));
-    if !fits {
-        return Vec::new();
+    let (width, height) = reader()?
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    if !scannable(width, height) {
+        return Err(TOO_LARGE.to_string());
     }
-    reader()
-        .and_then(|reader| reader.decode().ok())
-        .map_or_else(Vec::new, |image| links_in(&image))
+    reader()?.decode().map_err(|error| error.to_string())
+}
+
+pub fn links(bytes: &[u8]) -> Vec<String> {
+    decode(bytes).map_or_else(|_| Vec::new(), |image| links_in(&image))
 }
 
 pub fn links_in(image: &DynamicImage) -> Vec<String> {
@@ -158,6 +162,48 @@ pub(crate) mod tests {
     fn a_large_image_is_scaled_down_before_its_codes_are_read() {
         let image = code_image(&["https://big.example/scan"], 4000);
         assert_eq!(links(&png(&image)), ["https://big.example/scan"]);
+    }
+
+    fn chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut crc = !0u32;
+        for byte in kind.iter().chain(data) {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        let mut bytes = (data.len() as u32).to_be_bytes().to_vec();
+        bytes.extend(kind);
+        bytes.extend(data);
+        bytes.extend((!crc).to_be_bytes());
+        bytes
+    }
+
+    pub(crate) fn claiming(width: u32, height: u32) -> Vec<u8> {
+        let mut header = width.to_be_bytes().to_vec();
+        header.extend(height.to_be_bytes());
+        header.extend([8, 0, 0, 0, 0]);
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend(chunk(b"IHDR", &header));
+        bytes.extend(chunk(b"IDAT", &[]));
+        bytes.extend(chunk(b"IEND", &[]));
+        bytes
+    }
+
+    #[test]
+    fn an_image_claiming_more_than_the_cap_is_never_decoded() {
+        assert_eq!(
+            super::decode(&claiming(8001, 5000)).err().as_deref(),
+            Some(super::TOO_LARGE)
+        );
+        assert_ne!(
+            super::decode(&claiming(80, 50)).err().as_deref(),
+            Some(super::TOO_LARGE)
+        );
     }
 
     #[test]
