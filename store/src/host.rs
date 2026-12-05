@@ -6,7 +6,7 @@ use unicode_security::MixedScript;
 pub fn shown_host(host: &str) -> String {
     let (unicode, decoded) = idna::domain_to_unicode(host);
     if decoded.is_err() || !unicode.split('.').all(MixedScript::is_single_script) {
-        return host.to_string();
+        return idna::domain_to_ascii(host).unwrap_or_else(|_| host.to_string());
     }
     unicode
 }
@@ -71,5 +71,15 @@ mod tests {
         assert!(is_public_suffix("com"));
         assert!(is_public_suffix("github.io"));
         assert!(!is_public_suffix("example.com"));
+    }
+
+    #[test]
+    fn a_look_alike_in_unicode_is_shown_encoded() {
+        assert_eq!(shown_host("\u{0430}pple.com"), "xn--pple-43d.com");
+        assert_eq!(
+            shown_host("b\u{00fc}cher.\u{0430}pple.de"),
+            "xn--bcher-kva.xn--pple-43d.de"
+        );
+        assert_eq!(shown_address("x@\u{0430}pple.com"), "x@xn--pple-43d.com");
     }
 }
