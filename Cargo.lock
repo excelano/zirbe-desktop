@@ -990,9 +990,9 @@ dependencies = [
 
 [[package]]
 name = "clipboard-win"
-version = "5.4.3"
+version = "5.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "052af7878466feccda12ba7a6a67d019d712f296809559b47c12c8cc196d3a9a"
+checksum = "9b76efc7832e7f5d7c01ab24ca5cd8041a47dd58e2f6054bfb53a815a2b4bf6f"
 dependencies = [
  "error-code",
 ]
@@ -7215,7 +7215,7 @@ dependencies = [
 
 [[package]]
 name = "zirbe"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -7254,7 +7254,7 @@ dependencies = [
 
 [[package]]
 name = "zirbe-store"
-version = "0.24.0"
+version = "0.25.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-imap",
