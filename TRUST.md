@@ -147,7 +147,8 @@ message: the newest message with `List-Id` that the user did not really send.
 When the name a list gives itself would draw a brand, invisible characters or
 address in the name warning as the name of that message's sender, the list's
 conversation is titled by that sender's domain instead, unless the only warning
-is the brand warning and a message with `List-Id` from one of that brand's
+is the brand warning and, for each brand the name holds other than one the
+sender's domain belongs to, a message with `List-Id` from one of that brand's
 domains is held. When the deciding message has no sender address, the list is
 titled by its identifier; when every message with `List-Id` is one the user
 really sent, the name stands. `CONVERSATIONS.md` states the title in full.
@@ -203,28 +204,28 @@ rules refuse approves nothing, and People and Sites shows why under it.
 
 ## Links
 
-A link is judged by where it leads. Two redirectors are recognized: a
-Microsoft Safe Link, on any host under `safelinks.protection.outlook.com`, which
-wraps its `url` parameter, and Google's `/url` on any host whose registrable
-domain's first label is `google` (`google.com`, `www.google.co.uk`,
-`www.google.de` and the like), which wraps its `q` parameter, else its `url`
-parameter. A recognized redirector is followed to the address it wraps, through
-any further wrapping. When the wrapped address cannot be followed, because the
-parameter is missing, has no `https` or `http` scheme, names no host or cannot
-be read, the link is judged as the redirector, is never approved, and gets the
-unfollowed warning below. When the link's text is itself a web address or a
-host, on a site other than the one the link leads to (a `www.` prefix and
-subdomains of the text's host count as the same site), the link leads to the
-address its text shows, written with `https://` when the text has no scheme,
-so what the user read is what opens. The text counts as an address only when
-its host ends in a label of at least two letters or an `xn--` label, and
-surrounding parentheses and trailing punctuation are ignored. Text with a
-scheme other than `https` or `http`, or with a user name or password before
-its host, is never followed, and the link is judged as written. Redirects are
-followed at most five levels deep; a link still wrapped after five is judged as
-the redirect it stops at in the same way. A host is read without a trailing dot
-and ignoring case. A link that cannot be read as an address, or that names no
-host, is not judged.
+A link is judged by where it leads. Two redirectors are recognized: a Microsoft
+Safe Link, on any host under `safelinks.protection.outlook.com`, which wraps its
+`url` parameter, and Google's `/url` path, in any case and with or without a
+trailing slash, on any host whose registrable domain's first label is `google`
+(`google.com`, `www.google.co.uk`, `www.google.de` and the like), which wraps
+its `q` parameter, else its `url` parameter. A recognized redirector is followed
+to the address it wraps, through any further wrapping. When the wrapped address
+cannot be followed, because the parameter is missing, has no `https` or `http`
+scheme, names no host or cannot be read, the link is judged as the redirector,
+is never approved, and gets the unfollowed warning below. When the link's text
+is itself a web address or a host, on a site other than the one the link leads
+to (a `www.` prefix and subdomains of the text's host count as the same site),
+the link leads to the address its text shows, written with `https://` when the
+text has no scheme, so what the user read is what opens. The text counts as an
+address only when its host ends in a label of at least two letters or an `xn--`
+label, and surrounding parentheses and trailing punctuation are ignored. Text
+with a scheme other than `https` or `http`, or with a user name or password
+before its host, is never followed, and the link is judged as written. Redirects
+are followed at most five levels deep; a link still wrapped after five is judged
+as the redirect it stops at in the same way. A host is read without a trailing
+dot and ignoring case. A link that cannot be read as an address, or that names
+no host, is not judged.
 
 A link's site is approved when its host matches an entry in Approved sites, as
 the entry itself or a subdomain of it, ignoring case, or when the host's
@@ -249,7 +250,8 @@ not shown; a link with neither text nor an image is followed by its host. With
 and path it leads to, the path cut to 60 characters, and a link that holds only
 an image keeps its image. The page is drawn again when Approved sites, the
 setting or the sender's vouching changes. The marking resists a sender's
-styling: its colour, size, spacing and generated text cannot be overridden, and
+styling: its colour, spacing and generated text cannot be overridden, the host
+is never drawn smaller than 15 pixels, a link cannot clip its own text, and
 marks a message writes itself are removed before the page is marked. A message
 can still cover or clip part of its own page, so the marking is not the
 guarantee; the link panel, which every link that does not open at once opens,

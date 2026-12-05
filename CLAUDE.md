@@ -24,13 +24,15 @@ folder list: special-use roles, modified UTF-7 names, the order shown),
 saved with the account's cache, settled before every sync and applied to the
 synced view until then), `design.rs` (whether an HTML message was laid out as
 designed mail, a newsletter or a receipt, rather than written in a mail
-program), `broad.rs` (the free mail services and public suffixes that Known
-senders, Favorites and Approved sites refuse to trust whole), `host.rs` (a
+program), `broad.rs` (the free mail services, public suffixes and hosts where
+anyone can publish that Known senders, Favorites and Approved sites refuse to
+trust whole), `host.rs` (a
 host's registrable domain, public suffixes, and the readable or encoded form it
 is shown in), `warnings.rs` (the sender warnings: a name that claims a brand
 from another domain, invisible characters, another address in the name, and a
 reply sent to the user in a conversation the user never wrote in, a domain that
-imitates one the user knows, and a domain whose name mixes alphabets),
+imitates one the user knows, and an address whose local part or first domain
+label mixes alphabets),
 `brands.rs` (the brands and their domains that the brand and look-alike
 warnings check), `links.rs` (where a link leads after unwrapping, whether its
 site is approved, and the link warnings), `search.rs` (word-start matching
@@ -38,7 +40,9 @@ that ignores case and accents), `invite.rs` (the text/calendar reader behind
 invitation cards),
 `kinds.rs` (the kinds a message is, from its parts and headers, that
 notification rules match), `thread.rs` (the conversation rules, as connected
-components over the threading headers), `compose.rs` (reply recipients and the
+components over the threading headers, and a list's title, its sender's domain
+when the list names itself after a brand its sender is not), `compose.rs`
+(reply recipients and the
 outgoing message), `secrets.rs` (keyring-core), `cache.rs`, and `server.rs`,
 the `Server` and `Session` traits every IMAP, SMTP and keyring call of the
 worker goes through, with `Live` as the real implementation. Its tests in
@@ -82,8 +86,10 @@ never a URL, checked each minute and reread when a book's revision changes),
 `trust.rs` the view of the conversation list every window read goes through,
 naming each person by the name the user accepted, else the address book's, else
 none so the address shows, deciding each message's warnings and first-message
-note, which conversations are known, and the warnings on mail from each address
-and domain, rebuilt when the synced list, the settings or the address book
+note, which conversations are known, the warnings on mail from each address
+and domain, the site a known sender vouches for, and the domains link
+look-alikes are compared against, rebuilt when the synced list, the settings or
+the address book
 change, `notify.rs` new-mail notifications and the unread count, `instance.rs`
 the one Zirbe per profile (a lock in the cache folder; a second launch raises
 the running window, over the session bus on Linux, and exits), `signin.rs` the
@@ -93,14 +99,14 @@ attachments are audio or video and a video's first frame through ffmpeg,
 running whisper-cli under the calling contract in
 excelano/whisper.cpp-model-small's README, `demo.rs` the sample conversations
 behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,
-`link_panel.rs` the panel a link to a site the user has not approved opens (its
+`link_panel.rs` the panel every link that does not open at once opens (its
 true host, the facts and warnings about it, Approve Site and the ways to open
 it), `qr.rs` the web addresses read offline from the QR codes in a picture,
 and `page.rs` the Email View:
 Blitz (`blitz-html`, pinned to an exact beta) lays out and paints a message's
 HTML on its own thread into tiles the reading pane draws, after adding a link
-after each image holding a QR code and marking each link to a site the user
-has not approved, and its `NetProvider` is the only way the page reaches
+after each image holding a QR code and marking each link that does not open
+at once, and its `NetProvider` is the only way the page reaches
 anything outside the message.
 
 ## Platforms
