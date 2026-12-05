@@ -114,6 +114,13 @@ fn measure(
 ) {
     let mailbox = messages.first().map(|message| message.mailbox.clone());
     let total = messages.len();
+    let window = sent.iter().map(|message| message.date).min();
+    let held = window.map(|start| {
+        messages
+            .iter()
+            .filter(|message| message.date >= start)
+            .count()
+    });
     let mut all = messages;
     all.extend(sent.iter().cloned());
     let mut judged: HashSet<u32> = HashSet::new();
@@ -133,6 +140,14 @@ fn measure(
     for (name, messages) in KINDS.iter().zip(&mut found) {
         let rate = 100.0 * messages.len() as f64 / total.max(1) as f64;
         println!("  {name}: {} ({rate:.2}%)", messages.len());
+        if let (Some(start), Some(held)) = (window, held) {
+            let within = messages
+                .iter()
+                .filter(|message| message.date >= start)
+                .count();
+            let rate = 100.0 * within as f64 / held.max(1) as f64;
+            println!("    within the sent window: {within} of {held} ({rate:.2}%)");
+        }
         messages.sort_by_key(|message| std::cmp::Reverse(message.date));
         for message in messages.iter().take(EXAMPLES) {
             let from = message.from.as_ref().map_or(String::new(), |from| {
