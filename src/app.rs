@@ -35,6 +35,7 @@ use crate::page::Page;
 use crate::palette::{self, Palette};
 use crate::people;
 use crate::people_and_sites::{Blocked, PeopleAndSites};
+use crate::sender_panel::Act;
 use crate::settings::{HtmlOpens, Settings, Who};
 use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
@@ -285,7 +286,7 @@ struct AudioLoad {
 
 struct Judged {
     source: Arc<Vec<Conversation>>,
-    trust: Trust,
+    trust: Arc<Trust>,
     view: Arc<Vec<Conversation>>,
 }
 
@@ -456,7 +457,7 @@ impl App {
             let view = trust::judge(&source, &trust, &self.source.mail().accounts());
             self.judged = Some(Judged {
                 source,
-                trust,
+                trust: Arc::new(trust),
                 view: Arc::new(view),
             });
             self.rejudge = false;
@@ -466,6 +467,23 @@ impl App {
 
     fn conversations(&mut self) -> Arc<Vec<Conversation>> {
         Arc::clone(&self.judged().view)
+    }
+
+    fn trust(&mut self) -> Arc<Trust> {
+        Arc::clone(&self.judged().trust)
+    }
+
+    fn act_on_sender(&mut self, act: Act) {
+        match act {
+            Act::Accept(address, name) => self.settings.accept_name(&address, &name),
+            Act::Know(address) => {
+                if self.settings.know(&address).is_err() {
+                    return;
+                }
+            }
+        }
+        self.settings.save();
+        self.rejudge = true;
     }
 
     fn leave_composer(&mut self) -> bool {
@@ -2261,6 +2279,7 @@ impl App {
             .ctx()
             .input(|input| input.viewport().focused.unwrap_or(true));
         let account = self.account(&conversation.account);
+        let trust = self.trust();
 
         egui::Panel::top("conversation header")
             .frame(
@@ -2480,6 +2499,7 @@ impl App {
         }
         if let Some(web) = self.web.as_ref().filter(|web| web.borrow().maximized) {
             let message = web.borrow().message.clone();
+            let mut act = None;
             let look = web_bubble::Look {
                 text: palette.text,
                 tone: palette.secondary,
@@ -2493,15 +2513,19 @@ impl App {
                 .frame(Frame::new().fill(palette.canvas))
                 .show(ui, |ui| {
                     web_bubble::draw_maximized(ui, &mut web.borrow_mut(), &look, &mut |ui| {
-                        bubbles::email_sender(
+                        act = bubbles::email_sender(
                             ui,
                             &palette,
                             &conversation,
                             &message,
                             account.as_ref(),
+                            &trust,
                         )
                     })
                 });
+            if let Some(act) = act {
+                self.act_on_sender(act);
+            }
             self.web_events(&conversation, ui.ctx());
             return;
         }
@@ -2565,6 +2589,7 @@ impl App {
                                         .as_ref()
                                         .map(|hearing| hearing.key.as_str()),
                                     web: self.web.as_ref(),
+                                    trust: &trust,
                                 },
                             )
                         })
@@ -2606,6 +2631,7 @@ impl App {
                             });
                         }
                         Choice::Join(address) => self.follow(&address, "", false),
+                        Choice::Sender(act) => self.act_on_sender(act),
                         Choice::OpenInCalendar => {
                             if let Some(invite) = &message.invite {
                                 self.fetching.push(Fetching {
@@ -2680,6 +2706,7 @@ impl App {
     fn reading_view(&mut self, ui: &mut Ui, conversation: &Conversation, beside: bool) {
         let palette = self.palette;
         let account = self.account(&conversation.account);
+        let sender_trust = self.trust();
         let Some(reading) = &mut self.reading else {
             return;
         };
@@ -2698,6 +2725,7 @@ impl App {
         let mut toggle = false;
         let mut clicked = None;
         let mut trust = None;
+        let mut act = None;
         let trusted = &self.settings;
         let trusts = |sender: &str| trusted.trusts(sender);
         let mut choice = None;
@@ -2758,12 +2786,13 @@ impl App {
                         }
                     });
                 });
-                bubbles::email_sender(
+                act = bubbles::email_sender(
                     ui,
                     &palette,
                     conversation,
                     &reading.message,
                     account.as_ref(),
+                    &sender_trust,
                 );
                 let files = reading.message.shown_attachments();
                 if !files.is_empty() {
@@ -2837,6 +2866,9 @@ impl App {
         }
         if let Some(clicked) = clicked {
             self.follow(&clicked.href, &clicked.text, true);
+        }
+        if let Some(act) = act {
+            self.act_on_sender(act);
         }
         if close {
             self.reading = None;
@@ -2988,6 +3020,7 @@ impl App {
             | Choice::React(_)
             | Choice::Join(_)
             | Choice::OpenInCalendar
+            | Choice::Sender(_)
             | Choice::ReplyTo
             | Choice::Forward
             | Choice::Copy

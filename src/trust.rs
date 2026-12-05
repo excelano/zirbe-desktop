@@ -49,7 +49,6 @@ impl Trust {
         matches(&self.known, address) || self.book.contains_key(&key(address))
     }
 
-    #[allow(dead_code)]
     pub fn named_elsewhere(&self, name: &str, address: &str) -> Vec<String> {
         let wanted = name.trim().to_lowercase();
         let address = key(address);

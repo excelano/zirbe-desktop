@@ -28,6 +28,7 @@ mod people;
 mod people_and_sites;
 #[cfg(feature = "screenshot")]
 mod screenshot;
+mod sender_panel;
 mod settings;
 mod signin;
 mod system;

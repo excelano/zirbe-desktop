@@ -22,9 +22,10 @@ use crate::dates;
 use crate::list;
 use crate::media::{is_audio, is_video};
 use crate::palette::Palette;
+use crate::sender_panel::{self, Act};
 use crate::settings::Settings;
 use crate::system::Clock;
-use crate::trust;
+use crate::trust::{self, Trust};
 use crate::web_bubble::{self, Look, Shown, WebBubble};
 
 const GAP_FOR_A_TIME: i64 = 60 * 60;
@@ -54,6 +55,7 @@ pub enum Choice {
     React(&'static str),
     Join(String),
     OpenInCalendar,
+    Sender(Act),
 }
 
 pub const REACTIONS: [&str; 6] = ["👍", "👎", "❤", "😂", "‼", "❓"];
@@ -99,6 +101,7 @@ pub struct View<'a> {
     pub sound: Option<Sound<'a>>,
     pub hearing: Option<&'a str>,
     pub web: Option<&'a RefCell<WebBubble>>,
+    pub trust: &'a Trust,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -279,6 +282,7 @@ pub fn show(
         let context = conversation.starts_with_context && index == 0;
         let warnings: &[Warning] = if context { &[] } else { &message.warnings };
         let notes = if mine { Vec::new() } else { notes(message) };
+        let mut act = None;
         if !mine && (!same_sender || !warnings.is_empty() || !notes.is_empty()) {
             let called = match relayed(message) {
                 Some((organizer, _)) => Some(format!("{} via", organizer.display())),
@@ -293,7 +297,7 @@ pub fn show(
                 ui.add_space(EDGE + AVATAR + 8.0 + PADDING.x);
                 ui.vertical(|ui| {
                     ui.set_max_width(widest);
-                    about_sender(ui, palette, message, warnings, &notes, called);
+                    act = about_sender(ui, palette, view.trust, message, warnings, &notes, called);
                 });
             });
         }
@@ -396,7 +400,7 @@ pub fn show(
             choice = choice.or(invitation(ui, message, &around, None));
         }
         let extra = extras(ui, message, mine, shape, view);
-        if let Some(choice) = choice.or(extra) {
+        if let Some(choice) = choice.or(extra).or(act.map(Choice::Sender)) {
             action = Some(Action {
                 message: message.clone(),
                 choice,
@@ -429,28 +433,31 @@ pub fn email_sender(
     conversation: &Conversation,
     message: &Message,
     me: Option<&Account>,
-) {
+    trust: &Trust,
+) -> Option<Act> {
     let judged = conversation
         .own_messages()
         .iter()
         .find(|own| key_of(own) == key_of(message));
     let message = judged.unwrap_or(message);
     if me.is_some_and(|me| trust::by_user(message, |address| me.owns(address))) {
-        return;
+        return None;
     }
     ui.add_space(6.0);
     let warnings = judged.map_or(&[][..], |judged| &judged.warnings);
-    about_sender(ui, palette, message, warnings, &notes(message), None);
+    about_sender(ui, palette, trust, message, warnings, &notes(message), None)
 }
 
 fn about_sender(
     ui: &mut Ui,
     palette: &Palette,
+    trust: &Trust,
     message: &Message,
     warnings: &[Warning],
     notes: &[String],
     called: Option<String>,
-) {
+) -> Option<Act> {
+    let mut act = None;
     if !warnings.is_empty() {
         banner(ui, palette, warnings);
         ui.add_space(4.0);
@@ -461,7 +468,9 @@ fn about_sender(
         }
         match &message.from {
             Some(from) => {
-                sender_line(ui, palette, from);
+                sender_line(ui, palette, from).on_hover_ui(|ui| {
+                    act = sender_panel::show(ui, palette, message, trust);
+                });
             }
             None => {
                 ui.label(RichText::new("Unknown").size(11.5).color(palette.secondary));
@@ -471,6 +480,7 @@ fn about_sender(
     for note in notes {
         ui.label(RichText::new(note).size(11.5).color(palette.secondary));
     }
+    act
 }
 
 fn banner(ui: &mut Ui, palette: &Palette, warnings: &[Warning]) {
