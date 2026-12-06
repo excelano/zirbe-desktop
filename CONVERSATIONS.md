@@ -73,13 +73,13 @@ stands when the brand warning is the only one, the sender's address would draw
 no invisible characters, mixed script or look-alike warning of its own
 (look-alike judged against the brands' domains), and, for each brand the name
 holds other than one the sender's domain belongs to, a message with `List-Id`
-from one of that brand's domains is held. When the deciding message has no sender address
-the title is the list's identifier, and when every message with `List-Id` is one
-the user really sent the name stands. An identifier or domain in the title is
-shown as `TRUST.md` shows a domain. Its members are everyone on `From`, `To` and
-`Cc` across its messages, the posting address and the account's own addresses
-aside; a list conversation shows no notes of people joining or leaving, and no
-reply inside it splits off.
+from one of that brand's domains is held. When the deciding message has no
+sender address the title is the list's identifier, and when every message with
+`List-Id` is one the user really sent the name stands. An identifier or domain
+in the title is shown as `TRUST.md` shows a domain. Its members are everyone on
+`From`, `To` and `Cc` across its messages, the posting address and the account's
+own addresses aside; a list conversation shows no notes of people joining or
+leaving, and no reply inside it splits off.
 
 A reply to the conversation goes to the list's posting address, with the
 subject of the message it answers. A reaction goes only to the person who wrote
@@ -112,9 +112,8 @@ identifier, so the messages that carry it join one conversation, under a check
 that they belong to the meeting. The earliest message held with a given `UID`
 decides the meeting's organizer and attendees; messages sent at the same moment
 are ordered by the lower `Message-ID`, a message without a `Message-ID` sorting
-before one with, then by folder name, then by IMAP UID. That
-message is held to the same check as every other. A message with an empty `UID`
-never qualifies.
+before one with, then by folder name, then by IMAP UID. That message is held to
+the same check as every other. A message with an empty `UID` never qualifies.
 
 A message qualifies when its method is `REQUEST`, `CANCEL` or `PUBLISH` and its
 calendar part names the same organizer as the earliest message, or when its
@@ -251,23 +250,23 @@ it is stored, never from a body fetched for the purpose.
 
 Kinds combine, so a text with a voice clip is Plain text and Audio, with these
 exceptions. A newsletter, a reaction, an invitation and an invitation reply are
-not also Plain or Formatted text. An automatic notice is only Automatic notices, and an
-encrypted message (PGP/MIME, or S/MIME `smime.p7m` that is not only signed) is
-only Anything else. Attachments are recognized by their MIME type or their file
-name's extension.
-Signature parts (`signature.asc`, `smime.p7s`), encryption parts, the calendar
-part of an invitation and the `.ics` copy of it that some senders attach beside
-it, and images under 100 KB that carry a `Content-ID` and are not marked as an
-attachment are not attachments for this purpose, since they come with ordinary
-mail. Every message has at least one kind, because Anything else catches what
-the others do not.
+not also Plain or Formatted text. An automatic notice is only Automatic notices,
+and an encrypted message (PGP/MIME, or S/MIME `smime.p7m` that is not only
+signed) is only Anything else. Attachments are recognized by their MIME type or
+their file name's extension. Signature parts (`signature.asc`, `smime.p7s`),
+encryption parts, the calendar part of an invitation and the `.ics` copy of it
+that some senders attach beside it, and images under 100 KB that carry a
+`Content-ID` and are not marked as an attachment are not attachments for this
+purpose, since they come with ordinary mail. Every message has at least one
+kind, because Anything else catches what the others do not.
 
-For each kind the user chooses who may notify: Everyone, Known senders, Favorites
-or Nobody, each narrower than the one before. A known sender is one in Known
-senders or Favorites, or in the address book, as `TRUST.md` defines. Favorites is one list of addresses and domains. An address matches itself,
+For each kind the user chooses who may notify: Everyone, Known senders,
+Favorites or Nobody, each narrower than the one before. A known sender is one in
+Known senders or Favorites, or in the address book, as `TRUST.md` defines.
+Favorites is one list of addresses and domains. An address matches itself,
 ignoring case, and a domain matches itself and its subdomains; an entry typed
-with a leading `@` is a domain. Each
-conversation is set to Default, Always notify or Mute.
+with a leading `@` is a domain. Each conversation is set to Default, Always
+notify or Mute.
 
 For one arriving message, the decision runs in this order. If new mail
 notifications are off, it does not notify. If its conversation is set to Mute,
