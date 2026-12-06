@@ -3210,26 +3210,44 @@ mod tests {
     #[test]
     fn the_output_names_the_generator_and_unicode_but_no_commit() {
         let (tables, vectors) = (tables(), vectors());
-        for (_, text) in &tables {
-            assert!(text.contains("zirbe-desktop's parity example"));
-        }
-        assert!(tables[0].1.contains("Unicode 18.0.0"));
-        assert!(tables[1].1.contains("Unicode 18.0.0"));
+        let unicode = format!("Unicode {} data", unicode_version());
+        let idna = format!("the idna crate's Unicode {IDNA_UNICODE_VERSION} UTS 46 data");
+        assert!(tables[0].1.contains(&unicode));
+        assert!(tables[1].1.contains(&unicode));
+        assert!(tables[2].1.contains(&idna));
         assert!(
             tables[2]
                 .1
-                .contains("the idna crate's Unicode 17.0.0 UTS 46 data")
+                .contains(&format!("static let version = \"{IDNA_UNICODE_VERSION}\""))
         );
-        assert!(tables[2].1.contains("static let version = \"17.0.0\""));
-        for text in tables.iter().map(|(_, text)| text).chain([&vectors]) {
-            assert!(!text.contains("commit"));
-            assert!(!text.contains("modified"));
-            assert!(!text.contains(env!("CARGO_PKG_VERSION")));
-        }
         let cases: Value = serde_json::from_str(&vectors).unwrap();
-        assert_eq!(cases["unicode"], "18.0.0");
-        assert_eq!(cases["idna_unicode"], "17.0.0");
-        assert_eq!(cases["generator"], "zirbe-desktop's parity example");
+        assert_eq!(cases["unicode"], unicode_version());
+        assert_eq!(cases["idna_unicode"], IDNA_UNICODE_VERSION);
+        assert_eq!(cases["generator"], GENERATOR);
+        let mut headers: Vec<String> = tables
+            .iter()
+            .map(|(_, text)| {
+                let header: Vec<&str> = text
+                    .lines()
+                    .take_while(|line| line.starts_with("//"))
+                    .collect();
+                assert!(header.concat().contains(GENERATOR));
+                header.join("\n")
+            })
+            .collect();
+        headers.extend(
+            cases
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, value)| value.is_string())
+                .map(|(key, value)| format!("{key} {value}")),
+        );
+        for header in &headers {
+            assert!(!header.contains("commit"), "{header}");
+            assert!(!header.contains("modified"), "{header}");
+            assert!(!header.contains(env!("CARGO_PKG_VERSION")), "{header}");
+        }
     }
 
     #[test]
