@@ -252,10 +252,11 @@ not shown; a link with neither text nor an image is followed by its host. With
 and path it leads to, the path cut to 60 characters, and a link that holds only
 an image keeps its image. The page is drawn again when Approved sites, the
 setting or the sender's vouching changes. The marking resists a sender's
-styling: its colour, spacing and generated text cannot be overridden, the host
-is never drawn smaller than 15 pixels, a link cannot clip its own text, and
-marks a message writes itself are removed before the page is marked. A message
-can still cover or clip part of its own page, so the marking is not the
+styling of the link and its host: their colour, spacing and generated text
+cannot be overridden, the host's font size is never below 15 pixels, a link
+cannot clip its own text, and marks a message writes itself are removed before
+the page is marked. A message can still cover, clip, fade, filter or scale part
+of its own page from an element around a link, so the marking is not the
 guarantee; the link panel, which every link that does not open at once opens,
 always shows the true host.
 
