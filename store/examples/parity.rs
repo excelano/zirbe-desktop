@@ -163,30 +163,36 @@ fn rule_tables() -> String {
         Broad::SharedHost,
         Broad::Forwarder,
     ]
-    .map(|broad| format!("{broad:?}|{}", broad.reason()));
-    swift_file(
-        "GeneratedTables",
-        &[
-            constant("shortestEdited", SHORTEST_EDITED),
-            constant("unwrappedLevels", UNWRAPPED_LEVELS),
-            string("safeLinks", SAFE_LINKS),
-            lines("brands", brands),
-            lines("freeMail", owned(FREE_MAIL)),
-            lines("sharedHosts", owned(SHARED_HOSTS)),
-            lines("clickTrackers", owned(CLICK_TRACKERS)),
-            lines("trackingParameters", owned(TRACKING_PARAMETERS)),
-            lines("wordpressFolders", owned(WORDPRESS_FOLDERS)),
-            lines(
-                "formatRanges",
-                FORMAT
-                    .iter()
-                    .map(|(first, last)| format!("{first:04X} {last:04X}")),
-            ),
-            lines("replyPrefixes", owned(REPLY)),
-            lines("forwardPrefixes", owned(FORWARD)),
-            lines("broadReasons", reasons),
-        ],
-    )
+    .map(|broad| string(reason_name(broad), broad.reason()));
+    let tables = [
+        constant("shortestEdited", SHORTEST_EDITED),
+        constant("unwrappedLevels", UNWRAPPED_LEVELS),
+        string("safeLinks", SAFE_LINKS),
+        lines("brands", brands),
+        lines("freeMail", owned(FREE_MAIL)),
+        lines("sharedHosts", owned(SHARED_HOSTS)),
+        lines("clickTrackers", owned(CLICK_TRACKERS)),
+        lines("trackingParameters", owned(TRACKING_PARAMETERS)),
+        lines("wordpressFolders", owned(WORDPRESS_FOLDERS)),
+        lines(
+            "formatRanges",
+            FORMAT
+                .iter()
+                .map(|(first, last)| format!("{first:04X} {last:04X}")),
+        ),
+        lines("replyPrefixes", owned(REPLY)),
+        lines("forwardPrefixes", owned(FORWARD)),
+    ];
+    swift_file("GeneratedTables", &[&tables[..], &reasons[..]].concat())
+}
+
+fn reason_name(broad: Broad) -> &'static str {
+    match broad {
+        Broad::PublicSuffix => "publicSuffixReason",
+        Broad::FreeMail => "freeMailReason",
+        Broad::SharedHost => "sharedHostReason",
+        Broad::Forwarder => "forwarderReason",
+    }
 }
 
 fn unicode_tables() -> String {
