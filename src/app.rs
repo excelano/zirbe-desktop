@@ -120,10 +120,17 @@ const WEB_VIEW_WIDTH: f32 = 680.0;
 const WEB_VIEW_NARROWEST: f32 = 480.0;
 const PREFETCH: usize = 5;
 
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    Page(&'a Message),
+    Offered(&'a Message),
+}
+
 enum Unsubscribing {
     Reading {
         conversation: String,
         account: String,
+        message: Message,
         reply: Reply<zirbe_store::Original>,
     },
     Asking {
@@ -2046,27 +2053,28 @@ impl App {
         )
     }
 
-    fn follow(&mut self, href: &str, text: &str, from: Option<&Message>) {
+    fn follow(&mut self, href: &str, text: &str, origin: Origin<'_>) {
+        let (Origin::Page(from) | Origin::Offered(from)) = origin;
         if href.trim().to_ascii_lowercase().starts_with("mailto:") {
             (self.opener)(href.trim());
             return;
         }
         let trust = self.trust();
-        let Some(link) = Marks::new(&self.settings, from, &trust).judge(href, text) else {
+        let Some(link) = Marks::new(&self.settings, Some(from), &trust).judge(href, text) else {
             return;
         };
-        if from.is_some() && link.opens_at_once() {
+        if matches!(origin, Origin::Page(_)) && link.opens_at_once() {
             (self.opener)(&link.address);
             return;
         }
-        let sender_warned = from.is_some_and(|message| !message.warnings.is_empty());
+        let sender_warned = !from.warnings.is_empty();
         self.link_panel = Some(LinkPanel {
             warned: sender_warned || !link.warnings.is_empty(),
             link,
-            sender: from.and_then(|message| {
-                let person = message.from.as_ref()?;
-                Some((person.address.clone(), message.warnings.clone()))
-            }),
+            sender: from
+                .from
+                .as_ref()
+                .map(|person| (person.address.clone(), from.warnings.clone())),
             refusal: None,
             focused: false,
         });
@@ -2100,11 +2108,13 @@ impl App {
             Unsubscribing::Reading {
                 conversation,
                 account,
+                message,
                 reply,
             } => match arrived(&reply, ctx) {
                 None => Some(Unsubscribing::Reading {
                     conversation,
                     account,
+                    message,
                     reply,
                 }),
                 Some(Ok(original)) => {
@@ -2137,7 +2147,7 @@ impl App {
                         })
                     } else {
                         match on_web {
-                            Some(address) => self.follow(address, "", None),
+                            Some(address) => self.follow(address, "", Origin::Offered(&message)),
                             None => {
                                 self.failures.insert(
                                     conversation,
@@ -2693,6 +2703,7 @@ impl App {
                         conversation: conversation.key.clone(),
                         account: conversation.account.clone(),
                         reply: self.source.mail().original(&conversation.account, &message),
+                        message,
                     });
                 }
                 ui.vertical_centered(|ui| {
@@ -2922,8 +2933,10 @@ impl App {
                                 at: std::time::Instant::now(),
                             });
                         }
-                        Choice::Join(address) => self.follow(&address, "", None),
-                        Choice::Link(address) => self.follow(&address, "", Some(&message)),
+                        Choice::Join(address) => {
+                            self.follow(&address, "", Origin::Offered(&message))
+                        }
+                        Choice::Link(address) => self.follow(&address, "", Origin::Page(&message)),
                         Choice::Sender(act) => self.act_on_sender(act),
                         Choice::OpenInCalendar => {
                             if let Some(invite) = &message.invite {
@@ -3168,7 +3181,7 @@ impl App {
         }
         if let Some((clicked, message)) = clicked {
             let from = judged_message(conversation, &message);
-            self.follow(&clicked.href, &clicked.text, Some(from));
+            self.follow(&clicked.href, &clicked.text, Origin::Page(from));
         }
         if let Some(act) = act {
             self.act_on_sender(act);
@@ -3300,7 +3313,7 @@ impl App {
             web_bubble::Event::Link(link) => {
                 let message = web.borrow().message.clone();
                 let from = judged_message(conversation, &message);
-                self.follow(&link.href, &link.text, Some(from));
+                self.follow(&link.href, &link.text, Origin::Page(from));
             }
             web_bubble::Event::Read => {
                 let message = web.borrow().message.clone();
@@ -4404,8 +4417,8 @@ mod tests {
     use zirbe_store::Draft;
 
     use super::{
-        App, Fetching, Pane, Purpose, Reading, Source, Work, alert_for, badged, favorite_refusal,
-        known_refusal, offers, opens_in_web_view,
+        App, Fetching, Origin, Pane, Purpose, Reading, Source, Unsubscribing, Work, alert_for,
+        badged, favorite_refusal, known_refusal, offers, opens_in_web_view,
     };
     use crate::composer::Composer;
     use crate::demo::Demo;
@@ -5082,7 +5095,11 @@ mod tests {
         let opened = recording(&mut app);
         app.settings.approve("example.org").unwrap();
         let message = unread("ana@vendor.example", &[]);
-        app.follow("https://www.example.org/a", "Read more", Some(&message));
+        app.follow(
+            "https://www.example.org/a",
+            "Read more",
+            Origin::Page(&message),
+        );
         assert!(app.link_panel.is_none());
         assert_eq!(*opened.borrow(), ["https://www.example.org/a"]);
     }
@@ -5094,15 +5111,100 @@ mod tests {
         app.settings.approve("example.org").unwrap();
         let message = unread("ana@vendor.example", &[]);
         let panel_host = |app: &App| app.link_panel.as_ref().map(|panel| panel.link.host.clone());
-        app.follow("https://garden.example/a", "", Some(&message));
+        app.follow("https://garden.example/a", "", Origin::Page(&message));
         assert_eq!(panel_host(&app).as_deref(), Some("garden.example"));
         app.link_panel = None;
-        app.follow("https://www.example.org/wp-admin/x", "", Some(&message));
+        app.follow(
+            "https://www.example.org/wp-admin/x",
+            "",
+            Origin::Page(&message),
+        );
         assert_eq!(panel_host(&app).as_deref(), Some("www.example.org"));
         app.link_panel = None;
-        app.follow("https://www.example.org/a", "", None);
+        app.follow("https://www.example.org/a", "", Origin::Offered(&message));
         assert_eq!(panel_host(&app).as_deref(), Some("www.example.org"));
         assert!(opened.borrow().is_empty());
+    }
+
+    fn unsubscribe_page(app: &mut App, message: Message, address: &str) {
+        let (reply, receiver) = std::sync::mpsc::channel();
+        reply
+            .send(Ok(zirbe_store::Original {
+                text: String::new(),
+                attachments: Vec::new(),
+                unsubscribe: vec![address.to_string()],
+            }))
+            .unwrap();
+        app.unsubscribing = Some(Unsubscribing::Reading {
+            conversation: "list".into(),
+            account: "me@example.org".into(),
+            message,
+            reply: receiver,
+        });
+        app.unsubscribe_step(&egui::Context::default());
+    }
+
+    #[test]
+    fn join_on_an_approved_site_still_opens_the_panel_with_the_sender() {
+        let mut app = demo_app();
+        let opened = recording(&mut app);
+        app.settings.approve("meet.example").unwrap();
+        let message = unread("ana@vendor.example", &[]);
+        app.follow("https://meet.example/j/1", "", Origin::Offered(&message));
+        let panel = app.link_panel.as_ref().expect("the panel");
+        assert_eq!(
+            panel.sender,
+            Some(("ana@vendor.example".to_string(), vec![]))
+        );
+        assert!(opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn join_from_a_warned_sender_offers_no_approve_site() {
+        let mut app = demo_app();
+        recording(&mut app);
+        let mut message = unread("ana@vendor.example", &[]);
+        message.warnings = vec![Warning::FakeReply];
+        app.follow("https://meet.example/j/1", "", Origin::Offered(&message));
+        let panel = app.link_panel.as_ref().expect("the panel");
+        assert!(panel.warned);
+        assert!(
+            !crate::link_panel::buttons(&panel.link, panel.warned)
+                .contains(&crate::link_panel::Button::Approve)
+        );
+    }
+
+    #[test]
+    fn a_web_unsubscribe_on_an_approved_site_still_opens_the_panel_with_the_sender() {
+        let mut app = demo_app();
+        let opened = recording(&mut app);
+        app.settings.approve("lists.example").unwrap();
+        unsubscribe_page(
+            &mut app,
+            unread("ana@vendor.example", &[]),
+            "https://lists.example/out",
+        );
+        let panel = app.link_panel.as_ref().expect("the panel");
+        assert_eq!(
+            panel.sender,
+            Some(("ana@vendor.example".to_string(), vec![]))
+        );
+        assert!(opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_web_unsubscribe_from_a_warned_sender_offers_no_approve_site() {
+        let mut app = demo_app();
+        recording(&mut app);
+        let mut message = unread("ana@vendor.example", &[]);
+        message.warnings = vec![Warning::FakeReply];
+        unsubscribe_page(&mut app, message, "https://lists.example/out");
+        let panel = app.link_panel.as_ref().expect("the panel");
+        assert!(panel.warned);
+        assert!(
+            !crate::link_panel::buttons(&panel.link, panel.warned)
+                .contains(&crate::link_panel::Button::Approve)
+        );
     }
 
     #[test]
@@ -5111,7 +5213,7 @@ mod tests {
         recording(&mut app);
         let mut message = unread("ana@vendor.example", &[]);
         message.warnings = vec![Warning::FakeReply];
-        app.follow("https://garden.example/a", "", Some(&message));
+        app.follow("https://garden.example/a", "", Origin::Page(&message));
         let panel = app.link_panel.as_ref().expect("the panel");
         assert_eq!(
             panel.sender,
@@ -5126,18 +5228,18 @@ mod tests {
         app.settings.approve("example.org").unwrap();
         let mut message = unread("ana@vendor.example", &[]);
         message.warnings = vec![Warning::FakeReply];
-        app.follow("https://garden.example/a", "", Some(&message));
+        app.follow("https://garden.example/a", "", Origin::Page(&message));
         let panel = app.link_panel.as_ref().expect("the panel");
         assert!(panel.link.warnings.is_empty());
         assert!(panel.warned);
         app.link_panel = None;
-        app.follow("https://www.example.org/a", "", Some(&message));
+        app.follow("https://www.example.org/a", "", Origin::Page(&message));
         assert!(app.link_panel.is_none());
         assert_eq!(*opened.borrow(), ["https://www.example.org/a"]);
         app.follow(
             "https://garden.example/a",
             "",
-            Some(&unread("ana@vendor.example", &[])),
+            Origin::Page(&unread("ana@vendor.example", &[])),
         );
         assert!(!app.link_panel.as_ref().expect("the panel").warned);
     }
@@ -5151,7 +5253,7 @@ mod tests {
         ctx.memory_mut(|memory| memory.request_focus(elsewhere));
         let mut message = unread("ana@vendor.example", &[]);
         message.warnings = vec![Warning::FakeReply];
-        app.follow("https://garden.example/a", "", Some(&message));
+        app.follow("https://garden.example/a", "", Origin::Page(&message));
         key_frame(&mut app, &ctx, Vec::new());
         let focused = ctx.memory(|memory| memory.focused());
         assert!(
@@ -5162,7 +5264,7 @@ mod tests {
 
     fn warned_panel(app: &mut App) {
         let message = unread("ana@vendor.example", &[]);
-        app.follow("http://192.0.2.7/login", "", Some(&message));
+        app.follow("http://192.0.2.7/login", "", Origin::Page(&message));
         assert!(app.link_panel.is_some());
     }
 
@@ -5274,7 +5376,7 @@ mod tests {
         app.follow(
             "https://lindenmoor-offers.example/spring",
             "the spring offers page",
-            Some(&message),
+            Origin::Page(&message),
         );
         let link = app.link_panel.as_ref().expect("the panel").link.clone();
         let site = link.approve.clone().expect("an approvable site");
