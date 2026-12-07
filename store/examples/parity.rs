@@ -3159,7 +3159,14 @@ fn list_conversations() -> Value {
     };
     scenes.push((
         "the user's Sent copy is the one shown",
-        vec![copy, delivered],
+        vec![
+            to_list(
+                hiking(message("z", &[], "ana@example.com", 0)),
+                "hiking@example.org",
+            ),
+            copy,
+            delivered,
+        ],
     ));
     let only_mine = Message {
         mailbox: "INBOX".into(),
@@ -3291,7 +3298,59 @@ fn list_conversations() -> Value {
     };
     scenes.push((
         "the user's post to a list by Cc in another case",
-        vec![by_cc, by_cc_delivered],
+        vec![earlier.clone(), by_cc, by_cc_delivered],
+    ));
+    let to_bob = sent(to_list(message("a", &[], ME, 1), "bob@example.com"));
+    let names_bob = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(mailing_list(
+            "hiking.lists.example.org",
+            "Hiking Club",
+            Some("bob@example.com"),
+        )),
+        ..to_bob.clone()
+    };
+    scenes.push((
+        "a forged copy names the user's recipient as a list's posting address",
+        vec![earlier.clone(), to_bob, names_bob.clone()],
+    ));
+    let mut list_and_bob = sent(to_list(
+        message("a", &[], ME, 1),
+        "hiking@lists.example.org",
+    ));
+    list_and_bob.cc = vec![person("bob@example.com")];
+    let private = sent(to_list(message("p", &[], ME, 5), "bob@example.com"));
+    scenes.push((
+        "the user's private mail to someone a forged copy names as the list's address",
+        vec![
+            earlier.clone(),
+            list_and_bob.clone(),
+            Message {
+                to: list_and_bob.to.clone(),
+                cc: list_and_bob.cc.clone(),
+                ..names_bob
+            },
+            private,
+        ],
+    ));
+    let alone = sent(to_list(
+        message("a", &[], ME, 1),
+        "hiking@lists.example.org",
+    ));
+    let alone_delivered = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(mailing_list(
+            "hiking.lists.example.org",
+            "Hiking Club",
+            Some("hiking@lists.example.org"),
+        )),
+        ..alone.clone()
+    };
+    scenes.push((
+        "the user's post with nothing else from the list held",
+        vec![alone, alone_delivered],
     ));
     scenes
         .into_iter()

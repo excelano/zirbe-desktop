@@ -152,8 +152,7 @@ mixed script or look-alike warning of its own (look-alike judged against the
 brands' domains), and, for each brand the name holds other than one the
 sender's domain belongs to, a message with `List-Id` from one of that brand's
 domains is held. When the deciding message has no sender address, the list is
-titled by its identifier; when every message with `List-Id` is one the user
-really sent, the name stands. `CONVERSATIONS.md` states the title in full.
+titled by its identifier. `CONVERSATIONS.md` states the title in full.
 
 A warning is shown as a banner above its message in the reading pane, and as a
 mark before its conversation's title in the list. Warnings follow the lists and
