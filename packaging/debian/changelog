@@ -1,3 +1,11 @@
+zirbe (0.26.1) unstable; urgency=medium
+
+  * Archiving on an account with a folder named in a non-Latin script no longer stops mail syncing
+  * An email with an unusual character in a link's scheme is drawn instead of failing to show
+  * A list named after a brand keeps its name only when its sender's address draws no warning of its own
+
+ -- David M. Anderson <david.anderson@excelano.com>  Mon, 07 Dec 2026 09:14:09 -0600
+
 zirbe (0.26.0) unstable; urgency=medium
 
   * A link can't clip its own address or restyle its first letter, and the site named after a link grows with the text around it
