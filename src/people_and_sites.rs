@@ -327,6 +327,18 @@ mod tests {
     }
 
     #[test]
+    fn a_favorite_with_doubled_at_signs_is_refused_as_free_mail() {
+        let mut settings = Settings::default();
+        let mut people = PeopleAndSites {
+            new_favorite: "@@gmail.com".into(),
+            ..Default::default()
+        };
+        people.add_favorite(&mut settings);
+        assert_eq!(people.favorite_note, Some(Note::Refused(Broad::FreeMail)));
+        assert!(settings.favorites.is_empty());
+    }
+
+    #[test]
     fn an_entry_already_listed_says_so_and_stays_in_its_field() {
         let mut settings = Settings::default();
         settings.know("ana@vendor.example").unwrap();

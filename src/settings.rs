@@ -325,7 +325,7 @@ fn narrow<'a>(entries: impl IntoIterator<Item = &'a String>) -> Vec<String> {
 
 fn normalized(entry: &str) -> String {
     let entry = entry.trim();
-    entry.strip_prefix('@').unwrap_or(entry).to_lowercase()
+    entry.trim_start_matches('@').to_lowercase()
 }
 
 fn site_host(text: &str) -> Option<String> {
@@ -695,7 +695,10 @@ mod tests {
         let mut settings = Settings::default();
         assert_eq!(settings.favor("gmail.com"), Err(Broad::FreeMail));
         assert_eq!(settings.favor("@co.uk"), Err(Broad::PublicSuffix));
+        assert_eq!(settings.favor("@@gmail.com"), Err(Broad::FreeMail));
+        assert_eq!(settings.know("@@gmail.com"), Err(Broad::FreeMail));
         assert!(settings.favorites.is_empty());
+        assert!(settings.known_senders.is_empty());
         assert_eq!(settings.favor("ana@gmail.com"), Ok(()));
         assert_eq!(settings.favorites, ["ana@gmail.com"]);
     }
