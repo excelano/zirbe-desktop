@@ -120,10 +120,9 @@ impl Settings {
     }
 
     pub fn favor(&mut self, entry: &str) -> Result<(), Broad> {
-        let entry = normalized(entry);
-        if entry.is_empty() || entry.contains(char::is_whitespace) {
+        let Some(entry) = readable(entry) else {
             return Ok(());
-        }
+        };
         if let Some(broad) = too_broad_sender(&entry) {
             return Err(broad);
         }
@@ -132,8 +131,8 @@ impl Settings {
     }
 
     pub fn unfavor(&mut self, entry: &str) {
-        let entry = normalized(entry);
-        self.favorites.retain(|favorite| *favorite != entry);
+        let stored = stored_form(&self.favorites, entry);
+        self.favorites.retain(|favorite| *favorite != stored);
     }
 
     pub fn known_entries(&self) -> Vec<String> {
@@ -146,10 +145,9 @@ impl Settings {
     }
 
     pub fn know(&mut self, entry: &str) -> Result<(), Broad> {
-        let entry = normalized(entry);
-        if entry.is_empty() || entry.contains(char::is_whitespace) {
+        let Some(entry) = readable(entry) else {
             return Ok(());
-        }
+        };
         if let Some(broad) = too_broad_sender(&entry) {
             return Err(broad);
         }
@@ -174,8 +172,8 @@ impl Settings {
     }
 
     pub fn forget(&mut self, entry: &str) {
-        let entry = normalized(entry);
-        self.known_senders.retain(|known| known.entry != entry);
+        let stored = stored_form(self.known_senders.iter().map(|known| &known.entry), entry);
+        self.known_senders.retain(|known| known.entry != stored);
     }
 
     pub fn accept_name(&mut self, address: &str, name: &str) {
@@ -328,6 +326,20 @@ fn normalized(entry: &str) -> String {
     entry.trim_start_matches('@').to_lowercase()
 }
 
+fn stored_form<'a>(stored: impl IntoIterator<Item = &'a String>, entry: &str) -> String {
+    let typed = entry.trim();
+    if stored.into_iter().any(|row| row == typed) {
+        typed.to_string()
+    } else {
+        normalized(entry)
+    }
+}
+
+fn readable(entry: &str) -> Option<String> {
+    let entry = normalized(entry);
+    (!entry.is_empty() && !entry.contains(char::is_whitespace)).then_some(entry)
+}
+
 fn site_host(text: &str) -> Option<String> {
     let text = text.trim();
     if text.contains(' ') {
@@ -459,6 +471,36 @@ mod tests {
             Alert::Default,
             false
         ));
+    }
+
+    #[test]
+    fn a_stored_entry_with_a_leading_at_can_be_removed() {
+        let mut settings = Settings::ephemeral();
+        settings.favorites = vec!["@family.example".into(), "family.example".into()];
+        settings.unfavor("@family.example");
+        assert_eq!(settings.favorites, vec!["family.example".to_string()]);
+    }
+
+    #[test]
+    fn a_known_sender_with_a_leading_at_can_be_removed() {
+        let mut settings = Settings::ephemeral();
+        settings.known_senders = vec![
+            KnownSender {
+                entry: "@vendor.example".into(),
+                name: None,
+            },
+            KnownSender {
+                entry: "vendor.example".into(),
+                name: None,
+            },
+        ];
+        settings.forget("@vendor.example");
+        let left: Vec<_> = settings
+            .known_senders
+            .iter()
+            .map(|k| k.entry.as_str())
+            .collect();
+        assert_eq!(left, vec!["vendor.example"]);
     }
 
     #[test]
