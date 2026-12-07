@@ -27,14 +27,46 @@ pub(crate) fn conversations(
                 .as_ref()
                 .is_some_and(|id| all.contains(id))
     });
+    let sent_to: HashMap<&str, HashSet<String>> = messages
+        .iter()
+        .filter(|message| {
+            message.in_sent
+                && message
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| me.owns(&from.address))
+        })
+        .filter_map(|message| {
+            let recipients = message
+                .to
+                .iter()
+                .chain(&message.cc)
+                .map(|person| person.address.to_lowercase());
+            Some((message.message_id.as_deref()?, recipients.collect()))
+        })
+        .collect();
+    let own_list = |message: &Message| -> Option<List> {
+        let list = message.mailing_list.as_ref()?;
+        let sent = message
+            .message_id
+            .as_deref()
+            .filter(|_| !message.in_sent)
+            .and_then(|id| sent_to.get(id));
+        sent.is_none_or(|recipients| {
+            list.post
+                .as_ref()
+                .is_some_and(|post| recipients.contains(&post.to_lowercase()))
+        })
+        .then(|| list.clone())
+    };
     let posts: HashMap<String, String> = messages
         .iter()
-        .filter_map(|message| message.mailing_list.as_ref())
-        .filter_map(|list| Some((list.post.clone()?, list.id.clone())))
+        .filter_map(own_list)
+        .filter_map(|list| Some((list.post?, list.id)))
         .collect();
     let direct_list_of = |message: &Message| -> Option<String> {
-        if let Some(list) = &message.mailing_list {
-            return Some(list.id.clone());
+        if let Some(list) = own_list(message) {
+            return Some(list.id);
         }
         message
             .to
@@ -206,7 +238,12 @@ fn list_conversation(
     let listed: Vec<&Message> = held
         .iter()
         .copied()
-        .filter(|message| message.mailing_list.is_some())
+        .filter(|message| {
+            message
+                .mailing_list
+                .as_ref()
+                .is_some_and(|list| list.id == id)
+        })
         .collect();
     let newest = listed.iter().max_by_key(|message| message.date);
     let deciding = listed
@@ -1272,6 +1309,105 @@ pub(crate) mod tests {
             found[0].list.as_ref().and_then(|list| list.post.as_deref()),
             Some("hiking@example.org")
         );
+    }
+
+    fn sent_and_delivered(to: &str, list: List) -> (Message, Message) {
+        let mut sent = addressed(message("a", &[], ME, 1), &[to], &[]);
+        sent.mailbox = "Sent".into();
+        sent.in_sent = true;
+        let delivered = Message {
+            mailbox: "INBOX".into(),
+            in_sent: false,
+            mailing_list: Some(list),
+            ..sent.clone()
+        };
+        (sent, delivered)
+    }
+
+    #[test]
+    fn a_forged_copy_of_your_message_does_not_put_it_in_a_list_you_did_not_post_to() {
+        let (sent, forged) = sent_and_delivered(
+            "bob@example.com",
+            List {
+                id: "evil.example".into(),
+                name: "PayPal Security".into(),
+                post: Some("evil@example.net".into()),
+            },
+        );
+        for held in [vec![sent.clone(), forged.clone()], vec![forged, sent]] {
+            let found = conversations(&account(), &BTreeSet::new(), held);
+            assert_eq!(found.len(), 1);
+            assert!(found[0].list.is_none());
+            assert_eq!(found[0].title, "Lunch");
+            assert_eq!(found[0].messages.len(), 1);
+            assert!(found[0].messages[0].in_sent);
+            assert_eq!(found[0].copies.len(), 2);
+        }
+    }
+
+    #[test]
+    fn your_post_to_a_list_keeps_the_list_when_the_lists_copy_arrives() {
+        let list = List {
+            id: "hiking.lists.example.org".into(),
+            name: "Hiking Club".into(),
+            post: Some("hiking@lists.example.org".into()),
+        };
+        let (sent, delivered) = sent_and_delivered("hiking@lists.example.org", list.clone());
+        let earlier = addressed(
+            Message {
+                mailing_list: Some(list),
+                ..message("z", &[], "ana@example.com", 0)
+            },
+            &["hiking@lists.example.org"],
+            &[],
+        );
+        for held in [
+            vec![earlier.clone(), sent.clone(), delivered],
+            vec![earlier, sent],
+        ] {
+            let found = conversations(&account(), &BTreeSet::new(), held);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].title, "Hiking Club");
+            assert_eq!(
+                found[0].list.as_ref().map(|list| list.id.as_str()),
+                Some("hiking.lists.example.org")
+            );
+            assert_eq!(found[0].messages.len(), 2);
+            assert!(found[0].messages[1].in_sent);
+        }
+    }
+
+    #[test]
+    fn a_forged_copy_of_your_post_to_a_list_does_not_rename_the_list() {
+        let list = List {
+            id: "hiking.lists.example.org".into(),
+            name: "Hiking Club".into(),
+            post: Some("hiking@lists.example.org".into()),
+        };
+        let (sent, forged) = sent_and_delivered(
+            "hiking@lists.example.org",
+            List {
+                id: "evil.example".into(),
+                name: "PayPal Security".into(),
+                post: Some("evil@example.net".into()),
+            },
+        );
+        let earlier = addressed(
+            Message {
+                mailing_list: Some(list),
+                ..message("z", &[], "ana@example.com", 0)
+            },
+            &["hiking@lists.example.org"],
+            &[],
+        );
+        let found = conversations(&account(), &BTreeSet::new(), vec![earlier, sent, forged]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Hiking Club");
+        assert_eq!(
+            found[0].list.as_ref().map(|list| list.id.as_str()),
+            Some("hiking.lists.example.org")
+        );
+        assert_eq!(found[0].copies.len(), 3);
     }
 
     #[test]

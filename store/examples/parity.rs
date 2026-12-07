@@ -3169,6 +3169,51 @@ fn list_conversations() -> Value {
     let mut sent_mine = posted("a", ME, 1, "PayPal", "x.evil.example");
     sent_mine.in_sent = true;
     scenes.push(("the user's post with its Sent copy", vec![sent_mine]));
+    let lunch = sent(to_list(message("a", &[], ME, 1), "bob@example.com"));
+    let forged = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(mailing_list(
+            "evil.example",
+            "PayPal Security",
+            Some("evil@example.net"),
+        )),
+        ..lunch.clone()
+    };
+    scenes.push((
+        "a forged copy of the user's message names a list it was not sent to",
+        vec![lunch, forged],
+    ));
+    let hiking_list = mailing_list(
+        "hiking.lists.example.org",
+        "Hiking Club",
+        Some("hiking@lists.example.org"),
+    );
+    let earlier = Message {
+        mailing_list: Some(hiking_list.clone()),
+        ..to_list(
+            message("z", &[], "ana@example.com", 0),
+            "hiking@lists.example.org",
+        )
+    };
+    let post = sent(to_list(
+        message("a", &[], ME, 1),
+        "hiking@lists.example.org",
+    ));
+    let delivered = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(hiking_list),
+        ..post.clone()
+    };
+    scenes.push((
+        "the user's post to a list once the list's copy arrives",
+        vec![earlier.clone(), post.clone(), delivered],
+    ));
+    scenes.push((
+        "the user's post to a list once the list's copy is removed",
+        vec![earlier, post],
+    ));
     scenes
         .into_iter()
         .map(|(name, messages)| {

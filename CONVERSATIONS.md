@@ -59,11 +59,18 @@ its own.
 A message carrying a `List-Id` header (RFC 2919) belongs to the conversation of
 its list, one per list and account, whatever its threading headers say. So does
 a message without one that is addressed, in `To` or `Cc`, to the list's posting
-address from `List-Post` (RFC 2369), which is how the user's own posts join. The
-conversation's title is the list's name from the `List-Id` phrase, or its
-identifier when the phrase is empty, read from the newest of its messages that
-has `List-Id` in any copy held, so a post the user sent keeps the list's name
-when its Sent copy, which has no `List-Id`, is the copy shown. The name is
+address from `List-Post` (RFC 2369), which is how the user's own posts join. A
+copy outside Sent of a message the user sent counts its `List-Id` only when the
+user's message went, in its own `To` or `Cc`, to that list's posting address, so
+a forged copy cannot move the user's message into a list it was not sent to. A
+forged copy whose `List-Post` names an address the user did write to still
+moves the message into a conversation the forger names, but every reply in it
+goes to an address the user chose. The conversation's title is the
+list's name from the `List-Id` phrase, or its identifier when the phrase is
+empty, read from the newest of its messages that has the list's `List-Id` in any
+copy held, and for a message the user sent, only a copy whose list's posting
+address the user's message went to, so a post the user sent keeps the list's
+name when its Sent copy, which has no `List-Id`, is the copy shown. The name is
 judged against the list's deciding message, the newest message with `List-Id`
 that the user did not really send (`TRUST.md`). When the name, as the name of
 that message's sender, would draw a brand, invisible characters or address in
