@@ -3226,7 +3226,52 @@ fn list_conversations() -> Value {
     ));
     scenes.push((
         "the user's post to a list once the list's copy is removed",
-        vec![earlier, post],
+        vec![earlier.clone(), post],
+    ));
+    let mut cc_bob = sent(to_list(
+        message("a", &[], ME, 1),
+        "hiking@lists.example.org",
+    ));
+    cc_bob.cc = vec![person("bob@example.com")];
+    let bob_list = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(mailing_list(
+            "hiking.lists.example.org",
+            "PayPal Security",
+            Some("bob@example.com"),
+        )),
+        ..cc_bob.clone()
+    };
+    let bob_list_from_bob = Message {
+        from: Some(person("bob@example.com")),
+        ..bob_list.clone()
+    };
+    scenes.push((
+        "a forged copy of the user's post names someone the user copied as the list's address",
+        vec![earlier.clone(), cc_bob.clone(), bob_list],
+    ));
+    scenes.push((
+        "a forged copy of the user's post from someone the user copied names them as the list's address",
+        vec![earlier.clone(), cc_bob, bob_list_from_bob],
+    ));
+    let unposted = sent(to_list(
+        message("a", &[], ME, 1),
+        "hiking@lists.example.org",
+    ));
+    let unposted_delivered = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(mailing_list(
+            "hiking.lists.example.org",
+            "Hiking Club",
+            None,
+        )),
+        ..unposted.clone()
+    };
+    scenes.push((
+        "the user's post to a list with no posting address",
+        vec![unposted, unposted_delivered],
     ));
     let mut by_cc = sent(to_list(message("a", &[], ME, 1), "bob@example.com"));
     by_cc.cc = vec![person("Hiking@Lists.Example.org")];

@@ -243,13 +243,13 @@ fn list_conversation(
         .copied()
         .filter(|message| message.mailing_list.is_some())
         .collect();
-    let newest = listed.iter().max_by_key(|message| message.date);
     let deciding = listed
         .iter()
         .filter(|message| !sent_by(me, message, &held))
         .max_by_key(|message| message.date)
         .copied();
-    let list = newest
+    let list = deciding
+        .or_else(|| listed.iter().copied().max_by_key(|message| message.date))
         .and_then(|message| message.mailing_list.clone())
         .unwrap_or_else(|| List {
             id: id.to_string(),
@@ -281,14 +281,15 @@ fn list_conversation(
 }
 
 fn sent_by(me: &Account, message: &Message, held: &[&Message]) -> bool {
-    message
-        .from
-        .as_ref()
-        .is_some_and(|from| me.owns(&from.address))
-        && message.message_id.is_some()
-        && held
-            .iter()
-            .any(|copy| copy.in_sent && copy.message_id == message.message_id)
+    message.message_id.is_some()
+        && held.iter().any(|copy| {
+            copy.in_sent
+                && copy.message_id == message.message_id
+                && copy
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| me.owns(&from.address))
+        })
 }
 
 pub fn list_title(list: &List, deciding: Option<&Message>, listed: &[&Message]) -> String {
@@ -1435,6 +1436,71 @@ pub(crate) mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "Hiking Club");
         assert_eq!(found[0].list, Some(list));
+    }
+
+    #[test]
+    fn a_forged_copy_naming_someone_you_cc_d_does_not_take_the_list_s_name_or_address() {
+        let list = List {
+            id: "hiking.lists.example.org".into(),
+            name: "Hiking Club".into(),
+            post: Some("hiking@lists.example.org".into()),
+        };
+        let (mut sent, _) = sent_and_delivered("hiking@lists.example.org", list.clone());
+        sent.cc = vec![Person {
+            name: None,
+            address: "bob@example.com".into(),
+            claimed: None,
+        }];
+        let forged = Message {
+            mailbox: "INBOX".into(),
+            in_sent: false,
+            mailing_list: Some(List {
+                id: "hiking.lists.example.org".into(),
+                name: "PayPal Security".into(),
+                post: Some("bob@example.com".into()),
+            }),
+            ..sent.clone()
+        };
+        let from_bob = Message {
+            from: Some(Person {
+                name: None,
+                address: "bob@example.com".into(),
+                claimed: None,
+            }),
+            ..forged.clone()
+        };
+        let earlier = addressed(
+            Message {
+                mailing_list: Some(list.clone()),
+                ..message("z", &[], "ana@example.com", 0)
+            },
+            &["hiking@lists.example.org"],
+            &[],
+        );
+        for forged in [forged, from_bob] {
+            let held = vec![earlier.clone(), sent.clone(), forged];
+            let found = conversations(&account(), &BTreeSet::new(), held);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].title, "Hiking Club");
+            assert_eq!(found[0].list, Some(list.clone()));
+        }
+    }
+
+    #[test]
+    fn your_post_to_a_list_without_a_posting_address_is_not_put_in_the_list() {
+        let (sent, delivered) = sent_and_delivered(
+            "hiking@lists.example.org",
+            List {
+                id: "hiking.lists.example.org".into(),
+                name: "Hiking Club".into(),
+                post: None,
+            },
+        );
+        let found = conversations(&account(), &BTreeSet::new(), vec![sent, delivered]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].list.is_none());
+        assert_eq!(found[0].title, "Lunch");
+        assert_eq!(found[0].copies.len(), 2);
     }
 
     #[test]
