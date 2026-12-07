@@ -4,7 +4,7 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.26.0"
+version = "0.26.1"
 
 [locales."en-us"]
 whats-new = """
@@ -16,4 +16,5 @@ The conversation list shows senders you know, with everyone else one click away 
 Links in a message show the site they really go to until you approve it, and clicking one opens a panel that names the site and warns about tricks before anything opens. A setting shows every link as its address.
 A web address in a QR code, in a picture or an attachment, becomes a link you can check the same way.
 Brands spelled with look-alike letters, mailing lists that name themselves after a brand, and addresses that mix alphabets are caught too.
+Archiving no longer stops mail syncing on an account with a folder named in a non-Latin script, an email whose link has an unusual character in its scheme is shown instead of failing, and a mailing list keeps a brand's name as its title only when its sender draws no warning.
 """
