@@ -3372,13 +3372,13 @@ fn list_conversations() -> Value {
     let mut held_people: HashMap<&str, Vec<&str>> = HashMap::new();
     let written_by_bob = Message {
         subject: "hello".into(),
-        ..message("h", &[], "bob@example.com", 1)
+        ..message("h", &[], "Bob@Example.com", 1)
     };
     scenes.push((
         "a list cannot claim someone who has written to the user",
         vec![
             written_by_bob,
-            named_by("Bob@Example.com"),
+            named_by("bob@example.com"),
             sent(to_list(message("s", &[], ME, 3), "bob@example.com")),
         ],
     ));

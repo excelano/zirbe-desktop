@@ -2319,8 +2319,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_list_cannot_claim_someone_who_writes_to_you() {
-        let hello = about(message("h", &[], "bob@example.com", 1), "hello");
-        mail_to_a_list_named_by("Bob@Example.com", &HashSet::new(), vec![hello]);
+        let hello = about(message("h", &[], "Bob@Example.com", 1), "hello");
+        mail_to_a_list_named_by("bob@example.com", &HashSet::new(), vec![hello]);
     }
 
     #[test]

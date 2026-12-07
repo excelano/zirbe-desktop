@@ -110,7 +110,7 @@ impl Trust {
     }
 }
 
-fn key(address: &str) -> String {
+pub(crate) fn key(address: &str) -> String {
     address.trim().to_lowercase()
 }
 

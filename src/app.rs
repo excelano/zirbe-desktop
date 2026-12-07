@@ -638,7 +638,7 @@ impl App {
                     self.contacts
                         .people()
                         .iter()
-                        .map(|person| person.address.to_lowercase()),
+                        .map(|person| crate::trust::key(&person.address)),
                 )
                 .collect();
             self.source.mail().set_people(people);
