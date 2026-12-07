@@ -176,7 +176,7 @@ fn destination(style: &Style, host: &str, palette: &Palette) -> LayoutJob {
 mod tests {
     use zirbe_store::{Link, Sites, Targets, judge};
 
-    use super::{Button, buttons, gaps};
+    use super::{Button, buttons, destination, gaps};
 
     fn labels(link: &Link) -> Vec<&'static str> {
         buttons(link, !link.warnings.is_empty())
@@ -187,6 +187,23 @@ mod tests {
 
     fn judged(href: &str) -> Link {
         judge(href, "", &Sites::default(), None, &Targets::default()).expect("a link")
+    }
+
+    #[test]
+    fn a_numeric_address_is_shown_as_one_piece() {
+        let style = eframe::egui::Style::default();
+        let palette = crate::palette::LIGHT;
+        for href in ["http://192.0.2.7/login", "http://0xC0000207/"] {
+            let host = judged(href).host;
+            let job = destination(&style, &host, &palette);
+            let pieces: Vec<&str> = job
+                .sections
+                .iter()
+                .map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0])
+                .filter(|t| !t.is_empty())
+                .collect();
+            assert_eq!(pieces, ["192.0.2.7"], "{href}");
+        }
     }
 
     #[test]

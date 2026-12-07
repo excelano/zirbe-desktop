@@ -1,6 +1,8 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::net::IpAddr;
+
 use unicode_security::MixedScript;
 use unicode_security::mixed_script::AugmentedScriptSet;
 
@@ -68,6 +70,14 @@ fn shared(mut scripts: AugmentedScriptSet, other: AugmentedScriptSet) -> bool {
 }
 
 pub fn registrable(host: &str) -> Option<String> {
+    let bare = host.trim_end_matches('.');
+    let bare = bare
+        .strip_prefix('[')
+        .and_then(|inner| inner.strip_suffix(']'))
+        .unwrap_or(bare);
+    if bare.parse::<IpAddr>().is_ok() {
+        return None;
+    }
     let ascii = ascii_host(host)?;
     let domain = psl::domain(ascii.as_bytes())?;
     Some(String::from_utf8_lossy(domain.as_bytes()).into_owned())
@@ -158,6 +168,13 @@ mod tests {
             "billing@xn--pple-43d.com"
         );
         assert_eq!(shown_address("anna@xn--bcher-kva.de"), "anna@bücher.de");
+    }
+
+    #[test]
+    fn an_address_made_of_numbers_has_no_registrable_domain() {
+        for host in ["192.0.2.7", "192.0.2.7.", "[2001:db8::1]", "2001:db8::1"] {
+            assert_eq!(registrable(host), None, "{host}");
+        }
     }
 
     #[test]

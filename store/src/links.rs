@@ -374,6 +374,20 @@ mod tests {
     }
 
     #[test]
+    fn approving_a_numeric_address_covers_that_address_only() {
+        let approved = sites(&["192.0.2.7"], None);
+        let link =
+            |href: &str| judge(href, "", &approved, None, &Targets::default()).expect("a link");
+        let followed = link("http://192.0.2.7/x");
+        assert!(followed.approved);
+        assert_eq!(followed.host, "192.0.2.7");
+        assert!(!link("http://192.0.3.7/x").approved);
+        let hex = link("http://0xC0000207/");
+        assert_eq!(hex.host, "192.0.2.7");
+        assert!(hex.approved);
+    }
+
+    #[test]
     fn a_link_whose_text_is_an_address_elsewhere_opens_the_address_shown() {
         let to = destination("https://evil.example/x", "www.paypal.com").unwrap();
         assert_eq!(to.as_str(), "https://www.paypal.com/");
