@@ -36,10 +36,7 @@ pub fn reply(
         .as_ref()
         .filter(|_| target.is_none())
         .and_then(|list| list.post.clone());
-    let mut placed: HashSet<String> = std::iter::once(&account.address)
-        .chain(&account.aliases)
-        .map(|address| address.trim().to_lowercase())
-        .collect();
+    let mut placed: HashSet<String> = HashSet::new();
     let from_me = latest
         .from
         .as_ref()
@@ -66,12 +63,12 @@ pub fn reply(
         });
     } else {
         for person in answering.into_iter().chain(&latest.to) {
-            if placed.insert(person.address.to_lowercase()) {
+            if !account.owns(&person.address) && placed.insert(person.address.to_lowercase()) {
                 draft.to.push(person.clone());
             }
         }
         for person in &latest.cc {
-            if placed.insert(person.address.to_lowercase()) {
+            if !account.owns(&person.address) && placed.insert(person.address.to_lowercase()) {
                 draft.cc.push(person.clone());
             }
         }
@@ -383,6 +380,23 @@ mod tests {
         let to: Vec<&str> = draft.to.iter().map(|p| p.address.as_str()).collect();
         assert_eq!(to, ["ilyas@example.com"]);
         assert!(draft.cc.is_empty());
+    }
+
+    #[test]
+    fn keeps_a_recipient_whose_non_ascii_letters_differ_in_case_from_an_alias() {
+        let mut latest = message("a", &[], "ilyas@example.com", 1);
+        latest.to = vec![Person {
+            name: None,
+            address: "äna@x.com".into(),
+            claimed: None,
+        }];
+        let mine = Account {
+            aliases: vec!["ÄNA@x.com".into()],
+            ..account()
+        };
+        let draft = reply(&conversation(vec![latest]), &mine, String::new(), None);
+        let to: Vec<&str> = draft.to.iter().map(|p| p.address.as_str()).collect();
+        assert_eq!(to, ["ilyas@example.com", "äna@x.com"]);
     }
 
     #[test]
