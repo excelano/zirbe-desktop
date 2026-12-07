@@ -1439,19 +1439,28 @@ pub(crate) mod tests {
 
     #[test]
     fn your_post_to_a_list_without_a_posting_address_is_not_put_in_the_list() {
-        let (sent, delivered) = sent_and_delivered(
-            "hiking@lists.example.org",
-            List {
-                id: "hiking.lists.example.org".into(),
-                name: "Hiking Club".into(),
-                post: None,
-            },
-        );
-        let found = conversations(&account(), &BTreeSet::new(), vec![sent, delivered]);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].list.is_none());
-        assert_eq!(found[0].title, "Lunch");
-        assert_eq!(found[0].copies.len(), 2);
+        let unposted = List {
+            id: "hiking.lists.example.org".into(),
+            name: "Hiking Club".into(),
+            post: None,
+        };
+        let (sent, delivered) = sent_and_delivered("hiking@lists.example.org", unposted.clone());
+        let earlier = Message {
+            mailing_list: Some(unposted),
+            ..ana_s_post()
+        };
+        for held in [
+            vec![sent.clone(), delivered.clone()],
+            vec![earlier, sent, delivered],
+        ] {
+            let found = conversations(&account(), &BTreeSet::new(), held);
+            let mine = found
+                .iter()
+                .find(|found| found.title == "Lunch")
+                .expect("the user's post is its own conversation");
+            assert!(mine.list.is_none());
+            assert_eq!(mine.copies.len(), 2);
+        }
     }
 
     fn hiking() -> List {

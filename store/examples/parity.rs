@@ -3280,9 +3280,21 @@ fn list_conversations() -> Value {
         )),
         ..unposted.clone()
     };
+    let unposted_earlier = Message {
+        mailing_list: Some(mailing_list(
+            "hiking.lists.example.org",
+            "Hiking Club",
+            None,
+        )),
+        ..earlier.clone()
+    };
     scenes.push((
         "the user's post to a list with no posting address",
-        vec![unposted, unposted_delivered],
+        vec![unposted.clone(), unposted_delivered.clone()],
+    ));
+    scenes.push((
+        "the user's post to a list with no posting address, after another member's post",
+        vec![unposted_earlier, unposted, unposted_delivered],
     ));
     let mut by_cc = sent(to_list(message("a", &[], ME, 1), "bob@example.com"));
     by_cc.cc = vec![person("Hiking@Lists.Example.org")];
