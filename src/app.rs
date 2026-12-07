@@ -130,7 +130,7 @@ enum Unsubscribing {
     Reading {
         conversation: String,
         account: String,
-        message: Message,
+        message: Box<Message>,
         reply: Reply<zirbe_store::Original>,
     },
     Asking {
@@ -2703,7 +2703,7 @@ impl App {
                         conversation: conversation.key.clone(),
                         account: conversation.account.clone(),
                         reply: self.source.mail().original(&conversation.account, &message),
-                        message,
+                        message: Box::new(message),
                     });
                 }
                 ui.vertical_centered(|ui| {
@@ -5138,7 +5138,7 @@ mod tests {
         app.unsubscribing = Some(Unsubscribing::Reading {
             conversation: "list".into(),
             account: "me@example.org".into(),
-            message,
+            message: Box::new(message),
             reply: receiver,
         });
         app.unsubscribe_step(&egui::Context::default());

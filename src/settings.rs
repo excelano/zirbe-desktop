@@ -120,10 +120,14 @@ impl Settings {
     }
 
     pub fn favor(&mut self, entry: &str) -> Result<(), Broad> {
-        if let Some(broad) = too_broad_sender(&normalized(entry)) {
+        let entry = normalized(entry);
+        if entry.is_empty() || entry.contains(char::is_whitespace) {
+            return Ok(());
+        }
+        if let Some(broad) = too_broad_sender(&entry) {
             return Err(broad);
         }
-        add(&mut self.favorites, entry);
+        add(&mut self.favorites, &entry);
         Ok(())
     }
 

@@ -78,10 +78,15 @@ impl PeopleAndSites {
         if let Some(favorite) = unfavored {
             settings.unfavor(&favorite);
         }
-        if add_field(ui, &mut self.new_favorite, "Address or domain") {
+        if add_field(
+            ui,
+            &mut self.new_favorite,
+            &mut self.favorite_note,
+            "Address or domain",
+        ) {
             self.add_favorite(settings);
         }
-        refusal(ui, palette, self.favorite_note, UNREADABLE_ADDRESS);
+        note_line(ui, palette, self.favorite_note, UNREADABLE_ADDRESS);
         note(
             ui,
             palette,
@@ -97,20 +102,22 @@ impl PeopleAndSites {
                     disapproved = Some(site.clone());
                 }
             });
-            refusal(
-                ui,
-                palette,
-                too_broad_site(site).map(Note::Refused),
-                UNREADABLE_SITE,
-            );
+            if let Some(broad) = too_broad_site(site) {
+                problem(ui, palette, broad.reason());
+            }
         }
         if let Some(site) = disapproved {
             settings.disapprove(&site);
         }
-        if add_field(ui, &mut self.new_site, "Site, such as example.com") {
+        if add_field(
+            ui,
+            &mut self.new_site,
+            &mut self.site_note,
+            "Site, such as example.com",
+        ) {
             self.add_site(settings);
         }
-        refusal(ui, palette, self.site_note, UNREADABLE_SITE);
+        note_line(ui, palette, self.site_note, UNREADABLE_SITE);
         note(ui, palette, "Sites you trust links to.");
         section_break(ui);
         heading(ui, palette, "Blocked senders");
@@ -207,10 +214,15 @@ impl PeopleAndSites {
             settings.forget(&entry);
             self.naming = None;
         }
-        if add_field(ui, &mut self.new_sender, "Address or domain") {
+        if add_field(
+            ui,
+            &mut self.new_sender,
+            &mut self.sender_note,
+            "Address or domain",
+        ) {
             self.add_sender(settings);
         }
-        refusal(ui, palette, self.sender_note, UNREADABLE_ADDRESS);
+        note_line(ui, palette, self.sender_note, UNREADABLE_ADDRESS);
         note(
             ui,
             palette,
@@ -231,14 +243,14 @@ fn note(ui: &mut Ui, palette: &Palette, text: &str) {
     ui.label(RichText::new(text).size(11.0).color(palette.secondary));
 }
 
-fn refusal(ui: &mut Ui, palette: &Palette, note: Option<Note>, unreadable: &'static str) {
+fn note_line(ui: &mut Ui, palette: &Palette, note: Option<Note>, unreadable: &'static str) {
     if let Some(note) = note {
-        ui.label(
-            RichText::new(note.text(unreadable))
-                .size(11.0)
-                .color(palette.failure),
-        );
+        problem(ui, palette, note.text(unreadable));
     }
+}
+
+fn problem(ui: &mut Ui, palette: &Palette, text: &str) {
+    ui.label(RichText::new(text).size(11.0).color(palette.failure));
 }
 
 fn section_break(ui: &mut Ui) {
@@ -250,13 +262,16 @@ fn remove_button(ui: &mut Ui, hover: &str) -> bool {
     ui.small_button("✕").on_hover_text(hover).clicked()
 }
 
-fn add_field(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
+fn add_field(ui: &mut Ui, text: &mut String, note: &mut Option<Note>, hint: &str) -> bool {
     ui.horizontal(|ui| {
         let field = ui.add(
             TextEdit::singleline(text)
                 .hint_text(hint)
                 .desired_width(220.0),
         );
+        if field.changed() {
+            *note = None;
+        }
         let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
         (ui.button("Add").clicked() || entered) && !text.trim().is_empty()
     })
@@ -346,13 +361,17 @@ mod tests {
         let mut settings = Settings::default();
         let mut people = PeopleAndSites {
             new_sender: "ana vendor.example".into(),
+            new_favorite: "ana vendor.example".into(),
             new_site: "not a site".into(),
             ..Default::default()
         };
         people.add_sender(&mut settings);
+        people.add_favorite(&mut settings);
         people.add_site(&mut settings);
         assert_eq!(people.sender_note, Some(Note::Unreadable));
+        assert_eq!(people.favorite_note, Some(Note::Unreadable));
         assert_eq!(people.site_note, Some(Note::Unreadable));
+        assert!(settings.favorites.is_empty());
     }
 
     #[test]
