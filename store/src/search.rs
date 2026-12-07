@@ -90,7 +90,7 @@ fn push_person(text: &mut String, person: &Person) {
 mod tests {
     use super::Query;
     use crate::thread::tests::{account, message};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeSet, HashSet};
 
     #[test]
     fn a_private_reply_is_searched_without_the_message_above_it() {
@@ -103,7 +103,12 @@ mod tests {
         post.text = "Fondue on Friday".into();
         let mut answer = message("b", &["a"], "ben@example.com", 2);
         answer.text = "Picnic instead".into();
-        let found = crate::thread::conversations(&account(), &BTreeSet::new(), vec![post, answer]);
+        let found = crate::thread::conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![post, answer],
+        );
         let private = found
             .iter()
             .find(|c| c.starts_with_context)
@@ -118,7 +123,8 @@ mod tests {
         if let Some(from) = &mut post.from {
             from.claimed = Some("DocuSign".into());
         }
-        let mut found = crate::thread::conversations(&account(), &BTreeSet::new(), vec![post]);
+        let mut found =
+            crate::thread::conversations(&account(), &BTreeSet::new(), &HashSet::new(), vec![post]);
         assert!(Query::new("docusign").matches_message(&found[0].messages[0]));
         found[0].messages[0].from.as_mut().unwrap().claimed = None;
         for member in &mut found[0].members {

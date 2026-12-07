@@ -1,6 +1,7 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, mpsc};
 
 use base64::Engine;
@@ -689,6 +690,8 @@ impl MailSource for Demo {
             blocked.push(address.to_string());
         }
     }
+
+    fn set_people(&self, _people: HashSet<String>) {}
 
     fn conversations(&self) -> Arc<Vec<Conversation>> {
         Arc::clone(&self.conversations.lock().expect("demo lock"))

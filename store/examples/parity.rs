@@ -1737,7 +1737,7 @@ fn sender_warnings() -> Value {
         .map(|scene| {
             let newest = scene.messages.last().and_then(|m| m.message_id.clone());
             let inputs: Vec<Value> = scene.messages.iter().map(describe).collect();
-            let found = thread(scene.messages, &account());
+            let found = thread(scene.messages, &account(), &HashSet::new());
             let conversation = found.iter().find(|conversation| {
                 conversation
                     .messages
@@ -3364,19 +3364,90 @@ fn list_conversations() -> Value {
         "the user's post with nothing else from the list held",
         vec![alone, alone_delivered],
     ));
+    let named_by = |post: &str| Message {
+        subject: "join".into(),
+        mailing_list: Some(mailing_list("evil.example", "Evil", Some(post))),
+        ..message("e", &[], "evil@example.net", 2)
+    };
+    let mut held_people: HashMap<&str, Vec<&str>> = HashMap::new();
+    let written_by_bob = Message {
+        subject: "hello".into(),
+        ..message("h", &[], "bob@example.com", 1)
+    };
+    scenes.push((
+        "a list cannot claim someone who has written to the user",
+        vec![
+            written_by_bob,
+            named_by("Bob@Example.com"),
+            sent(to_list(message("s", &[], ME, 3), "bob@example.com")),
+        ],
+    ));
+    scenes.push((
+        "a list cannot claim someone the user knows",
+        vec![
+            named_by("carol@example.com"),
+            sent(to_list(message("s", &[], ME, 3), "carol@example.com")),
+        ],
+    ));
+    held_people.insert(
+        "a list cannot claim someone the user knows",
+        vec!["carol@example.com"],
+    );
+    scenes.push((
+        "a real list still collects the user's posts",
+        vec![
+            earlier.clone(),
+            sent(to_list(
+                message("s", &[], ME, 3),
+                "hiking@lists.example.org",
+            )),
+        ],
+    ));
+    scenes.push((
+        "a list whose address wrote plainly keeps its mail but not the user's posts",
+        vec![
+            earlier.clone(),
+            sent(to_list(
+                message("s", &[], ME, 3),
+                "hiking@lists.example.org",
+            )),
+            Message {
+                subject: "moderation".into(),
+                ..message("n", &[], "hiking@lists.example.org", 4)
+            },
+        ],
+    ));
     scenes
         .into_iter()
         .map(|(name, messages)| {
             let inputs: Vec<Value> = messages.iter().map(describe).collect();
-            let found = thread(messages, &account());
+            let people: HashSet<String> = held_people
+                .get(name)
+                .into_iter()
+                .flatten()
+                .map(|address| address.to_string())
+                .collect();
+            let found = thread(messages, &account(), &people);
             json!({
                 "name": name,
                 "account": ME,
                 "messages": inputs,
+                "people": held_people.get(name).cloned().unwrap_or_default(),
                 "titles": found
                     .iter()
                     .filter(|conversation| conversation.list.is_some())
                     .map(|conversation| conversation.title.clone())
+                    .collect::<Vec<_>>(),
+                "lists": found
+                    .iter()
+                    .filter_map(|conversation| {
+                        let list = conversation.list.as_ref()?;
+                        Some(json!({
+                            "title": conversation.title,
+                            "post": list.post,
+                            "messages": conversation.messages.len(),
+                        }))
+                    })
                     .collect::<Vec<_>>(),
             })
         })

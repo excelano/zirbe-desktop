@@ -631,6 +631,17 @@ impl App {
             .as_ref()
             .is_some_and(|judged| Arc::ptr_eq(&judged.source, &source));
         if self.rejudge || !current {
+            let people = self
+                .settings
+                .known_addresses()
+                .chain(
+                    self.contacts
+                        .people()
+                        .iter()
+                        .map(|person| person.address.to_lowercase()),
+                )
+                .collect();
+            self.source.mail().set_people(people);
             let mut trust = Trust::new(&self.settings, self.contacts.people());
             let view = trust::judge(&source, &mut trust, &self.source.mail().accounts());
             self.judged = Some(Judged {

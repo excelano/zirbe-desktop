@@ -14,6 +14,7 @@ const ORPHAN_WINDOW_DAYS: i64 = 30;
 pub(crate) fn conversations(
     me: &Account,
     started: &BTreeSet<String>,
+    people: &HashSet<String>,
     mut messages: Vec<Message>,
 ) -> Vec<Conversation> {
     let all: HashSet<String> = messages
@@ -28,6 +29,7 @@ pub(crate) fn conversations(
                 .is_some_and(|id| all.contains(id))
     });
     let sent = clear_lists_of_the_users_messages(me, &mut messages);
+    refuse_posting_addresses_of_people(people, &sent, &mut messages);
     let posts: HashMap<String, String> = messages
         .iter()
         .filter_map(|message| message.mailing_list.as_ref())
@@ -176,6 +178,40 @@ fn clear_lists_of_the_users_messages(me: &Account, messages: &mut [Message]) -> 
         }
     }
     sent
+}
+
+fn refuse_posting_addresses_of_people(
+    people: &HashSet<String>,
+    sent: &HashSet<String>,
+    messages: &mut [Message],
+) {
+    let listed: HashSet<&String> = messages
+        .iter()
+        .filter(|message| message.mailing_list.is_some())
+        .filter_map(|message| message.message_id.as_ref())
+        .collect();
+    let writers: HashSet<String> = messages
+        .iter()
+        .filter(|message| message.mailing_list.is_none())
+        .filter(|message| {
+            message
+                .message_id
+                .as_ref()
+                .is_none_or(|id| !sent.contains(id) && !listed.contains(id))
+        })
+        .filter_map(|message| Some(message.from.as_ref()?.address.to_lowercase()))
+        .collect();
+    for list in messages
+        .iter_mut()
+        .filter_map(|message| message.mailing_list.as_mut())
+    {
+        if list.post.as_ref().is_some_and(|post| {
+            let post = post.to_lowercase();
+            people.contains(&post) || writers.contains(&post)
+        }) {
+            list.post = None;
+        }
+    }
 }
 
 fn join_orphans(
@@ -755,10 +791,11 @@ pub(crate) mod tests {
             .rev()
             .map(|n| message(&format!("{n:02}"), &[], "ana@example.org", 5))
             .collect();
-        let keys: Vec<String> = conversations(&account(), &BTreeSet::new(), messages)
-            .into_iter()
-            .map(|conversation| conversation.key)
-            .collect();
+        let keys: Vec<String> =
+            conversations(&account(), &BTreeSet::new(), &HashSet::new(), messages)
+                .into_iter()
+                .map(|conversation| conversation.key)
+                .collect();
         let mut sorted = keys.clone();
         sorted.sort();
         assert_eq!(keys, sorted);
@@ -769,6 +806,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 addressed(
                     message("c", &["a", "b"], "ana@example.com", 3),
@@ -803,6 +841,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 message("b", &["root"], "ana@example.com", 2),
                 addressed(
@@ -823,7 +862,12 @@ pub(crate) mod tests {
         let mut lonely = message("z", &[], "me@example.org", 9);
         lonely.mailbox = "Sent".into();
         let inbox = message("a", &[], "me@example.org", 1);
-        let found = conversations(&account(), &BTreeSet::new(), vec![sent, inbox, lonely]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![sent, inbox, lonely],
+        );
         assert_eq!(found.len(), 2);
         let lunch = found.iter().find(|c| c.in_inbox).expect("the inbox thread");
         assert_eq!(lunch.messages.len(), 1);
@@ -847,7 +891,7 @@ pub(crate) mod tests {
         let mut opened = message("new", &[], "me@example.org", 1);
         opened.mailbox = "Sent".into();
         let started = BTreeSet::from(["<new>".to_string()]);
-        let found = conversations(&account(), &started, vec![opened]);
+        let found = conversations(&account(), &started, &HashSet::new(), vec![opened]);
         assert!(found[0].in_inbox);
     }
 
@@ -857,7 +901,12 @@ pub(crate) mod tests {
         sent.mailbox = "INBOX.Sent".into();
         let mut archived = message("a", &[], "me@example.org", 1);
         archived.mailbox = "INBOX.Archive".into();
-        let found = conversations(&account(), &BTreeSet::new(), vec![sent, archived]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![sent, archived],
+        );
         assert_eq!(found[0].messages.len(), 1);
         let archive = Scope::Mailbox {
             account: "me@example.org".into(),
@@ -897,6 +946,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 addressed(message("root", &[], "relay@example.net", 1), &[ME], &[]),
                 message("peter", &["root"], "peter@example.com", 2),
@@ -940,6 +990,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 addressed(
                     message("a", &[], "ana@example.com", 1),
@@ -972,6 +1023,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 addressed(
                     message("a", &[], "ana@example.com", 1),
@@ -997,6 +1049,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 addressed(message("root", &[], "relay@example.net", 1), &[ME], &[]),
                 reaction,
@@ -1012,6 +1065,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![message("x", &[], "ana@example.com", 1), reaction],
         );
         assert_eq!(keys_and_uids(&found), [vec![1]]);
@@ -1027,6 +1081,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 addressed(
                     message("invite", &[], ME, 1),
@@ -1056,11 +1111,21 @@ pub(crate) mod tests {
             ..account()
         };
         assert_eq!(
-            keys_and_uids(&conversations(&mine, &BTreeSet::new(), thread.clone())),
+            keys_and_uids(&conversations(
+                &mine,
+                &BTreeSet::new(),
+                &HashSet::new(),
+                thread.clone()
+            )),
             [vec![1, 2, 3]]
         );
         assert_eq!(
-            keys_and_uids(&conversations(&account(), &BTreeSet::new(), thread)),
+            keys_and_uids(&conversations(
+                &account(),
+                &BTreeSet::new(),
+                &HashSet::new(),
+                thread
+            )),
             [vec![1, 2], vec![2, 3]]
         );
     }
@@ -1088,7 +1153,12 @@ pub(crate) mod tests {
         );
         let mut mine = addressed(message("c", &["a"], ME, 3), &["hiking@example.org"], &[]);
         mine.mailbox = "INBOX.Sent".into();
-        let found = conversations(&account(), &BTreeSet::new(), vec![first, unrelated, mine]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![first, unrelated, mine],
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "Hiking Club");
         assert_eq!(found[0].messages.len(), 3);
@@ -1108,7 +1178,7 @@ pub(crate) mod tests {
             name: name.into(),
             post: None,
         });
-        conversations(&account(), &BTreeSet::new(), vec![message])
+        conversations(&account(), &BTreeSet::new(), &HashSet::new(), vec![message])
             .remove(0)
             .title
     }
@@ -1180,7 +1250,12 @@ pub(crate) mod tests {
             in_sent: false,
             ..posted("b", ME, 2, "Outlook Users", "outlook.groups.example")
         };
-        let found = conversations(&account(), &BTreeSet::new(), vec![other, sent, delivered]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![other, sent, delivered],
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "contoso.example");
     }
@@ -1190,6 +1265,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 posted(
                     "a",
@@ -1219,6 +1295,7 @@ pub(crate) mod tests {
         let one = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 poster("a", "news@microsoft.com", 1),
                 poster("b", "ana@gmail.com", 2),
@@ -1228,6 +1305,7 @@ pub(crate) mod tests {
         let both = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 poster("a", "news@microsoft.com", 1),
                 poster("b", "service@paypal.com", 2),
@@ -1238,6 +1316,7 @@ pub(crate) mod tests {
         let own = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 poster("a", "news@microsoft.com", 1),
                 poster("b", "service@paypal.com", 2),
@@ -1252,6 +1331,7 @@ pub(crate) mod tests {
             let found = conversations(
                 &account(),
                 &BTreeSet::new(),
+                &HashSet::new(),
                 vec![
                     posted(
                         "a",
@@ -1276,7 +1356,7 @@ pub(crate) mod tests {
     fn a_named_list_whose_sender_is_unknown_is_titled_by_its_id() {
         let mut message = posted("a", "x@evil.example", 1, "PayPal", "x.evil.example");
         message.from = None;
-        let found = conversations(&account(), &BTreeSet::new(), vec![message]);
+        let found = conversations(&account(), &BTreeSet::new(), &HashSet::new(), vec![message]);
         assert_eq!(found[0].title, "x.evil.example");
     }
 
@@ -1296,7 +1376,12 @@ pub(crate) mod tests {
             &["hiking@example.org"],
             &[],
         );
-        let found = conversations(&account(), &BTreeSet::new(), vec![other, sent, delivered]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![other, sent, delivered],
+        );
         assert_eq!(found.len(), 1);
         assert!(found[0].messages[1].in_sent);
         assert_eq!(found[0].title, "Hiking Club");
@@ -1330,7 +1415,7 @@ pub(crate) mod tests {
             },
         );
         for held in [vec![sent.clone(), forged.clone()], vec![forged, sent]] {
-            let found = conversations(&account(), &BTreeSet::new(), held);
+            let found = conversations(&account(), &BTreeSet::new(), &HashSet::new(), held);
             assert_eq!(found.len(), 1);
             assert!(found[0].list.is_none());
             assert_eq!(found[0].title, "Lunch");
@@ -1349,7 +1434,7 @@ pub(crate) mod tests {
             vec![earlier.clone(), sent.clone(), delivered],
             vec![earlier, sent],
         ] {
-            let found = conversations(&account(), &BTreeSet::new(), held);
+            let found = conversations(&account(), &BTreeSet::new(), &HashSet::new(), held);
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].title, "Hiking Club");
             assert_eq!(
@@ -1372,7 +1457,12 @@ pub(crate) mod tests {
             },
         );
         let earlier = ana_s_post();
-        let found = conversations(&account(), &BTreeSet::new(), vec![earlier, sent, forged]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![earlier, sent, forged],
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "Hiking Club");
         assert_eq!(
@@ -1394,7 +1484,12 @@ pub(crate) mod tests {
             },
         );
         let earlier = ana_s_post();
-        let found = conversations(&account(), &BTreeSet::new(), vec![earlier, sent, forged]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![earlier, sent, forged],
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].title, "Hiking Club");
         assert_eq!(found[0].list, Some(list));
@@ -1430,7 +1525,7 @@ pub(crate) mod tests {
         let earlier = ana_s_post();
         for forged in [forged, from_bob] {
             let held = vec![earlier.clone(), sent.clone(), forged];
-            let found = conversations(&account(), &BTreeSet::new(), held);
+            let found = conversations(&account(), &BTreeSet::new(), &HashSet::new(), held);
             assert_eq!(found.len(), 1);
             assert_eq!(found[0].title, "Hiking Club");
             assert_eq!(found[0].list, Some(list.clone()));
@@ -1453,7 +1548,7 @@ pub(crate) mod tests {
             vec![sent.clone(), delivered.clone()],
             vec![earlier, sent, delivered],
         ] {
-            let found = conversations(&account(), &BTreeSet::new(), held);
+            let found = conversations(&account(), &BTreeSet::new(), &HashSet::new(), held);
             let mine = found
                 .iter()
                 .find(|found| found.title == "Lunch")
@@ -1504,6 +1599,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![ana_s_post(), sent, forged],
         );
         assert_eq!(found.len(), 2);
@@ -1538,6 +1634,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![ana_s_post(), sent, forged, private],
         );
         assert_eq!(found.len(), 2);
@@ -1554,7 +1651,12 @@ pub(crate) mod tests {
     #[test]
     fn your_post_with_nothing_else_from_the_list_held_is_a_plain_conversation() {
         let (sent, delivered) = sent_and_delivered("hiking@lists.example.org", hiking());
-        let found = conversations(&account(), &BTreeSet::new(), vec![sent, delivered]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![sent, delivered],
+        );
         assert_eq!(found.len(), 1);
         assert!(found[0].list.is_none());
         assert_eq!(found[0].title, "Lunch");
@@ -1579,6 +1681,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![ana_s_post(), sent, delivered],
         );
         assert_eq!(found.len(), 1);
@@ -1596,7 +1699,12 @@ pub(crate) mod tests {
         );
         let mut answer = addressed(message("b", &["a"], ME, 2), &["ana@example.com"], &[]);
         answer.mailbox = "INBOX.Sent".into();
-        let found = conversations(&account(), &BTreeSet::new(), vec![post, answer]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![post, answer],
+        );
         assert_eq!(found.len(), 2);
         let private = found
             .iter()
@@ -1626,6 +1734,7 @@ pub(crate) mod tests {
             let found = conversations(
                 &account(),
                 &BTreeSet::new(),
+                &HashSet::new(),
                 posts.into_iter().chain([answer.clone()]).collect(),
             );
             let private = found
@@ -1658,6 +1767,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![root, post, ana, ben, to_ana],
         );
         let mut private: Vec<(Vec<u32>, Option<String>)> = found
@@ -1697,7 +1807,12 @@ pub(crate) mod tests {
             address: "ana@example.com".into(),
             claimed: None,
         }];
-        let found = conversations(&account(), &BTreeSet::new(), vec![post, reaction]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![post, reaction],
+        );
         assert_eq!(keys_and_uids(&found), [vec![1, 2]]);
         assert!(found[0].list.is_some());
     }
@@ -1713,6 +1828,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![
                 addressed(
                     message("a", &[], "ben@example.com", 1),
@@ -1752,6 +1868,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![invite("a", 0, 1), invite("b", 1, 2), answer],
         );
         assert!(
@@ -1794,6 +1911,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![start, answer, lost_parent],
         );
         assert_eq!(found.len(), 1);
@@ -1812,6 +1930,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![start, fresh, forward, stranger, late],
         );
         assert_eq!(found.len(), 5);
@@ -1861,7 +1980,12 @@ pub(crate) mod tests {
     }
 
     fn found_uids(messages: Vec<Message>) -> Vec<Vec<u32>> {
-        keys_and_uids(&conversations(&account(), &BTreeSet::new(), messages))
+        keys_and_uids(&conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            messages,
+        ))
     }
 
     #[test]
@@ -1963,7 +2087,12 @@ pub(crate) mod tests {
     fn the_list_rule_still_comes_first() {
         let post = listed(invitation("invite", "ana@example.com", 1));
         let update = invitation("update", "ana@example.com", 5);
-        let found = conversations(&account(), &BTreeSet::new(), vec![post, update]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![post, update],
+        );
         assert_eq!(found.len(), 1);
         assert!(found[0].list.is_some());
         assert_eq!(found[0].messages.len(), 2);
@@ -1986,6 +2115,7 @@ pub(crate) mod tests {
         let found = conversations(
             &account(),
             &BTreeSet::new(),
+            &HashSet::new(),
             vec![invitation("invite", "ana@example.com", 1), answer, plain],
         );
         let ids: Vec<Vec<&str>> = found
@@ -2136,9 +2266,107 @@ pub(crate) mod tests {
         let first = list_named(invitation("one", "ana@example.com", 1), "a.example.org");
         let second = list_named(invitation("two", "ana@example.com", 2), "b.example.org");
         let update = invitation("update", "ana@example.com", 5);
-        let found = conversations(&account(), &BTreeSet::new(), vec![second, update, first]);
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![second, update, first],
+        );
         assert_eq!(found.len(), 2);
         let joined = found.iter().find(|c| c.title == "a.example.org").unwrap();
         assert_eq!(joined.messages.len(), 2);
+    }
+
+    fn about(mut message: Message, subject: &str) -> Message {
+        message.subject = subject.into();
+        message
+    }
+
+    fn naming(post: &str) -> Message {
+        Message {
+            mailing_list: Some(List {
+                id: "evil.example".into(),
+                name: "Evil".into(),
+                post: Some(post.into()),
+            }),
+            ..about(message("e", &[], "evil@example.net", 2), "join")
+        }
+    }
+
+    fn mail_to_a_list_named_by(post: &str, people: &HashSet<String>, others: Vec<Message>) {
+        let mut held = vec![naming(post), sent_to_bob("s", 3)];
+        held.extend(others);
+        let found = conversations(&account(), &BTreeSet::new(), people, held);
+        let lunch = found
+            .iter()
+            .find(|found| found.messages.iter().any(|m| m.in_sent))
+            .expect("the user's mail");
+        assert!(lunch.list.is_none());
+        let evil = found
+            .iter()
+            .find(|found| {
+                found
+                    .list
+                    .as_ref()
+                    .is_some_and(|list| list.id == "evil.example")
+            })
+            .expect("the list");
+        assert_eq!(
+            evil.list.as_ref().and_then(|list| list.post.as_deref()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_list_cannot_claim_someone_who_writes_to_you() {
+        let hello = about(message("h", &[], "bob@example.com", 1), "hello");
+        mail_to_a_list_named_by("Bob@Example.com", &HashSet::new(), vec![hello]);
+    }
+
+    #[test]
+    fn a_list_cannot_claim_someone_you_know() {
+        let people = HashSet::from(["bob@example.com".to_string()]);
+        mail_to_a_list_named_by("bob@example.com", &people, Vec::new());
+    }
+
+    #[test]
+    fn a_real_list_still_collects_your_posts() {
+        let (sent, delivered) = sent_and_delivered("hiking@lists.example.org", hiking());
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![ana_s_post(), sent, delivered],
+        );
+        assert_eq!(found.len(), 1);
+        let list = found[0].list.as_ref().expect("the list");
+        assert_eq!(list.post.as_deref(), Some("hiking@lists.example.org"));
+        assert!(found[0].messages.iter().any(|m| m.in_sent));
+    }
+
+    #[test]
+    fn a_list_whose_address_wrote_plainly_keeps_its_mail_but_not_your_posts() {
+        let (sent, delivered) = sent_and_delivered("hiking@lists.example.org", hiking());
+        let notice = about(
+            message("n", &[], "hiking@lists.example.org", 4),
+            "moderation",
+        );
+        let found = conversations(
+            &account(),
+            &BTreeSet::new(),
+            &HashSet::new(),
+            vec![ana_s_post(), sent, delivered, notice],
+        );
+        let list = found
+            .iter()
+            .find(|found| found.list.is_some())
+            .expect("the list");
+        assert_eq!(list.messages.len(), 1);
+        assert_eq!(list.messages[0].message_id.as_deref(), Some("<z>"));
+        let mine = found
+            .iter()
+            .find(|found| found.messages.iter().any(|m| m.in_sent))
+            .expect("the post");
+        assert!(mine.list.is_none());
     }
 }

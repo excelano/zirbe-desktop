@@ -244,8 +244,12 @@ pub fn read_eml(raw: &[u8]) -> Option<Message> {
     })
 }
 
-pub fn thread(messages: Vec<Message>, account: &Account) -> Vec<Conversation> {
-    thread::conversations(account, &BTreeSet::new(), messages)
+pub fn thread(
+    messages: Vec<Message>,
+    account: &Account,
+    people: &HashSet<String>,
+) -> Vec<Conversation> {
+    thread::conversations(account, &BTreeSet::new(), people, messages)
 }
 
 pub trait MailSource {
@@ -266,6 +270,7 @@ pub trait MailSource {
     fn blocked(&self, account: &str) -> Vec<String>;
     fn update_account(&self, account: Account);
     fn block(&self, account: &str, address: &str, on: bool);
+    fn set_people(&self, people: HashSet<String>);
     fn save_draft(&self, draft: Draft) -> Reply;
     fn refresh(&self);
     fn transcribed(&self, account: &str, message: &Message, text: String);
@@ -355,6 +360,7 @@ enum Command {
         address: String,
         on: bool,
     },
+    SetPeople(HashSet<String>),
     SignInAgain {
         account: String,
         password: String,
@@ -468,6 +474,7 @@ impl Store {
             written: std::sync::Mutex::new(HashMap::new()),
             size_limits: HashMap::new(),
             arrived: Vec::new(),
+            people: HashSet::new(),
         };
         std::thread::Builder::new()
             .name("mail sync".into())
@@ -628,6 +635,10 @@ impl MailSource for Store {
             address: address.trim().to_lowercase(),
             on,
         });
+    }
+
+    fn set_people(&self, people: HashSet<String>) {
+        let _ = self.commands.send(Command::SetPeople(people));
     }
 
     fn original(&self, account: &str, message: &Message) -> Reply<Original> {
@@ -1005,6 +1016,7 @@ struct Worker<S: Server> {
     written: std::sync::Mutex<HashMap<String, u64>>,
     size_limits: HashMap<String, u64>,
     arrived: Vec<Arrival>,
+    people: HashSet<String>,
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -1174,6 +1186,12 @@ impl<S: Server> Worker<S> {
                     self.sync_accounts(vec![known]).await;
                 }
             }
+            Command::SetPeople(people) => {
+                if people != self.people {
+                    self.people = people;
+                    self.publish();
+                }
+            }
             Command::SignInAgain {
                 account,
                 password,
@@ -1331,7 +1349,8 @@ impl<S: Server> Worker<S> {
                             .is_some_and(|id| undrafted.contains(id));
                     message.in_sent = sent == Some(message.mailbox.as_str());
                 }
-                let mut found = thread::conversations(account, &data.started, messages);
+                let mut found =
+                    thread::conversations(account, &data.started, &self.people, messages);
                 for conversation in &mut found {
                     conversation.pinned = data.pinned.contains(&conversation.key);
                     conversation.alert = data

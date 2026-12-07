@@ -470,7 +470,7 @@ mod tests {
 
     fn judged(messages: Vec<Message>, known: &[&str], written_to: &[&str]) -> Vec<Warning> {
         let newest = messages.last().unwrap().clone();
-        let conversation = conversations(&account(), &BTreeSet::new(), messages)
+        let conversation = conversations(&account(), &BTreeSet::new(), &HashSet::new(), messages)
             .into_iter()
             .find(|conversation| {
                 conversation

@@ -202,7 +202,7 @@ fn measure(
     all.extend(sent.iter().cloned());
     let mut judged: HashSet<u32> = HashSet::new();
     let mut found: Vec<Vec<&Message>> = vec![Vec::new(); KINDS.len()];
-    let conversations = zirbe_store::thread(all, account);
+    let conversations = zirbe_store::thread(all, account, &HashSet::new());
     for conversation in &conversations {
         let warned = zirbe_store::warnings(conversation, judge);
         for (message, warnings) in conversation.messages.iter().zip(warned) {

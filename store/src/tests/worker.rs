@@ -819,6 +819,40 @@ fn an_alert_is_kept_with_the_conversation() {
 }
 
 #[test]
+fn setting_people_regroups_mail_a_list_claimed() {
+    let forged = format!(
+        "From: evil@example.net\r\nTo: {ME}\r\nSubject: join\r\n\
+         Date: Mon, 16 Nov 2026 10:01:00 +0000\r\nMessage-ID: <e@example.net>\r\n\
+         List-Id: <evil.example>\r\nList-Post: <mailto:bob@example.com>\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\nJoin.\r\n"
+    );
+    let lunch = format!(
+        "From: {ME}\r\nTo: bob@example.com\r\nSubject: Lunch\r\n\
+         Date: Mon, 16 Nov 2026 10:02:00 +0000\r\nMessage-ID: <s@example.org>\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\nLunch?\r\n"
+    );
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &forged);
+        fake.deliver(SENT, &lunch);
+    });
+    let listed = |harness: &Harness<Fake>| {
+        harness
+            .store
+            .conversations()
+            .iter()
+            .filter(|conversation| conversation.list.is_some())
+            .map(|conversation| conversation.messages.len())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&harness), [2]);
+    harness.store.set_people(std::collections::HashSet::from([
+        "bob@example.com".to_string()
+    ]));
+    harness.settle();
+    assert_eq!(listed(&harness), [1]);
+}
+
+#[test]
 fn an_arrival_is_queued_only_once_its_conversation_is_published() {
     let harness = signed_in(|fake| {
         fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));

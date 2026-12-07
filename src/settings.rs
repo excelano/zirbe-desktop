@@ -144,6 +144,17 @@ impl Settings {
         )
     }
 
+    pub fn known_addresses(&self) -> impl Iterator<Item = String> {
+        self.known_entries()
+            .into_iter()
+            .filter(|entry| {
+                entry
+                    .split_once('@')
+                    .is_some_and(|(local, _)| !local.is_empty())
+            })
+            .map(|entry| entry.to_lowercase())
+    }
+
     pub fn know(&mut self, entry: &str) -> Result<(), Broad> {
         let Some(entry) = readable(entry) else {
             return Ok(());
@@ -730,6 +741,17 @@ mod tests {
         assert!(!matches(&known, "x@example.co.uk"));
         assert!(!matches(&known, "bob@gmail.com"));
         assert!(matches(&known, "Ana@gmail.com"));
+    }
+
+    #[test]
+    fn only_address_entries_of_known_senders_and_favorites_name_people() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"known_senders":[{"entry":"Ana@Gmail.com"},{"entry":"example.org"},{"entry":"@example.net"}],"favorites":["bob@example.org","@"]}"#,
+        )
+        .unwrap();
+        let mut people: Vec<String> = settings.known_addresses().collect();
+        people.sort();
+        assert_eq!(people, ["ana@gmail.com", "bob@example.org"]);
     }
 
     #[test]

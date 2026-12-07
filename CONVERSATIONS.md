@@ -63,7 +63,16 @@ the list's mail names in `List-Post` (RFC 2369). Lists and their posting
 addresses are learned only from mail the user did not really send (`TRUST.md`):
 no copy of a message the user sent, in Sent or any other folder, gives a list,
 so a forged copy cannot move the user's message into a list or teach Zirbe a
-posting address. The user's posts join a list by their recipients alone, every
+posting address. Nor is a posting address ever taken from an address that is a
+person: one the account holds a plain message from (not sent by the user, and
+with no `List-Id` in any copy of it), or one the user knows as a sender by an
+address entry, in Known senders, Favorites or the address book (`TRUST.md`);
+addresses are compared in lower case. A list whose `List-Post` names such an
+address has no posting address, and its mail still joins its conversation by
+`List-Id`. Someone the user writes to who has never written back and is not
+known can still be named, and a list whose address once sends plain mail, a
+moderation notice say, keeps its own mail but no longer collects the user's
+posts. The user's posts join a list by their recipients alone, every
 copy of one placed with its Sent copy, so a post to a list from which nothing
 else is held is an ordinary conversation until other mail from the list
 arrives. The list's name, from the `List-Id` phrase or its identifier when the
