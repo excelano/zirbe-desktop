@@ -64,10 +64,11 @@ copy outside Sent of a message the user sent counts its `List-Id` only when the
 user's message went, in its own `To` or `Cc`, to that list's posting address, so
 a forged copy cannot move the user's message into a list it was not sent to. A
 forged copy whose `List-Post` names an address the user did write to still
-moves the message into a conversation the forger names, but every reply in it
-goes to an address the user chose. The conversation's title is the
-list's name from the `List-Id` phrase, or its identifier when the phrase is
-empty, read from the newest of its messages that has the list's `List-Id` in any
+counts, so the message, and every other message without `List-Id` addressed in
+`To` or `Cc` to that address, joins a conversation the forger names, but every
+reply in it goes to that address, which the user chose. The conversation's
+title is the list's name from the `List-Id` phrase, or its identifier when the
+phrase is empty, read from the newest of its messages that has the list's `List-Id` in any
 copy held, and for a message the user sent, only a copy whose list's posting
 address the user's message went to, so a post the user sent keeps the list's
 name when its Sent copy, which has no `List-Id`, is the copy shown. The name is

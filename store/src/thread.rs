@@ -27,46 +27,15 @@ pub(crate) fn conversations(
                 .as_ref()
                 .is_some_and(|id| all.contains(id))
     });
-    let sent_to: HashMap<&str, HashSet<String>> = messages
-        .iter()
-        .filter(|message| {
-            message.in_sent
-                && message
-                    .from
-                    .as_ref()
-                    .is_some_and(|from| me.owns(&from.address))
-        })
-        .filter_map(|message| {
-            let recipients = message
-                .to
-                .iter()
-                .chain(&message.cc)
-                .map(|person| person.address.to_lowercase());
-            Some((message.message_id.as_deref()?, recipients.collect()))
-        })
-        .collect();
-    let own_list = |message: &Message| -> Option<List> {
-        let list = message.mailing_list.as_ref()?;
-        let sent = message
-            .message_id
-            .as_deref()
-            .filter(|_| !message.in_sent)
-            .and_then(|id| sent_to.get(id));
-        sent.is_none_or(|recipients| {
-            list.post
-                .as_ref()
-                .is_some_and(|post| recipients.contains(&post.to_lowercase()))
-        })
-        .then(|| list.clone())
-    };
+    drop_lists_the_user_did_not_post_to(me, &mut messages);
     let posts: HashMap<String, String> = messages
         .iter()
-        .filter_map(own_list)
-        .filter_map(|list| Some((list.post?, list.id)))
+        .filter_map(|message| message.mailing_list.as_ref())
+        .filter_map(|list| Some((list.post.clone()?, list.id.clone())))
         .collect();
     let direct_list_of = |message: &Message| -> Option<String> {
-        if let Some(list) = own_list(message) {
-            return Some(list.id);
+        if let Some(list) = &message.mailing_list {
+            return Some(list.id.clone());
         }
         message
             .to
@@ -167,6 +136,40 @@ pub(crate) fn conversations(
     found
 }
 
+fn drop_lists_the_user_did_not_post_to(me: &Account, messages: &mut [Message]) {
+    let sent_to: HashMap<String, HashSet<String>> = messages
+        .iter()
+        .filter(|message| {
+            message.in_sent
+                && message
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| me.owns(&from.address))
+        })
+        .filter_map(|message| {
+            let recipients = message
+                .to
+                .iter()
+                .chain(&message.cc)
+                .map(|person| person.address.to_lowercase());
+            Some((message.message_id.clone()?, recipients.collect()))
+        })
+        .collect();
+    for message in messages.iter_mut().filter(|message| !message.in_sent) {
+        let Some(recipients) = message.message_id.as_ref().and_then(|id| sent_to.get(id)) else {
+            continue;
+        };
+        let sent_to_list = message.mailing_list.as_ref().is_some_and(|list| {
+            list.post
+                .as_ref()
+                .is_some_and(|post| recipients.contains(&post.to_lowercase()))
+        });
+        if !sent_to_list {
+            message.mailing_list = None;
+        }
+    }
+}
+
 fn join_orphans(
     mut found: Vec<Conversation>,
     held: &HashSet<String>,
@@ -238,12 +241,7 @@ fn list_conversation(
     let listed: Vec<&Message> = held
         .iter()
         .copied()
-        .filter(|message| {
-            message
-                .mailing_list
-                .as_ref()
-                .is_some_and(|list| list.id == id)
-        })
+        .filter(|message| message.mailing_list.is_some())
         .collect();
     let newest = listed.iter().max_by_key(|message| message.date);
     let deciding = listed
@@ -1408,6 +1406,61 @@ pub(crate) mod tests {
             Some("hiking.lists.example.org")
         );
         assert_eq!(found[0].copies.len(), 3);
+    }
+
+    #[test]
+    fn a_forged_copy_reusing_your_list_s_id_does_not_change_its_name_or_address() {
+        let list = List {
+            id: "hiking.lists.example.org".into(),
+            name: "Hiking Club".into(),
+            post: Some("hiking@lists.example.org".into()),
+        };
+        let (sent, forged) = sent_and_delivered(
+            "hiking@lists.example.org",
+            List {
+                id: "hiking.lists.example.org".into(),
+                name: "PayPal Security".into(),
+                post: Some("evil@example.net".into()),
+            },
+        );
+        let earlier = addressed(
+            Message {
+                mailing_list: Some(list.clone()),
+                ..message("z", &[], "ana@example.com", 0)
+            },
+            &["hiking@lists.example.org"],
+            &[],
+        );
+        let found = conversations(&account(), &BTreeSet::new(), vec![earlier, sent, forged]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Hiking Club");
+        assert_eq!(found[0].list, Some(list));
+    }
+
+    #[test]
+    fn your_post_to_a_list_by_cc_in_another_case_keeps_the_list() {
+        let list = List {
+            id: "hiking.lists.example.org".into(),
+            name: "Hiking Club".into(),
+            post: Some("hiking@lists.example.org".into()),
+        };
+        let (mut sent, _) = sent_and_delivered("bob@example.com", list.clone());
+        sent.cc = vec![Person {
+            name: None,
+            address: "Hiking@Lists.Example.org".into(),
+            claimed: None,
+        }];
+        let delivered = Message {
+            mailbox: "INBOX".into(),
+            in_sent: false,
+            mailing_list: Some(list.clone()),
+            ..sent.clone()
+        };
+        let found = conversations(&account(), &BTreeSet::new(), vec![sent, delivered]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "Hiking Club");
+        assert_eq!(found[0].list, Some(list));
+        assert!(found[0].messages[0].in_sent);
     }
 
     #[test]

@@ -3210,9 +3210,39 @@ fn list_conversations() -> Value {
         "the user's post to a list once the list's copy arrives",
         vec![earlier.clone(), post.clone(), delivered],
     ));
+    let renamed = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(mailing_list(
+            "hiking.lists.example.org",
+            "PayPal Security",
+            Some("evil@example.net"),
+        )),
+        ..post.clone()
+    };
+    scenes.push((
+        "a forged copy of the user's post reuses the list's id",
+        vec![earlier.clone(), post.clone(), renamed],
+    ));
     scenes.push((
         "the user's post to a list once the list's copy is removed",
         vec![earlier, post],
+    ));
+    let mut by_cc = sent(to_list(message("a", &[], ME, 1), "bob@example.com"));
+    by_cc.cc = vec![person("Hiking@Lists.Example.org")];
+    let by_cc_delivered = Message {
+        mailbox: "INBOX".into(),
+        in_sent: false,
+        mailing_list: Some(mailing_list(
+            "hiking.lists.example.org",
+            "Hiking Club",
+            Some("hiking@lists.example.org"),
+        )),
+        ..by_cc.clone()
+    };
+    scenes.push((
+        "the user's post to a list by Cc in another case",
+        vec![by_cc, by_cc_delivered],
     ));
     scenes
         .into_iter()
