@@ -65,8 +65,9 @@ no copy of a message the user sent, in Sent or any other folder, gives a list,
 so a forged copy cannot move the user's message into a list or teach Zirbe a
 posting address. Nor is a posting address ever taken from an address that is a
 person: one the account holds a plain message from, that the user did not
-really send and that has no `List-Id` in any copy of it, or one the user knows as a sender by an
-address entry, in Known senders, Favorites or the address book (`TRUST.md`);
+really send and that has no `List-Id` in any copy of it, or one the user knows
+as a sender by an address entry, in Known senders, Favorites or the address
+book (`TRUST.md`);
 addresses are compared in lower case. A list whose `List-Post` names such an
 address has no posting address, and its mail still joins its conversation by
 `List-Id`. Someone the user writes to who has never written back and is not
