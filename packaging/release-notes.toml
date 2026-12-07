@@ -4,7 +4,7 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.26.1"
+version = "0.27.0"
 
 [locales."en-us"]
 whats-new = """
@@ -17,4 +17,5 @@ Links in a message show the site they really go to until you approve it, and cli
 A web address in a QR code, in a picture or an attachment, becomes a link you can check the same way.
 Brands spelled with look-alike letters, mailing lists that name themselves after a brand, and addresses that mix alphabets are caught too.
 Archiving no longer stops mail syncing on an account with a folder named in a non-Latin script, an email whose link has an unusual character in its scheme is shown instead of failing, and a mailing list keeps a brand's name as its title only when its sender draws no warning.
+Join and a list's unsubscribe page show who sent them and any warnings before they open, a link to a numeric address shows the whole address, a forged copy of your own message can no longer move it, or your private mail, into a mailing list, and People and Sites says why an entry was not added.
 """
