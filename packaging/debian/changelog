@@ -1,3 +1,16 @@
+zirbe (0.27.0) unstable; urgency=medium
+
+  * A copy of your own message never names a list, so a forged copy cannot pull your private mail into one
+  * A copy of your own post that names someone you copied no longer takes over the list's name or reply address
+  * A favorite with a space in it is refused like a known sender, and a stale note clears when the field changes
+  * An entry already listed, or one that cannot be read, says so under its field
+  * Join and a list's unsubscribe page show their sender and the sender's warnings in the link panel
+  * A copy of your own post that reuses its list's id no longer renames the list or changes where replies go
+  * A copy of your own message that names a list you did not send it to no longer moves it into that list
+  * A link to an address made of numbers shows the whole address, not a domain split out of it
+
+ -- David M. Anderson <david.anderson@excelano.com>  Mon, 07 Dec 2026 11:03:30 -0600
+
 zirbe (0.26.1) unstable; urgency=medium
 
   * Archiving on an account with a folder named in a non-Latin script no longer stops mail syncing
