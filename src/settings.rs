@@ -156,6 +156,19 @@ impl Settings {
         Ok(())
     }
 
+    pub(crate) fn knows(&self, entry: &str) -> bool {
+        let entry = normalized(entry);
+        self.known_senders.iter().any(|known| known.entry == entry)
+    }
+
+    pub(crate) fn has_favorite(&self, entry: &str) -> bool {
+        self.favorites.contains(&normalized(entry))
+    }
+
+    pub(crate) fn has_approved(&self, site: &str) -> bool {
+        site_host(site).is_some_and(|host| self.approved_sites.contains(&host))
+    }
+
     pub fn forget(&mut self, entry: &str) {
         let entry = normalized(entry);
         self.known_senders.retain(|known| known.entry != entry);

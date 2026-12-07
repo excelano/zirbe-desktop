@@ -15,15 +15,44 @@ pub struct Blocked {
     pub address: String,
 }
 
+const UNREADABLE_ADDRESS: &str = "Enter an address or a domain, with no spaces.";
+const UNREADABLE_SITE: &str = "Enter a site, such as example.com.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Note {
+    Refused(Broad),
+    Listed,
+    Unreadable,
+}
+
+impl Note {
+    fn text(self, unreadable: &'static str) -> &'static str {
+        match self {
+            Note::Refused(broad) => broad.reason(),
+            Note::Listed => "Already in the list.",
+            Note::Unreadable => unreadable,
+        }
+    }
+
+    fn after_attempt(refused: Result<(), Broad>, added: bool, listed: bool) -> Option<Note> {
+        match refused {
+            Err(broad) => Some(Note::Refused(broad)),
+            Ok(()) if added => None,
+            Ok(()) if listed => Some(Note::Listed),
+            Ok(()) => Some(Note::Unreadable),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PeopleAndSites {
     new_sender: String,
     new_favorite: String,
     new_site: String,
     naming: Option<(usize, String)>,
-    sender_refusal: Option<Broad>,
-    favorite_refusal: Option<Broad>,
-    site_refusal: Option<Broad>,
+    sender_note: Option<Note>,
+    favorite_note: Option<Note>,
+    site_note: Option<Note>,
 }
 
 impl PeopleAndSites {
@@ -52,7 +81,7 @@ impl PeopleAndSites {
         if add_field(ui, &mut self.new_favorite, "Address or domain") {
             self.add_favorite(settings);
         }
-        refusal(ui, palette, self.favorite_refusal);
+        refusal(ui, palette, self.favorite_note, UNREADABLE_ADDRESS);
         note(
             ui,
             palette,
@@ -68,7 +97,12 @@ impl PeopleAndSites {
                     disapproved = Some(site.clone());
                 }
             });
-            refusal(ui, palette, too_broad_site(site));
+            refusal(
+                ui,
+                palette,
+                too_broad_site(site).map(Note::Refused),
+                UNREADABLE_SITE,
+            );
         }
         if let Some(site) = disapproved {
             settings.disapprove(&site);
@@ -76,7 +110,7 @@ impl PeopleAndSites {
         if add_field(ui, &mut self.new_site, "Site, such as example.com") {
             self.add_site(settings);
         }
-        refusal(ui, palette, self.site_refusal);
+        refusal(ui, palette, self.site_note, UNREADABLE_SITE);
         note(ui, palette, "Sites you trust links to.");
         section_break(ui);
         heading(ui, palette, "Blocked senders");
@@ -95,25 +129,31 @@ impl PeopleAndSites {
     }
 
     fn add_sender(&mut self, settings: &mut Settings) {
-        let before = settings.known_senders.len();
-        self.sender_refusal = settings.know(&self.new_sender).err();
-        if settings.known_senders.len() > before {
+        let listed = settings.knows(&self.new_sender);
+        let refused = settings.know(&self.new_sender);
+        let added = !listed && settings.knows(&self.new_sender);
+        self.sender_note = Note::after_attempt(refused, added, listed);
+        if added {
             self.new_sender.clear();
         }
     }
 
     fn add_favorite(&mut self, settings: &mut Settings) {
-        let before = settings.favorites.len();
-        self.favorite_refusal = settings.favor(&self.new_favorite).err();
-        if settings.favorites.len() > before {
+        let listed = settings.has_favorite(&self.new_favorite);
+        let refused = settings.favor(&self.new_favorite);
+        let added = !listed && settings.has_favorite(&self.new_favorite);
+        self.favorite_note = Note::after_attempt(refused, added, listed);
+        if added {
             self.new_favorite.clear();
         }
     }
 
     fn add_site(&mut self, settings: &mut Settings) {
-        let before = settings.approved_sites.len();
-        self.site_refusal = settings.approve(&self.new_site).err();
-        if settings.approved_sites.len() > before {
+        let listed = settings.has_approved(&self.new_site);
+        let refused = settings.approve(&self.new_site);
+        let added = !listed && settings.has_approved(&self.new_site);
+        self.site_note = Note::after_attempt(refused, added, listed);
+        if added {
             self.new_site.clear();
         }
     }
@@ -170,7 +210,7 @@ impl PeopleAndSites {
         if add_field(ui, &mut self.new_sender, "Address or domain") {
             self.add_sender(settings);
         }
-        refusal(ui, palette, self.sender_refusal);
+        refusal(ui, palette, self.sender_note, UNREADABLE_ADDRESS);
         note(
             ui,
             palette,
@@ -191,10 +231,10 @@ fn note(ui: &mut Ui, palette: &Palette, text: &str) {
     ui.label(RichText::new(text).size(11.0).color(palette.secondary));
 }
 
-fn refusal(ui: &mut Ui, palette: &Palette, broad: Option<Broad>) {
-    if let Some(broad) = broad {
+fn refusal(ui: &mut Ui, palette: &Palette, note: Option<Note>, unreadable: &'static str) {
+    if let Some(note) = note {
         ui.label(
-            RichText::new(broad.reason())
+            RichText::new(note.text(unreadable))
                 .size(11.0)
                 .color(palette.failure),
         );
@@ -227,7 +267,7 @@ fn add_field(ui: &mut Ui, text: &mut String, hint: &str) -> bool {
 mod tests {
     use zirbe_store::Broad;
 
-    use super::{Blocked, PeopleAndSites, unblocked};
+    use super::{Blocked, Note, PeopleAndSites, unblocked};
     use crate::settings::Settings;
 
     #[test]
@@ -242,8 +282,8 @@ mod tests {
         people.add_site(&mut settings);
         assert_eq!(people.new_sender, "not a sender");
         assert_eq!(people.new_site, "not a site");
-        assert_eq!(people.sender_refusal, None);
-        assert_eq!(people.site_refusal, None);
+        assert_eq!(people.sender_note, Some(Note::Unreadable));
+        assert_eq!(people.site_note, Some(Note::Unreadable));
         assert!(settings.known_senders.is_empty());
         assert!(settings.approved_sites.is_empty());
     }
@@ -263,9 +303,56 @@ mod tests {
         assert_eq!(people.new_sender, "gmail.com");
         assert_eq!(people.new_favorite, "co.uk");
         assert_eq!(people.new_site, "github.io");
-        assert_eq!(people.sender_refusal, Some(Broad::FreeMail));
-        assert_eq!(people.favorite_refusal, Some(Broad::PublicSuffix));
-        assert_eq!(people.site_refusal, Some(Broad::PublicSuffix));
+        assert_eq!(people.sender_note, Some(Note::Refused(Broad::FreeMail)));
+        assert_eq!(
+            people.favorite_note,
+            Some(Note::Refused(Broad::PublicSuffix))
+        );
+        assert_eq!(people.site_note, Some(Note::Refused(Broad::PublicSuffix)));
+    }
+
+    #[test]
+    fn an_entry_already_listed_says_so_and_stays_in_its_field() {
+        let mut settings = Settings::default();
+        settings.know("ana@vendor.example").unwrap();
+        let mut people = PeopleAndSites {
+            new_sender: " Ana@Vendor.example ".into(),
+            ..Default::default()
+        };
+        people.add_sender(&mut settings);
+        assert_eq!(people.sender_note, Some(Note::Listed));
+        assert_eq!(settings.known_senders.len(), 1);
+        assert_eq!(people.new_sender, " Ana@Vendor.example ");
+    }
+
+    #[test]
+    fn a_favorite_or_site_already_listed_says_so() {
+        let mut settings = Settings::default();
+        settings.favor("vendor.example").unwrap();
+        settings.approve("https://Example.org/path").unwrap();
+        let mut people = PeopleAndSites {
+            new_favorite: "@Vendor.example".into(),
+            new_site: "example.org".into(),
+            ..Default::default()
+        };
+        people.add_favorite(&mut settings);
+        people.add_site(&mut settings);
+        assert_eq!(people.favorite_note, Some(Note::Listed));
+        assert_eq!(people.site_note, Some(Note::Listed));
+    }
+
+    #[test]
+    fn an_entry_with_a_space_says_it_cannot_be_read() {
+        let mut settings = Settings::default();
+        let mut people = PeopleAndSites {
+            new_sender: "ana vendor.example".into(),
+            new_site: "not a site".into(),
+            ..Default::default()
+        };
+        people.add_sender(&mut settings);
+        people.add_site(&mut settings);
+        assert_eq!(people.sender_note, Some(Note::Unreadable));
+        assert_eq!(people.site_note, Some(Note::Unreadable));
     }
 
     #[test]
@@ -278,6 +365,7 @@ mod tests {
         };
         people.add_sender(&mut settings);
         people.add_site(&mut settings);
+        assert_eq!(people.sender_note, None);
         assert_eq!(people.new_sender, "");
         assert_eq!(people.new_site, "");
     }
