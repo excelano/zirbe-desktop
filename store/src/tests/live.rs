@@ -597,3 +597,53 @@ fn live_a_large_message_keeps_the_text_after_its_inline_picture() {
         ))
     );
 }
+
+#[test]
+#[ignore = "needs the live test account"]
+fn live_a_large_invitation_keeps_its_meeting() {
+    let live = Live::new();
+    let file = "QUJD".repeat(19).repeat(30_000);
+    let mail = format!(
+        "From: Live Test <tester@example.org>\r\nTo: {}\r\nSubject: {} review\r\n\
+         Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nMessage-ID: <{}-review@example.org>\r\n\
+         Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+         --m\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe review moves to Sunday.\r\n\
+         --m\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\n\r\n\
+         BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:live-review\r\nSUMMARY:Review\r\n\
+         DTSTART:20261115T190000Z\r\nDTEND:20261115T200000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n\
+         --m\r\nContent-Type: application/pdf; name=\"agenda.pdf\"\r\n\
+         Content-Disposition: attachment; filename=\"agenda.pdf\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n{}\r\n--m--\r\n",
+        live.harness.account.address,
+        live.tag,
+        live.tag,
+        file.as_bytes()
+            .chunks(76)
+            .map(|line| std::str::from_utf8(line).expect("ascii"))
+            .collect::<Vec<_>>()
+            .join("\r\n"),
+    );
+    assert!(mail.len() > 2 * 1024 * 1024);
+    let tag = live.tag.clone();
+    let meeting = live.on_server(async |connection, host| {
+        connection
+            .append_with(host, INBOX, mail.as_bytes(), "()")
+            .await
+            .expect("a seeded message");
+        let mut mailbox = Mailbox {
+            name: INBOX.to_string(),
+            ..Mailbox::default()
+        };
+        connection
+            .sync(host, &mut mailbox)
+            .await
+            .expect("the inbox read");
+        mailbox
+            .messages
+            .into_values()
+            .find(|message| message.subject.contains(&tag))
+            .and_then(|message| message.invite)
+            .map(|invite| invite.summary)
+    });
+    assert_eq!(meeting.as_deref(), Some("Review"));
+}

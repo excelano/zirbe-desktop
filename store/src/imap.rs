@@ -153,7 +153,7 @@ impl Connection {
             let Some(section) = mime::calendar_section(structure) else {
                 continue;
             };
-            if let Some(text) = self.calendar_of(uid, &section, structure).await {
+            if let Some(text) = self.calendar_of(host, uid, &section, structure).await? {
                 calendars.insert(uid, text);
             }
         }
@@ -219,33 +219,25 @@ impl Connection {
 
     async fn calendar_of(
         &mut self,
+        host: &str,
         uid: u32,
         section: &[u32],
         structure: &BodyStructure<'_>,
-    ) -> Option<Vec<u8>> {
+    ) -> Result<Option<Vec<u8>>, String> {
         let number = section
             .iter()
             .map(u32::to_string)
             .collect::<Vec<_>>()
             .join(".");
-        let fetched: Vec<Fetch> = self
-            .session
-            .uid_fetch(uid.to_string(), format!("(UID BODY.PEEK[{number}])"))
-            .await
-            .ok()?
-            .try_collect()
-            .await
-            .ok()?;
-        let raw = fetched
+        let fetched = self
+            .parts_of(host, uid, &format!("BODY.PEEK[{number}]"))
+            .await?;
+        Ok(fetched
             .iter()
-            .find_map(|fetch| fetch.section(&SectionPath::Part(section.to_vec(), None)))?;
-        mime::calendar_text(structure, raw)
+            .find_map(|fetch| fetch.section(&SectionPath::Part(section.to_vec(), None)))
+            .and_then(|raw| mime::calendar_text(structure, raw)))
     }
 
-    /// The later text parts of one message. A connection that fails fails the
-    /// sync, which fetches the message again; a server that answers without a
-    /// part, or refuses it, leaves that message with its first part, so one
-    /// damaged message never stops its folder from syncing.
     async fn texts_of(
         &mut self,
         host: &str,
@@ -258,21 +250,7 @@ impl Connection {
             .map(|number| format!("BODY.PEEK[{number}]"))
             .collect::<Vec<_>>()
             .join(" ");
-        let answered = match self
-            .session
-            .uid_fetch(uid.to_string(), format!("(UID {query})"))
-            .await
-        {
-            Ok(stream) => stream.try_collect::<Vec<Fetch>>().await,
-            Err(error) => Err(error),
-        };
-        let fetched = match answered {
-            Ok(fetched) => fetched,
-            Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {
-                return Ok(Vec::new());
-            }
-            Err(error) => return Err(failed(host)(error)),
-        };
+        let fetched = self.parts_of(host, uid, &query).await?;
         Ok(sections
             .iter()
             .filter_map(|&number| {
@@ -282,6 +260,29 @@ impl Connection {
                 mime::section_text(structure, number, raw)
             })
             .collect())
+    }
+
+    /// Parts of one message fetched after its first part. A connection that
+    /// fails fails the sync, which fetches the message again; a server that
+    /// refuses the parts answers with none, and one that leaves a part out
+    /// leaves the message without it, so one damaged message never stops its
+    /// folder from syncing.
+    async fn parts_of(&mut self, host: &str, uid: u32, query: &str) -> Result<Vec<Fetch>, String> {
+        let answered = match self
+            .session
+            .uid_fetch(uid.to_string(), format!("(UID {query})"))
+            .await
+        {
+            Ok(stream) => stream.try_collect::<Vec<Fetch>>().await,
+            Err(error) => Err(error),
+        };
+        match answered {
+            Ok(fetched) => Ok(fetched),
+            Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(failed(host)(error)),
+        }
     }
 
     async fn store(&mut self, host: &str, set: &str, query: &str) -> Result<(), String> {
