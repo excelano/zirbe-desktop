@@ -3,12 +3,12 @@
 
 use crate::warnings::{code_point, is_format};
 
-const MOST_ENTRIES: usize = 10_000;
-const LONGEST_NAME: usize = 1_024;
+pub const MOST_ENTRIES: usize = 10_000;
+pub const LONGEST_NAME: usize = 1_024;
 const END_RECORD: usize = 22;
-const END_SEARCH: usize = END_RECORD + u16::MAX as usize;
+pub const END_SEARCH: usize = END_RECORD + u16::MAX as usize;
 const DIRECTORY_RECORD: usize = 46;
-const COMPOUND_FILE: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
+pub const COMPOUND_FILE: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 const ENCRYPTED: usize = 1;
 const UTF8_NAME: usize = 1 << 11;
 
@@ -259,7 +259,7 @@ pub const EMAIL_TYPES: &[&str] = &[
     "message/rfc822",
 ];
 
-const SIGNATURES: &[(&[u8], Reason)] = &[
+pub const SIGNATURES: &[(&[u8], Reason)] = &[
     (b"MZ", Reason::WindowsProgram),
     (b"\x7FELF", Reason::LinuxProgram),
     (b"\xFE\xED\xFA\xCE", Reason::MacProgram),

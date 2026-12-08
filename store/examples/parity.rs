@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use icu_normalizer::uts46::Uts46MapperBorrowed;
 use icu_properties::props::{BidiClass, GeneralCategory, JoiningType};
 use icu_properties::{CodePointMapData, PropertyNamesShort};
@@ -14,15 +16,19 @@ use unicode_security::mixed_script::AugmentedScriptSet;
 use unicode_security::{MixedScript, skeleton};
 use url::form_urlencoded::byte_serialize;
 use zirbe_store::parity::{
-    FORMAT, FORWARD, FREE_MAIL, Folded, List, REPLY, SAFE_LINKS, SHORTEST_EDITED,
-    TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WORDPRESS_FOLDERS, brand_names, host_of, invisible,
-    is_public_suffix, is_reply, list_title, mixed_script, one_edit,
+    ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, COMMAND_EXTENSIONS, COMPOUND_FILE, EMAIL_EXTENSIONS,
+    EMAIL_TYPES, END_SEARCH, FORMAT, FORWARD, FREE_MAIL, Folded, LONGEST_NAME, List,
+    MACRO_EXTENSIONS, MOST_ENTRIES, PROGRAM_EXTENSIONS, PROGRAM_TYPES, REPLY, SAFE_LINKS,
+    SHORTEST_EDITED, SIGNATURES, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WEB_EXTENSIONS, WEB_TYPES,
+    WORDPRESS_FOLDERS, brand_names, host_of, invisible, is_public_suffix, is_reply, list_title,
+    mixed_script, one_edit,
 };
 use zirbe_store::{
-    Account, BRANDS, Broad, CLICK_TRACKERS, Judge, Link, LinkWarning, Message, SHARED_HOSTS, Sites,
-    Targets, Warning, address_domain, brand_named, destination, is_click_tracker, is_shared_host,
-    judge, name_warnings, names_site, registrable, shown_address, shown_host, site_matches,
-    subject_of, thread, too_broad_sender, too_broad_site, visible, warnings,
+    Account, BRANDS, Broad, CLICK_TRACKERS, Group, Judge, Link, LinkWarning, Message, Reason,
+    SHARED_HOSTS, Sites, Targets, Warning, address_domain, brand_named, by_bytes, by_name,
+    destination, disk_name, is_click_tracker, is_shared_host, judge, misleading, name_warnings,
+    names_site, registrable, shown_address, shown_host, shown_name, site_matches, subject_of,
+    thread, too_broad_sender, too_broad_site, visible, warnings,
 };
 
 const ME: &str = "me@example.org";
@@ -182,8 +188,85 @@ fn rule_tables() -> String {
         ),
         lines("replyPrefixes", owned(REPLY)),
         lines("forwardPrefixes", owned(FORWARD)),
+        constant("attachmentMostEntries", MOST_ENTRIES),
+        constant("attachmentLongestName", LONGEST_NAME),
+        constant("attachmentEndSearch", END_SEARCH),
+        string("attachmentCompoundFile", &hex_bytes(COMPOUND_FILE)),
+        lines("attachmentSignatures", signature_lines()),
+        lines("attachmentReasonTexts", reason_text_lines()),
+        lines("attachmentProgramExtensions", reasoned(PROGRAM_EXTENSIONS)),
+        lines("attachmentWebExtensions", owned(WEB_EXTENSIONS)),
+        lines("attachmentMacroExtensions", owned(MACRO_EXTENSIONS)),
+        lines("attachmentCommandExtensions", owned(COMMAND_EXTENSIONS)),
+        lines("attachmentArchiveExtensions", owned(ARCHIVE_EXTENSIONS)),
+        lines("attachmentEmailExtensions", owned(EMAIL_EXTENSIONS)),
+        lines("attachmentProgramTypes", reasoned(PROGRAM_TYPES)),
+        lines("attachmentWebTypes", owned(WEB_TYPES)),
+        lines("attachmentArchiveTypes", owned(ARCHIVE_TYPES)),
+        lines("attachmentEmailTypes", owned(EMAIL_TYPES)),
     ];
     swift_file("GeneratedTables", &[&tables[..], &reasons[..]].concat())
+}
+
+const REASONS: [Reason; 17] = [
+    Reason::WindowsProgram,
+    Reason::LinuxProgram,
+    Reason::MacProgram,
+    Reason::Script,
+    Reason::Shortcut,
+    Reason::Launcher,
+    Reason::Installer,
+    Reason::DiskImage,
+    Reason::Profile,
+    Reason::WebPage,
+    Reason::Macros,
+    Reason::Commands,
+    Reason::Archive,
+    Reason::Email,
+    Reason::Unlisted,
+    Reason::Encrypted,
+    Reason::Ordinary,
+];
+
+fn lower_camel(name: String) -> String {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|first| first.to_lowercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+fn attachment_reason(reason: Reason) -> String {
+    lower_camel(format!("{reason:?}"))
+}
+
+fn attachment_group(group: Group) -> String {
+    lower_camel(format!("{group:?}"))
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+fn reasoned(table: &[(&str, Reason)]) -> Vec<String> {
+    table
+        .iter()
+        .map(|(key, reason)| format!("{key}|{}", attachment_reason(*reason)))
+        .collect()
+}
+
+fn signature_lines() -> Vec<String> {
+    SIGNATURES
+        .iter()
+        .map(|(start, reason)| format!("{}|{}", hex_bytes(start), attachment_reason(*reason)))
+        .collect()
+}
+
+fn reason_text_lines() -> Vec<String> {
+    REASONS
+        .iter()
+        .map(|reason| format!("{}|{}", attachment_reason(*reason), reason.text()))
+        .collect()
 }
 
 fn reason_name(broad: Broad) -> &'static str {
@@ -492,6 +575,8 @@ fn vectors() -> String {
     cases.insert("subjects", subjects());
     cases.insert("list_titles", list_titles());
     cases.insert("list_conversations", list_conversations());
+    cases.insert("attachments_by_name", attachments_by_name());
+    cases.insert("attachments_by_bytes", attachments_by_bytes());
     let fields: Vec<String> = cases
         .iter()
         .map(|(key, value)| format!("{}: {}", compact(&json!(key)), one_case_a_line(value)))
@@ -3449,6 +3534,485 @@ fn list_conversations() -> Value {
                         }))
                     })
                     .collect::<Vec<_>>(),
+            })
+        })
+        .collect()
+}
+
+fn attachment_name_inputs() -> Vec<(String, String)> {
+    let extensions = [
+        PROGRAM_EXTENSIONS.iter().map(|(key, _)| *key).collect(),
+        WEB_EXTENSIONS.to_vec(),
+        MACRO_EXTENSIONS.to_vec(),
+        COMMAND_EXTENSIONS.to_vec(),
+        ARCHIVE_EXTENSIONS.to_vec(),
+        EMAIL_EXTENSIONS.to_vec(),
+    ]
+    .concat();
+    let types = [
+        PROGRAM_TYPES.iter().map(|(key, _)| *key).collect(),
+        WEB_TYPES.to_vec(),
+        ARCHIVE_TYPES.to_vec(),
+        EMAIL_TYPES.to_vec(),
+    ]
+    .concat();
+    let named = |name: &str, mime: &str| (name.to_string(), mime.to_string());
+    let mut inputs: Vec<(String, String)> = extensions
+        .iter()
+        .map(|extension| named(&format!("x.{extension}"), ""))
+        .chain(types.iter().map(|mime| named("", mime)))
+        .collect();
+    inputs.extend(
+        [
+            ("setup.exe", ""),
+            ("run.sh", ""),
+            ("launch.desktop", ""),
+            ("profile.mobileconfig", ""),
+            ("x.msc", ""),
+            ("SETUP.EXE", ""),
+            ("Setup.ExE", ""),
+            ("invoice.pdf", "application/x-msdownload"),
+            ("invoice.pdf", "Application/X-MSDownload; name=x"),
+            ("invoice.pdf", " application/x-msdownload ;charset=utf-8"),
+            ("setup.exe", "application/pdf"),
+            ("invoice\u{202E}fdp.exe", ""),
+            ("report.exe. ", ""),
+            ("report.e\u{200B}xe", ""),
+            ("report.exe...", ""),
+            ("README", ""),
+            ("", ""),
+            (".exe", ""),
+            ("a.", ""),
+            ("a.\u{17F}cr", ""),
+            ("b.p\u{131}f", ""),
+            ("invoice.vb\u{17F}", ""),
+            ("photo.j\u{E9}pg", ""),
+            ("invoice.pdf.exe", ""),
+            ("invoice.pdf      .exe", ""),
+            ("invoice.pdf   .exe", ""),
+            ("invoice.pdf.txt", ""),
+            ("report.final.pdf", ""),
+            ("my letter.pdf", ""),
+            ("my  letter.pdf", ""),
+            ("tab\there.pdf", ""),
+            ("trailing space.pdf ", ""),
+            ("x.bin", "application/zip"),
+            ("x", "text/html"),
+            ("x", "message/rfc822"),
+            ("fwd.eml", ""),
+            ("plan.docm", ""),
+            ("old.doc", ""),
+            ("sheet.fods", ""),
+            ("photos.zip", ""),
+            ("box.slpc", ""),
+            ("page.html", ""),
+            ("notes.mht", ""),
+            ("logo.svg", ""),
+            ("report.pdf", "application/pdf"),
+            ("letter.docx", ""),
+            ("letter.odt", ""),
+            ("photo.jpg", "image/jpeg"),
+        ]
+        .map(|(name, mime)| named(name, mime)),
+    );
+    inputs
+}
+
+fn attachments_by_name() -> Value {
+    attachment_name_inputs()
+        .iter()
+        .map(|(name, mime)| {
+            let verdict = by_name(name, mime);
+            json!({
+                "name": name,
+                "mime": mime,
+                "group": attachment_group(verdict.group),
+                "reason": attachment_reason(verdict.reason),
+                "misleading": misleading(name),
+                "disk_name": disk_name(name),
+                "shown_name": shown_name(name),
+            })
+        })
+        .collect()
+}
+
+const ENCRYPTED_FLAG: u16 = 1;
+const UTF8_FLAG: u16 = 1 << 11;
+
+fn zip_after(prefix: &[u8], entries: &[(&str, u16)]) -> Vec<u8> {
+    let mut bytes = prefix.to_vec();
+    let mut directory = Vec::new();
+    for (name, flags) in entries {
+        let offset = bytes.len() as u32;
+        bytes.extend_from_slice(b"PK\x03\x04\x14\x00");
+        bytes.extend_from_slice(&flags.to_le_bytes());
+        bytes.extend_from_slice(&[0; 18]);
+        bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(name.as_bytes());
+        directory.extend_from_slice(&directory_record(name, *flags, offset));
+    }
+    let start = bytes.len() as u32;
+    bytes.extend_from_slice(&directory);
+    bytes.extend_from_slice(&end_record(
+        entries.len() as u16,
+        directory.len() as u32,
+        start,
+    ));
+    bytes
+}
+
+fn directory_record(name: &str, flags: u16, offset: u32) -> Vec<u8> {
+    let mut record = b"PK\x01\x02\x14\x00\x14\x00".to_vec();
+    record.extend_from_slice(&flags.to_le_bytes());
+    record.extend_from_slice(&[0; 18]);
+    record.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    record.extend_from_slice(&[0; 12]);
+    record.extend_from_slice(&offset.to_le_bytes());
+    record.extend_from_slice(name.as_bytes());
+    record
+}
+
+fn zip(entries: &[(&str, u16)]) -> Vec<u8> {
+    zip_after(b"", entries)
+}
+
+fn listed(names: &[&str]) -> Vec<u8> {
+    let entries: Vec<(&str, u16)> = names.iter().map(|name| (*name, 0)).collect();
+    zip(&entries)
+}
+
+fn end_record(count: u16, size: u32, offset: u32) -> Vec<u8> {
+    let mut record = b"PK\x05\x06\0\0\0\0".to_vec();
+    record.extend_from_slice(&count.to_le_bytes());
+    record.extend_from_slice(&count.to_le_bytes());
+    record.extend_from_slice(&size.to_le_bytes());
+    record.extend_from_slice(&offset.to_le_bytes());
+    record.extend_from_slice(&[0, 0]);
+    record
+}
+
+fn directory_only(count: usize) -> Vec<u8> {
+    let directory: Vec<u8> = (0..count)
+        .flat_map(|_| directory_record("a", 0, 0))
+        .collect();
+    let mut bytes = directory.clone();
+    bytes.extend_from_slice(&end_record(count as u16, directory.len() as u32, 0));
+    bytes
+}
+
+fn hostile_zips() -> Vec<(&'static str, Vec<u8>)> {
+    let good = zip(&[("a.txt", 0)]);
+    let end = good.len() - 22;
+    let size = (end - 35) as u32;
+
+    let mut many = good.clone();
+    many[end + 8..end + 12].copy_from_slice(&[0x60, 0xEA, 0x60, 0xEA]);
+
+    let mut long_name = good.clone();
+    let record = end - (46 + 5);
+    long_name[record + 28..record + 30].copy_from_slice(&[0xFF, 0xFF]);
+
+    let mut past_end = good[..end].to_vec();
+    past_end.extend_from_slice(&end_record(1, size, 0x7FFF_FFF0));
+
+    let mut zip64 = good[..end].to_vec();
+    zip64.extend_from_slice(&end_record(0xFFFF, 0xFFFF_FFFF, 0xFFFF_FFFF));
+
+    let mut locator = good[..end].to_vec();
+    locator.extend_from_slice(b"PK\x06\x07");
+    locator.extend_from_slice(&[0; 16]);
+    locator.extend_from_slice(&end_record(1, size, (end - 51) as u32));
+
+    let mut padded = vec![0u8; 200_000];
+    padded[..4].copy_from_slice(b"PK\x03\x04");
+
+    let over = format!("{}.txt", "a".repeat(LONGEST_NAME - 3));
+    let at_limit = format!("{}.txt", "a".repeat(LONGEST_NAME - 4));
+
+    vec![
+        ("huge entry count", many),
+        ("name length 65535", long_name),
+        ("directory offset past the end", past_end),
+        ("zip64 end record", zip64),
+        ("zip64 locator before the end record", locator),
+        ("truncated by five bytes", good[..good.len() - 5].to_vec()),
+        ("cut after the directory", good[..end + 4].to_vec()),
+        ("local header only", b"PK\x03\x04".to_vec()),
+        ("signature then zeros", padded),
+        ("name of 1025 bytes", zip(&[(&over, 0)])),
+        ("name of 1024 bytes", zip(&[(&at_limit, 0)])),
+        ("10000 entries", directory_only(MOST_ENTRIES)),
+        ("10001 entries", directory_only(MOST_ENTRIES + 1)),
+    ]
+}
+
+fn attachment_byte_inputs() -> Vec<(String, String, String, Vec<u8>)> {
+    let docx = ["[Content_Types].xml", "_rels/.rels", "word/document.xml"];
+    let docm = [docx.as_slice(), &["word/vbaProject.bin"]].concat();
+    let odt = ["mimetype", "content.xml", "Pictures/logo.svg"];
+    let with_basic = [odt.as_slice(), &["Basic/Standard/Module1.xml"]].concat();
+    let macro_parts = [
+        ("[Content_Types].xml", 0),
+        ("word/document.xml", 0),
+        ("word/vbaProject.bin", 0),
+    ];
+    let odt_parts = [
+        ("mimetype", 0),
+        ("content.xml", 0),
+        ("Basic/Module1.xml", 0),
+    ];
+    let mut program = b"MZ\x90\x00".to_vec();
+    program.extend_from_slice(&zip(&[("a.txt", 0)]));
+    let mut ole_prefixed = COMPOUND_FILE.to_vec();
+    ole_prefixed.extend_from_slice(&[0, 0]);
+
+    let mut inputs: Vec<(String, String, String, Vec<u8>)> = Vec::new();
+    let mut add = |label: &str, name: &str, mime: &str, bytes: Vec<u8>| {
+        inputs.push((label.to_string(), name.to_string(), mime.to_string(), bytes));
+    };
+
+    for (label, bytes) in [
+        ("MZ", b"MZ\x90\x00\x03".to_vec()),
+        ("ELF", b"\x7FELF\x02\x01".to_vec()),
+        ("Mach-O 32", b"\xFE\xED\xFA\xCE\x00".to_vec()),
+        ("Mach-O 64", b"\xFE\xED\xFA\xCF\x00".to_vec()),
+        ("Mach-O 32 reversed", b"\xCE\xFA\xED\xFE\x07".to_vec()),
+        ("Mach-O 64 reversed", b"\xCF\xFA\xED\xFE\x07".to_vec()),
+        ("universal", b"\xCA\xFE\xBA\xBE\x00".to_vec()),
+        ("universal 64", b"\xCA\xFE\xBA\xBF\x00".to_vec()),
+        ("shebang", b"#!/bin/sh\necho".to_vec()),
+        (
+            "Windows shortcut",
+            b"\x4C\x00\x00\x00\x01\x14\x02\x00\x00".to_vec(),
+        ),
+        ("desktop entry", b"[Desktop Entry]\nExec=x".to_vec()),
+        (
+            "desktop entry after whitespace",
+            b" \r\n[Desktop Entry]\nExec=x".to_vec(),
+        ),
+        ("desktop entry in other case", b"[desktop entry]\n".to_vec()),
+        ("doctype", b"<!DOCTYPE html><p>".to_vec()),
+        ("html after whitespace", b"  \n<HTML><body>".to_vec()),
+        (
+            "html after a byte order mark",
+            b"\xEF\xBB\xBF<html>".to_vec(),
+        ),
+        ("html cut short", b"<htm".to_vec()),
+        ("PDF", b"%PDF-1.7\n".to_vec()),
+        ("OLE", b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1\x00".to_vec()),
+        ("OLE prefix only", ole_prefixed.clone()),
+        ("empty", Vec::new()),
+        ("one byte", b"M".to_vec()),
+    ] {
+        add(label, "invoice.pdf", "application/pdf", bytes);
+    }
+
+    for name in ["letter.docx", "report.pdf"] {
+        add("OLE under another name", name, "", ole_prefixed.clone());
+    }
+    add("OLE as an email", "fwd.msg", "", ole_prefixed.clone());
+    add("OLE as an installer", "setup.msi", "", ole_prefixed.clone());
+    add(
+        "PDF bytes under a program name",
+        "setup.exe",
+        "",
+        b"%PDF-1.7".to_vec(),
+    );
+    add("empty under a macro name", "plan.docm", "", Vec::new());
+
+    add(
+        "zip with a text file",
+        "invoice.pdf",
+        "",
+        listed(&["a.txt"]),
+    );
+    add(
+        "zip with a program",
+        "photos.zip",
+        "",
+        listed(&["photo.jpg", "setup.exe"]),
+    );
+    add(
+        "zip with a program in a folder",
+        "photos.zip",
+        "",
+        listed(&["docs/readme.txt", "bin\\setup.exe"]),
+    );
+    add(
+        "slpc with a script",
+        "box.slpc",
+        "",
+        listed(&["slipcase.flyleaf.toml", "run.js"]),
+    );
+    add(
+        "zip with an app bundle",
+        "photos.zip",
+        "",
+        listed(&["Viewer.app/", "Viewer.app/Contents/Info.plist"]),
+    );
+    add(
+        "zip with a nested zip",
+        "photos.zip",
+        "",
+        listed(&["inner.zip"]),
+    );
+    add(
+        "zip with a nested email",
+        "photos.zip",
+        "",
+        listed(&["inner.eml"]),
+    );
+    add(
+        "zip with a macro document",
+        "photos.zip",
+        "",
+        listed(&["plan.docm"]),
+    );
+    add(
+        "zip under a mime type",
+        "x.bin",
+        "application/zip",
+        listed(&["a.txt"]),
+    );
+    add(
+        "encrypted entry",
+        "data.bin",
+        "",
+        zip(&[("a.txt", 0), ("b.txt", ENCRYPTED_FLAG)]),
+    );
+    add(
+        "encrypted entry in a zip",
+        "photos.zip",
+        "",
+        zip(&[("a.txt", 0), ("b.txt", ENCRYPTED_FLAG)]),
+    );
+    add(
+        "encrypted program",
+        "photos.zip",
+        "",
+        zip(&[("setup.exe", ENCRYPTED_FLAG)]),
+    );
+    add("docx", "letter.docx", "", listed(&docx));
+    add("docx with macros", "letter.docx", "", listed(&docm));
+    add("docm with macros", "plan.docm", "", listed(&docm));
+    add(
+        "renamed zip as docx",
+        "letter.docx",
+        "",
+        listed(&["word/document.xml"]),
+    );
+    add("odt", "letter.odt", "", listed(&odt));
+    add("odt with Basic", "letter.odt", "", listed(&with_basic));
+    add(
+        "odt with scripts",
+        "letter.odt",
+        "",
+        listed(&["mimetype", "Scripts/python/a.py"]),
+    );
+    add(
+        "odt with Basic in other case",
+        "letter.odt",
+        "",
+        listed(&["mimetype", "BASIC/Module1.xml"]),
+    );
+    add(
+        "renamed zip as odt",
+        "letter.odt",
+        "",
+        listed(&["content.xml", "styles.xml"]),
+    );
+    add(
+        "docx with vbaProject in other case",
+        "letter.docx",
+        "",
+        listed(&["[content_types].xml", "word/VBAPROJECT.BIN"]),
+    );
+    add(
+        "docx with a linked query",
+        "letter.docx",
+        "",
+        listed(&["[Content_Types].xml", "word/document.xml", "data.iqy"]),
+    );
+    add(
+        "docx with a program",
+        "letter.docx",
+        "",
+        listed(&["[Content_Types].xml", "word/document.xml", "setup.exe"]),
+    );
+    add(
+        "zip after junk with macros",
+        "letter.docx",
+        "",
+        zip_after(b"junk", &macro_parts),
+    );
+    add(
+        "zip after junk with Basic",
+        "letter.odt",
+        "",
+        zip_after(b"junk", &odt_parts),
+    );
+    add(
+        "zip after junk with offsets from the file start",
+        "letter.docx",
+        "",
+        {
+            let mut bytes = b"junk".to_vec();
+            bytes.extend_from_slice(&zip(&macro_parts));
+            bytes
+        },
+    );
+    add("program in front of a zip", "invoice.pdf", "", program);
+    add(
+        "utf8 entry name",
+        "photos.zip",
+        "",
+        zip(&[("caf\u{e9}.txt", UTF8_FLAG)]),
+    );
+    add(
+        "utf8 flagged program name",
+        "photos.zip",
+        "",
+        zip(&[("\u{e9}/setup.exe", UTF8_FLAG)]),
+    );
+    add("latin1 entry name", "photos.zip", "", {
+        let mut bytes = zip(&[("cafX.exe", 0)]);
+        let at = bytes
+            .windows(8)
+            .rposition(|w| w == b"cafX.exe")
+            .expect("the name is there");
+        bytes[at + 3] = 0xE9;
+        bytes
+    });
+    add(
+        "entry named with a hidden character",
+        "photos.zip",
+        "",
+        listed(&["setup\u{202E}fdp.exe"]),
+    );
+
+    for (label, bytes) in hostile_zips() {
+        if bytes.len() < 100_000 {
+            add(label, "data.bin", "", bytes.clone());
+        }
+        add(label, "photos.zip", "application/zip", bytes);
+    }
+    inputs
+}
+
+fn attachments_by_bytes() -> Value {
+    attachment_byte_inputs()
+        .iter()
+        .map(|(label, name, mime, bytes)| {
+            let verdict = by_bytes(name, mime, bytes);
+            json!({
+                "label": label,
+                "name": name,
+                "mime": mime,
+                "bytes": STANDARD.encode(bytes),
+                "group": attachment_group(verdict.group),
+                "reason": attachment_reason(verdict.reason),
+                "inside": verdict.inside,
             })
         })
         .collect()
