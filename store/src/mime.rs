@@ -197,7 +197,7 @@ fn octets(structure: &BodyStructure<'_>) -> u32 {
 }
 
 /// The largest later text part a large message's bubble reads.
-const TRAILING_TEXT_UP_TO: u32 = 256 * 1024;
+pub(crate) const TRAILING_TEXT_UP_TO: u32 = 256 * 1024;
 
 /// A top-level part's text, decoded by its own charset and transfer encoding.
 pub(crate) fn section_text(
@@ -586,6 +586,18 @@ The tulips did not.\r\n\
         let message = whole(INLINE_PICTURE);
         assert_eq!(message.text, "The roses came up.\n\nThe tulips did not.");
         assert_eq!(message.attachments, ["roses.jpg"]);
+    }
+
+    #[test]
+    fn leaves_a_trailing_text_part_too_large_to_read_out() {
+        let long = "x".repeat(TRAILING_TEXT_UP_TO as usize + 1);
+        let raw = format!(
+            "From: a@example.com\r\nSubject: Garden\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nThe roses came up.\r\n\
+--m\r\nContent-Type: image/jpeg; name=\"roses.jpg\"\r\nContent-Disposition: inline\r\n\r\nxx\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\n{long}\r\n--m--\r\n"
+        );
+        assert_eq!(whole(raw.as_bytes()).text, "The roses came up.");
     }
 
     #[test]

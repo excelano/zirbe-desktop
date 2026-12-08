@@ -65,7 +65,10 @@ fn trailing_texts(message: &mail_parser::Message<'_>) -> Vec<String> {
         return Vec::new();
     }
     children
-        .filter(inline_plain_text)
+        .filter(|part| {
+            inline_plain_text(part)
+                && part.raw_body().len() <= crate::mime::TRAILING_TEXT_UP_TO as usize
+        })
         .filter_map(|part| part_text(&part).map(Cow::into_owned))
         .collect()
 }

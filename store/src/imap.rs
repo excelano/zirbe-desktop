@@ -164,7 +164,7 @@ impl Connection {
             };
             let sections = mime::trailing_text_sections(structure);
             if !sections.is_empty() {
-                trailing.insert(uid, self.texts_of(uid, &sections, structure).await);
+                trailing.insert(uid, self.texts_of(host, uid, &sections, structure).await?);
             }
         }
         let mime_path = SectionPath::Part(vec![1], Some(MessageSection::Mime));
@@ -244,34 +244,33 @@ impl Connection {
 
     async fn texts_of(
         &mut self,
+        host: &str,
         uid: u32,
         sections: &[u32],
         structure: &BodyStructure<'_>,
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, String> {
         let query = sections
             .iter()
             .map(|number| format!("BODY.PEEK[{number}]"))
             .collect::<Vec<_>>()
             .join(" ");
-        let Ok(stream) = self
+        let fetched: Vec<Fetch> = self
             .session
             .uid_fetch(uid.to_string(), format!("(UID {query})"))
             .await
-        else {
-            return Vec::new();
-        };
-        let Ok(fetched) = stream.try_collect::<Vec<Fetch>>().await else {
-            return Vec::new();
-        };
-        sections
-            .iter()
-            .filter_map(|&number| {
-                let raw = fetched
-                    .iter()
-                    .find_map(|fetch| fetch.section(&SectionPath::Part(vec![number], None)))?;
-                mime::section_text(structure, number, raw)
-            })
-            .collect()
+            .map_err(failed(host))?
+            .try_collect()
+            .await
+            .map_err(failed(host))?;
+        let mut texts = Vec::new();
+        for &number in sections {
+            let raw = fetched
+                .iter()
+                .find_map(|fetch| fetch.section(&SectionPath::Part(vec![number], None)))
+                .ok_or_else(|| format!("{host}: part {number} of message {uid} did not arrive"))?;
+            texts.extend(mime::section_text(structure, number, raw));
+        }
+        Ok(texts)
     }
 
     async fn store(&mut self, host: &str, set: &str, query: &str) -> Result<(), String> {
