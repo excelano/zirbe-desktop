@@ -1,7 +1,8 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -131,7 +132,7 @@ pub(crate) fn document(raw: &[u8]) -> Option<String> {
             .map(str::to_string)
             .or(declared)
             .unwrap_or_else(|| "application/octet-stream".into());
-        let uri = format!("data:{kind};base64,{}", STANDARD.encode(bytes));
+        let uri: Rc<str> = format!("data:{kind};base64,{}", STANDARD.encode(bytes)).into();
         if let Some(location) = location.filter(|location| location.len() <= LONGEST_REFERENCE) {
             locations.insert(location.to_string(), uri.clone());
         }
@@ -202,18 +203,28 @@ pub(crate) fn references_cid(html: &str, id: &str) -> bool {
 /// The HTML with each `cid:` reference to a Content-ID in `cids`, and each
 /// quoted or `url()` reference to a Content-Location in `locations`, pointing
 /// at that part's data URI, in one pass that reads each character a bounded
-/// number of times. A reference stays as it is once inlining it would make
-/// the page longer than `PAGE_BYTES`.
+/// number of times. A part's first reference is always inlined; a reference
+/// that repeats a part stays as it is once the repeats would pass
+/// `PAGE_BYTES`.
 fn inlined(
     html: &str,
-    cids: &HashMap<String, String>,
-    locations: &HashMap<String, String>,
+    cids: &HashMap<String, Rc<str>>,
+    locations: &HashMap<String, Rc<str>>,
 ) -> String {
     let bytes = html.as_bytes();
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
-    let fits = |out: &String, uri: &String, after: usize| {
-        out.len() + uri.len() + html.len() - after <= PAGE_BYTES
+    let mut shown = HashSet::new();
+    let mut repeated = 0;
+    let mut fits = |uri: &Rc<str>| {
+        if shown.insert(Rc::as_ptr(uri)) {
+            true
+        } else if repeated + uri.len() <= PAGE_BYTES {
+            repeated += uri.len();
+            true
+        } else {
+            false
+        }
     };
     while at < bytes.len() {
         let plain = at;
@@ -227,10 +238,7 @@ fn inlined(
         if bytes.len() - at >= 4 && bytes[at..at + 4].eq_ignore_ascii_case(b"cid:") {
             let id = reference(&html[at + 4..], |found| ends_cid(found) || found == b'(');
             let end = at + 4 + id.len();
-            match cids
-                .get(&id.to_ascii_lowercase())
-                .filter(|uri| fits(&out, uri, end))
-            {
+            match cids.get(&id.to_ascii_lowercase()).filter(|uri| fits(uri)) {
                 Some(uri) => out.push_str(uri),
                 None => out.push_str(&html[at..end]),
             }
@@ -252,9 +260,7 @@ fn inlined(
         });
         if !value.is_empty()
             && bytes.get(at + value.len()) == Some(&closer)
-            && let Some(uri) = locations
-                .get(value)
-                .filter(|uri| fits(&out, uri, at + value.len()))
+            && let Some(uri) = locations.get(value).filter(|uri| fits(uri))
         {
             out.push_str(uri);
             at += value.len();
@@ -288,6 +294,7 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::rc::Rc;
 
     use super::{KEPT_BYTES, Kept, PAGE_BYTES, STANDARD, attachment_page, document, inlined};
     use crate::Located;
@@ -343,7 +350,7 @@ mod tests {
 
     #[test]
     fn leaves_a_longer_cid_alone() {
-        let cids = [("a".to_string(), "data:x".to_string())].into();
+        let cids = [("a".to_string(), Rc::from("data:x"))].into();
         assert_eq!(
             inlined(
                 "<img src=\"CID:a\"><img src=\"cid:ab\">",
@@ -357,8 +364,8 @@ mod tests {
     #[test]
     fn references_are_found_in_linear_time() {
         let long = format!("https://example.com/{}", "a".repeat(1000));
-        let cids = [("logo@host".to_string(), "data:x".to_string())].into();
-        let locations = [(long.clone(), "data:y".to_string())].into();
+        let cids = [("logo@host".to_string(), Rc::from("data:x"))].into();
+        let locations = [(long.clone(), Rc::from("data:y"))].into();
         let size = 4 * 1024 * 1024;
         for html in [
             "cid:".repeat(size / 4),
@@ -398,18 +405,47 @@ mod tests {
 
     #[test]
     fn an_image_referenced_over_and_over_stays_within_the_budget() {
-        let image = STANDARD.encode(vec![0u8; 8 * 1024]);
+        let image = STANDARD.encode(vec![0u8; 100 * 1024]);
         let html = "<img src=\"cid:logo@host\">".repeat(10_000);
         let raw = format!(
             "From: a@example.com\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n{html}\r\n--x\r\nContent-Type: image/png\r\nContent-ID: <logo@host>\r\nContent-Transfer-Encoding: base64\r\n\r\n{image}\r\n--x--\r\n"
         );
+        let uri = format!("data:image/png;base64,{image}");
         for page in [
             document(raw.as_bytes()).expect("a document"),
             attachment_page("logo.mht", raw.as_bytes()),
         ] {
-            assert!(page.len() <= PAGE_BYTES, "{}", page.len());
-            assert!(page.contains("src=\"data:image/png;base64,"));
+            assert!(
+                page.len() <= html.len() + uri.len() + PAGE_BYTES,
+                "{}",
+                page.len()
+            );
+            assert!(page.contains(&format!("src=\"{uri}\"")));
             assert!(page.contains("src=\"cid:logo@host\""));
+        }
+    }
+
+    #[test]
+    fn every_inline_picture_is_shown_once_whatever_its_size() {
+        let photos: Vec<String> = (1..=3u8)
+            .map(|photo| STANDARD.encode(vec![photo; 4 * 1024 * 1024]))
+            .collect();
+        let parts: String = photos
+            .iter()
+            .enumerate()
+            .map(|(index, photo)| {
+                format!(
+                    "--x\r\nContent-Type: image/jpeg\r\nContent-ID: <photo{index}@host>\r\nContent-Transfer-Encoding: base64\r\n\r\n{photo}\r\n"
+                )
+            })
+            .collect();
+        let raw = format!(
+            "From: a@example.com\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:photo0@host\"><img src=\"cid:photo1@host\"><img src=\"cid:photo2@host\">\r\n{parts}--x--\r\n"
+        );
+        let page = document(raw.as_bytes()).expect("a document");
+        assert!(!page.contains("cid:"), "a picture was left out");
+        for photo in &photos {
+            assert!(page.contains(&format!("src=\"data:image/jpeg;base64,{photo}\"")));
         }
     }
 
