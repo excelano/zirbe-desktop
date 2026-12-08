@@ -256,12 +256,16 @@ pub(crate) fn written_out(text: &str, hidden: impl Fn(char) -> bool) -> String {
     text.chars()
         .map(|c| {
             if hidden(c) {
-                format!("<U+{:04X}>", c as u32)
+                code_point(c)
             } else {
                 c.to_string()
             }
         })
         .collect()
+}
+
+pub(crate) fn code_point(c: char) -> String {
+    format!("<U+{:04X}>", c as u32)
 }
 
 pub fn is_format(c: char) -> bool {

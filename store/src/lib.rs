@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod attachments;
 mod brands;
 mod broad;
 mod cache;
@@ -170,6 +171,9 @@ use std::time::Duration;
 use chrono::Utc;
 use tokio::sync::mpsc;
 
+pub use attachments::{
+    Group, Reason, Verdict, by_bytes, by_name, disk_name, misleading, real_extension, shown_name,
+};
 pub use brands::{BRANDS, Brand};
 pub use broad::{
     Broad, SHARED_HOSTS, is_shared_host, site_matches, too_broad_sender, too_broad_site,
@@ -195,6 +199,10 @@ pub use zone::Moment;
 
 #[doc(hidden)]
 pub mod parity {
+    pub use crate::attachments::{
+        ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, EMAIL_EXTENSIONS, EMAIL_TYPES, MACRO_EXTENSIONS,
+        PROGRAM_EXTENSIONS, PROGRAM_TYPES, WEB_EXTENSIONS, WEB_TYPES,
+    };
     pub use crate::broad::FREE_MAIL;
     pub use crate::host::{host_of, is_public_suffix};
     pub use crate::links::{SAFE_LINKS, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WORDPRESS_FOLDERS};
