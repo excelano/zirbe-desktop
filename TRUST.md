@@ -252,19 +252,22 @@ and path it leads to, the path cut to 60 characters, and a link that holds only
 an image keeps its image. The written address is drawn as the host after a link
 is: the sender's styling cannot shrink it below 15 pixels, hide, move, zoom,
 float, clip, strike through or space it out, and the link around it cannot do
-those things to it either. An approved link's address keeps the sender's
-colour, since the site is approved and the link opens at once, so it may be any
-colour the sender chooses, transparent included; a marked link's address is red
-and bold, and no fill can make it transparent. The page is drawn again when
-Approved sites, the setting or the sender's vouching changes. The marking
-resists a sender's styling of the link and its host: their colour, spacing and
-generated text cannot be overridden, the host's font size is never below 15
-pixels, a link cannot clip its own text, and marks a message writes itself are
-removed before the page is marked. A message can still cover, strike through,
-clip, fade, filter or scale part of its own page from an element around or
-beside a link, and text beside a link can imitate or extend its address or host,
-so the marking is not the guarantee; the link panel, which every link that does
-not open at once opens, always shows the true host.
+those things to it either. An approved link's address keeps the sender's colour,
+any colour the sender chooses, transparent included, since the site is approved
+and the link opens at once; a marked link's address is red and bold, and no fill
+can make it transparent. The page is drawn again when Approved sites, the
+setting or the sender's vouching changes. The marking resists a sender's styling
+of the link and its host: their colour, spacing and generated text cannot be
+overridden, the host's font size is never below 15 pixels, a link cannot clip
+its own text, and marks a message writes itself are removed before the page is
+marked. Both 15 pixel floors are in the page's own pixels: a page wider than the
+space it is shown in is scaled down to fit, in either app, and the address and
+host with it, so they can be drawn smaller than 15 pixels on the screen. A
+message can still cover, strike through, clip, fade, filter or scale part of its
+own page from an element around or beside a link, and text beside a link can
+imitate or extend its address or host, so the marking is not the guarantee; the
+link panel, which every link that does not open at once opens, always shows the
+true host.
 
 A link is checked for six warnings, about the host it leads to. A numeric
 address warning is given when the host is an IPv4 or IPv6 address. An
