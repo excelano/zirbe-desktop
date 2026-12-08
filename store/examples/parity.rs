@@ -16,12 +16,13 @@ use unicode_security::mixed_script::AugmentedScriptSet;
 use unicode_security::{MixedScript, skeleton};
 use url::form_urlencoded::byte_serialize;
 use zirbe_store::parity::{
-    ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, COMMAND_EXTENSIONS, COMPOUND_FILE, EMAIL_EXTENSIONS,
-    EMAIL_TYPES, END_SEARCH, FORMAT, FORWARD, FREE_MAIL, Folded, LONGEST_NAME, List,
-    MACRO_EXTENSIONS, MOST_ENTRIES, PROGRAM_EXTENSIONS, PROGRAM_TYPES, REPLY, SAFE_LINKS,
-    SHORTEST_EDITED, SIGNATURES, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WEB_EXTENSIONS, WEB_TYPES,
-    WORDPRESS_FOLDERS, brand_names, host_of, invisible, is_public_suffix, is_reply, list_title,
-    mixed_script, one_edit,
+    ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, BYTE_ORDER_MARK, COMMAND_EXTENSIONS, COMPOUND_FILE,
+    CONTENT_TYPES, DESKTOP_ENTRY, EMAIL_EXTENSIONS, EMAIL_TYPES, END_SEARCH, FORMAT, FORWARD,
+    FREE_MAIL, Folded, HTML_STARTS, LONGEST_NAME, List, MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES,
+    ODF_MACRO_FOLDERS, PROGRAM_EXTENSIONS, PROGRAM_TYPES, REPLY, SAFE_LINKS, SHORTEST_EDITED,
+    SIGNATURES, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES,
+    WORDPRESS_FOLDERS, ZIP_STARTS, brand_names, host_of, invisible, is_public_suffix, is_reply,
+    list_title, mixed_script, one_edit,
 };
 use zirbe_store::{
     Account, BRANDS, Broad, CLICK_TRACKERS, Group, Judge, Link, LinkWarning, Message, Reason,
@@ -193,7 +194,27 @@ fn rule_tables() -> String {
         constant("attachmentEndSearch", END_SEARCH),
         string("attachmentCompoundFile", &hex_bytes(COMPOUND_FILE)),
         lines("attachmentSignatures", signature_lines()),
+        lines(
+            "attachmentZipStarts",
+            ZIP_STARTS.iter().map(|start| hex_bytes(start)),
+        ),
+        string("attachmentByteOrderMark", &hex_bytes(BYTE_ORDER_MARK)),
+        string(
+            "attachmentDesktopEntry",
+            &String::from_utf8_lossy(DESKTOP_ENTRY),
+        ),
+        lines(
+            "attachmentHtmlStarts",
+            HTML_STARTS
+                .iter()
+                .map(|start| String::from_utf8_lossy(start).into_owned()),
+        ),
+        string("attachmentContentTypes", CONTENT_TYPES),
+        string("attachmentMimetype", MIMETYPE),
+        string("attachmentVbaProject", VBA_PROJECT),
+        lines("attachmentOdfMacroFolders", owned(ODF_MACRO_FOLDERS)),
         lines("attachmentReasonTexts", reason_text_lines()),
+        lines("attachmentReasonGroups", reason_group_lines()),
         lines("attachmentProgramExtensions", reasoned(PROGRAM_EXTENSIONS)),
         lines("attachmentWebExtensions", owned(WEB_EXTENSIONS)),
         lines("attachmentMacroExtensions", owned(MACRO_EXTENSIONS)),
@@ -251,7 +272,10 @@ fn hex_bytes(bytes: &[u8]) -> String {
 fn reasoned(table: &[(&str, Reason)]) -> Vec<String> {
     table
         .iter()
-        .map(|(key, reason)| format!("{key}|{}", attachment_reason(*reason)))
+        .map(|(key, reason)| {
+            assert!(!key.contains('|'));
+            format!("{key}|{}", attachment_reason(*reason))
+        })
         .collect()
 }
 
@@ -259,6 +283,19 @@ fn signature_lines() -> Vec<String> {
     SIGNATURES
         .iter()
         .map(|(start, reason)| format!("{}|{}", hex_bytes(start), attachment_reason(*reason)))
+        .collect()
+}
+
+fn reason_group_lines() -> Vec<String> {
+    REASONS
+        .iter()
+        .map(|reason| {
+            format!(
+                "{}|{}",
+                attachment_reason(*reason),
+                attachment_group(reason.group())
+            )
+        })
         .collect()
 }
 
@@ -3629,6 +3666,7 @@ fn attachments_by_name() -> Value {
                 "group": attachment_group(verdict.group),
                 "reason": attachment_reason(verdict.reason),
                 "misleading": misleading(name),
+                "text": verdict.text(),
                 "disk_name": disk_name(name),
                 "shown_name": shown_name(name),
             })
@@ -3701,6 +3739,14 @@ fn directory_only(count: usize) -> Vec<u8> {
     bytes
 }
 
+fn commented(declared: u16, written: usize) -> Vec<u8> {
+    let mut bytes = zip(&[("a.txt", 0)]);
+    let at = bytes.len() - 2;
+    bytes[at..].copy_from_slice(&declared.to_le_bytes());
+    bytes.resize(bytes.len() + written, 0);
+    bytes
+}
+
 fn hostile_zips() -> Vec<(&'static str, Vec<u8>)> {
     let good = zip(&[("a.txt", 0)]);
     let end = good.len() - 22;
@@ -3724,9 +3770,6 @@ fn hostile_zips() -> Vec<(&'static str, Vec<u8>)> {
     locator.extend_from_slice(&[0; 16]);
     locator.extend_from_slice(&end_record(1, size, (end - 51) as u32));
 
-    let mut padded = vec![0u8; 200_000];
-    padded[..4].copy_from_slice(b"PK\x03\x04");
-
     let over = format!("{}.txt", "a".repeat(LONGEST_NAME - 3));
     let at_limit = format!("{}.txt", "a".repeat(LONGEST_NAME - 4));
 
@@ -3739,7 +3782,14 @@ fn hostile_zips() -> Vec<(&'static str, Vec<u8>)> {
         ("truncated by five bytes", good[..good.len() - 5].to_vec()),
         ("cut after the directory", good[..end + 4].to_vec()),
         ("local header only", b"PK\x03\x04".to_vec()),
-        ("signature then zeros", padded),
+        (
+            "comment reaching the farthest end record",
+            commented(65_535, 65_535),
+        ),
+        (
+            "comment one byte past the farthest end record",
+            commented(65_535, 65_536),
+        ),
         ("name of 1025 bytes", zip(&[(&over, 0)])),
         ("name of 1024 bytes", zip(&[(&at_limit, 0)])),
         ("10000 entries", directory_only(MOST_ENTRIES)),
@@ -3792,6 +3842,43 @@ fn attachment_byte_inputs() -> Vec<(String, String, String, Vec<u8>)> {
             b" \r\n[Desktop Entry]\nExec=x".to_vec(),
         ),
         ("desktop entry in other case", b"[desktop entry]\n".to_vec()),
+        (
+            "desktop entry after a byte order mark",
+            b"\xEF\xBB\xBF[Desktop Entry]\n".to_vec(),
+        ),
+        (
+            "desktop entry after a byte order mark and a blank line",
+            b"\xEF\xBB\xBF\n[Desktop Entry]\n".to_vec(),
+        ),
+        ("desktop entry after a tab", b"\t[Desktop Entry]\n".to_vec()),
+        (
+            "desktop entry after a line feed",
+            b"\n[Desktop Entry]\n".to_vec(),
+        ),
+        (
+            "desktop entry after a form feed",
+            b"\x0C[Desktop Entry]\n".to_vec(),
+        ),
+        (
+            "desktop entry after a carriage return",
+            b"\r[Desktop Entry]\n".to_vec(),
+        ),
+        (
+            "desktop entry after a vertical tab",
+            b"\x0B[Desktop Entry]\n".to_vec(),
+        ),
+        (
+            "desktop entry after a no-break space",
+            b"\xC2\xA0[Desktop Entry]\n".to_vec(),
+        ),
+        ("html after a tab", b"\t<html>".to_vec()),
+        ("html after a form feed", b"\x0C<html>".to_vec()),
+        ("html after a vertical tab", b"\x0B<html>".to_vec()),
+        ("html in mixed case", b"<!DocType HTML>".to_vec()),
+        (
+            "html after a byte order mark and whitespace",
+            b"\xEF\xBB\xBF \n<html>".to_vec(),
+        ),
         ("doctype", b"<!DOCTYPE html><p>".to_vec()),
         ("html after whitespace", b"  \n<HTML><body>".to_vec()),
         (
@@ -3941,6 +4028,57 @@ fn attachment_byte_inputs() -> Vec<(String, String, String, Vec<u8>)> {
         listed(&["[Content_Types].xml", "word/document.xml", "setup.exe"]),
     );
     add(
+        "vbaProject at the root",
+        "letter.docx",
+        "",
+        listed(&["[Content_Types].xml", "vbaProject.bin"]),
+    );
+    add(
+        "vbaProject under a backslash path",
+        "letter.docx",
+        "",
+        listed(&["[Content_Types].xml", "word\\vbaProject.bin"]),
+    );
+    add(
+        "vbaProject as the end of a longer name",
+        "letter.docx",
+        "",
+        listed(&["[Content_Types].xml", "word/notvbaProject.bin"]),
+    );
+    add(
+        "odt with SCRIPTS in other case",
+        "letter.odt",
+        "",
+        listed(&["mimetype", "SCRIPTS/a.txt"]),
+    );
+    add(
+        "odt with Basic not at the start",
+        "letter.odt",
+        "",
+        listed(&["mimetype", "x/Basic/Module1.xml"]),
+    );
+    add(
+        "Content_Types in other case",
+        "letter.docx",
+        "",
+        listed(&["[CONTENT_TYPES].XML", "word/vbaProject.bin"]),
+    );
+    add(
+        "mimetype in other case",
+        "letter.odt",
+        "",
+        listed(&["MIMETYPE", "Basic/a.xml"]),
+    );
+    add("latin1 name with a high byte", "photos.zip", "", {
+        let mut bytes = zip(&[("a\u{1}b.txt", 0)]);
+        let at = bytes
+            .windows(5)
+            .rposition(|w| w == b"a\x01b.t")
+            .expect("the name is there");
+        bytes[at + 1] = 0xFF;
+        bytes
+    });
+    add(
         "zip after junk with macros",
         "letter.docx",
         "",
@@ -4013,6 +4151,7 @@ fn attachments_by_bytes() -> Value {
                 "group": attachment_group(verdict.group),
                 "reason": attachment_reason(verdict.reason),
                 "inside": verdict.inside,
+                "text": verdict.text(),
             })
         })
         .collect()
@@ -4021,6 +4160,36 @@ fn attachments_by_bytes() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reason_index(reason: Reason) -> usize {
+        match reason {
+            Reason::WindowsProgram => 0,
+            Reason::LinuxProgram => 1,
+            Reason::MacProgram => 2,
+            Reason::Script => 3,
+            Reason::Shortcut => 4,
+            Reason::Launcher => 5,
+            Reason::Installer => 6,
+            Reason::DiskImage => 7,
+            Reason::Profile => 8,
+            Reason::WebPage => 9,
+            Reason::Macros => 10,
+            Reason::Commands => 11,
+            Reason::Archive => 12,
+            Reason::Email => 13,
+            Reason::Unlisted => 14,
+            Reason::Encrypted => 15,
+            Reason::Ordinary => 16,
+        }
+    }
+
+    #[test]
+    fn every_reason_is_written_once() {
+        let mut indexes: Vec<usize> = REASONS.iter().map(|reason| reason_index(*reason)).collect();
+        indexes.sort();
+        assert_eq!(indexes, (0..indexes.len()).collect::<Vec<_>>());
+        assert_eq!(REASONS.len(), 17);
+    }
 
     #[test]
     fn a_second_run_writes_the_same_bytes() {

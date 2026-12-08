@@ -5,6 +5,14 @@ use crate::warnings::{code_point, is_format};
 
 pub const MOST_ENTRIES: usize = 10_000;
 pub const LONGEST_NAME: usize = 1_024;
+pub const ZIP_STARTS: &[&[u8]] = &[b"PK\x03\x04", b"PK\x05\x06"];
+pub const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
+pub const DESKTOP_ENTRY: &[u8] = b"[Desktop Entry]";
+pub const HTML_STARTS: &[&[u8]] = &[b"<!doctype html", b"<html"];
+pub const CONTENT_TYPES: &str = "[Content_Types].xml";
+pub const MIMETYPE: &str = "mimetype";
+pub const VBA_PROJECT: &str = "vbaProject.bin";
+pub const ODF_MACRO_FOLDERS: &[&str] = &["Basic/", "Scripts/"];
 const END_RECORD: usize = 22;
 pub const END_SEARCH: usize = END_RECORD + u16::MAX as usize;
 const DIRECTORY_RECORD: usize = 46;
@@ -324,7 +332,7 @@ impl Reason {
         }
     }
 
-    fn group(self) -> Group {
+    pub fn group(self) -> Group {
         match self {
             Reason::WebPage => Group::WebPage,
             Reason::Macros
@@ -436,9 +444,7 @@ pub fn by_bytes(name: &str, mime: &str, bytes: &[u8]) -> Verdict {
 
 fn contents(bytes: &[u8]) -> Verdict {
     let signed = Verdict::from(signature(bytes));
-    let zip = bytes.starts_with(b"PK\x03\x04")
-        || bytes.starts_with(b"PK\x05\x06")
-        || end_record(bytes).is_ok();
+    let zip = ZIP_STARTS.iter().any(|start| bytes.starts_with(start)) || end_record(bytes).is_ok();
     if !zip {
         return signed;
     }
@@ -457,15 +463,15 @@ fn signature(bytes: &[u8]) -> Reason {
     {
         return *reason;
     }
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let text = bytes.strip_prefix(BYTE_ORDER_MARK).unwrap_or(bytes);
     let text = &text[text.iter().take_while(|b| b.is_ascii_whitespace()).count()..];
     let opens = |start: &[u8]| {
         text.get(..start.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(start))
     };
-    if text.starts_with(b"[Desktop Entry]") {
+    if text.starts_with(DESKTOP_ENTRY) {
         Reason::Launcher
-    } else if opens(b"<!doctype html") || opens(b"<html") {
+    } else if HTML_STARTS.iter().any(|start| opens(start)) {
         Reason::WebPage
     } else {
         Reason::Ordinary
@@ -503,16 +509,16 @@ fn by_listing(bytes: &[u8]) -> Verdict {
             .name
             .rsplit('/')
             .next()
-            .is_some_and(|file| file.eq_ignore_ascii_case("vbaProject.bin"))
+            .is_some_and(|file| file.eq_ignore_ascii_case(VBA_PROJECT))
     });
-    let kind = if named("[Content_Types].xml") {
+    let kind = if named(CONTENT_TYPES) {
         if office_macros {
             Reason::Macros
         } else {
             Reason::Ordinary
         }
-    } else if named("mimetype") {
-        if under("Basic/") || under("Scripts/") {
+    } else if named(MIMETYPE) {
+        if ODF_MACRO_FOLDERS.iter().any(|folder| under(folder)) {
             Reason::Macros
         } else {
             Reason::Ordinary
