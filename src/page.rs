@@ -1477,58 +1477,88 @@ fn inflates(bytes: &[u8]) -> bool {
                 .chars()
                 .next_back()
                 .is_some_and(|before| before.is_ascii_alphanumeric());
-            let meta = &text[at + 5..];
-            let mime = &meta[..meta
-                .find([';', ',', '"', '\''])
-                .unwrap_or(meta.len())
-                .min(64)];
-            !word
-                && !matches!(
-                    mime.trim(),
-                    "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp"
-                )
+            !word && reads_as_svg(&text.as_bytes()[at + 5..])
         })
+}
+
+/// Whether usvg reads a `data:` URL whose type starts `meta` as an SVG of its
+/// own: an SVG, plain text, or a type it cannot read, which it takes for plain
+/// text. A type longer than any real one is taken for one it cannot read.
+fn reads_as_svg(meta: &[u8]) -> bool {
+    let Some(end) = meta
+        .iter()
+        .take(64)
+        .position(|byte| matches!(byte, b';' | b',' | b'"' | b'\''))
+    else {
+        return true;
+    };
+    let mime = meta[..end].trim_ascii();
+    let token = |part: &[u8]| {
+        !part.is_empty()
+            && part
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte))
+    };
+    match mime.split(|&byte| byte == b'/').collect::<Vec<_>>()[..] {
+        [kind, subtype] if token(kind) && token(subtype) => {
+            matches!(mime, b"image/svg+xml" | b"text/plain")
+        }
+        _ => true,
+    }
 }
 
 /// The text with XML's character and entity references replaced by what
 /// they stand for.
 fn unescaped(text: &str) -> String {
+    let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find('&') {
-        out.push_str(&rest[..start]);
-        rest = &rest[start..];
-        let reference = rest[1..]
-            .find(';')
-            .filter(|&end| end <= 10)
-            .map(|end| &rest[1..=end]);
-        let character = reference.and_then(|name| match name {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => name
-                .strip_prefix("#x")
-                .or_else(|| name.strip_prefix("#X"))
-                .map(|hex| u32::from_str_radix(hex, 16))
-                .or_else(|| name.strip_prefix('#').map(str::parse))
-                .and_then(Result::ok)
-                .and_then(char::from_u32),
-        });
-        match (reference, character) {
-            (Some(name), Some(character)) => {
+    let (mut plain, mut at) = (0, 0);
+    while at < bytes.len() {
+        if bytes[at] != b'&' {
+            at += 1;
+            continue;
+        }
+        let mut end = at + 1;
+        while end < bytes.len()
+            && end <= at + 11
+            && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'#')
+        {
+            end += 1;
+        }
+        match (bytes.get(end) == Some(&b';'))
+            .then(|| referenced(&text[at + 1..end]))
+            .flatten()
+        {
+            Some(character) => {
+                out.push_str(&text[plain..at]);
                 out.push(character);
-                rest = &rest[name.len() + 2..];
+                at = end + 1;
+                plain = at;
             }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+            None => at += 1,
         }
     }
-    out.push_str(rest);
+    out.push_str(&text[plain..]);
     out
+}
+
+/// The character an XML reference names, from what stands between its `&`
+/// and `;`.
+fn referenced(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        _ => name
+            .strip_prefix("#x")
+            .or_else(|| name.strip_prefix("#X"))
+            .map(|hex| u32::from_str_radix(hex, 16))
+            .or_else(|| name.strip_prefix('#').map(str::parse))
+            .and_then(Result::ok)
+            .and_then(char::from_u32),
+    }
 }
 
 /// Points every attribute whose `data:` URL would lead the SVG reader to gzip
@@ -3355,6 +3385,9 @@ mod tests {
             format!("<image href=\"&#100;ata:image/svg+xml;base64,{gzip}\"/>"),
             format!("<image href=\"&#x64;ATA&#58;;base64,{gzip}\"/>"),
             "<image href=\"data:image/svg+xml,%3Csvg%2F%3E\"/>".to_string(),
+            "<image href=\"data:TEXT/Plain;charset=utf-8,%3Csvg%2F%3E\"/>".to_string(),
+            "<image href=\"data: image/svg+xml ;base64,PHN2Zy8+\"/>".to_string(),
+            "<image href=\"data:image svg,%3Csvg%2F%3E\"/>".to_string(),
             "<!DOCTYPE svg [<!ENTITY i \"x\">]><image href=\"&i;\"/>".to_string(),
         ] {
             assert_eq!(served(&inner), Vec::<u8>::new(), "{inner}");
@@ -3362,8 +3395,30 @@ mod tests {
         for inner in [
             "<image href=\"data:image/png;base64,iVBORw0KGgo=\"/>",
             "<metadata>metadata: none, at all</metadata>",
+            "<style>@font-face { src: url(data:font/woff2;base64,d09GMg==) }</style>",
         ] {
             assert!(!served(inner).is_empty(), "{inner}");
+        }
+    }
+
+    #[test]
+    fn a_crafted_data_address_neither_panics_nor_slows_the_page() {
+        let cut = format!("data:,data:{}\u{e9}", "a".repeat(63));
+        assert!(super::leads_to_gzip(&cut));
+        let size = 4 * 1024 * 1024;
+        for value in [
+            format!("data:,{}", "&".repeat(size)),
+            format!("data:,{}", "data:".repeat(size / 5)),
+            format!("data:,{}", "&#".repeat(size / 2)),
+        ] {
+            let started = Instant::now();
+            super::leads_to_gzip(&value);
+            let took = started.elapsed();
+            assert!(
+                took < Duration::from_secs(2),
+                "{:?} took {took:?}",
+                &value[..8]
+            );
         }
     }
 
