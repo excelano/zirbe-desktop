@@ -3165,7 +3165,7 @@ impl App {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         for (index, name) in files {
-                            let verdict = bubbles::verdict(&self.raised, &reading.message, index);
+                            let verdict = bubbles::verdict(&self.raised, &reading.account, &reading.message, index);
                             let chip = ui.add(bubbles::attachment_button(
                                 name,
                                 &verdict,
@@ -3428,7 +3428,7 @@ impl App {
                     .seek(&bubbles::thumb_key(message, index), fraction);
             }
             Choice::Open(index) => {
-                let verdict = self.verdict(message, index);
+                let verdict = self.verdict(account, message, index);
                 match verdict.group {
                     Group::Program => self.present(Asking::Program {
                         verdict,
@@ -3443,7 +3443,7 @@ impl App {
                 }
             }
             Choice::Save(index) => {
-                let verdict = self.verdict(message, index);
+                let verdict = self.verdict(account, message, index);
                 if verdict.group == Group::Program {
                     self.present(Asking::Program {
                         verdict,
@@ -3456,8 +3456,8 @@ impl App {
         }
     }
 
-    fn verdict(&self, message: &Message, index: usize) -> Verdict {
-        bubbles::verdict(&self.raised, message, index)
+    fn verdict(&self, account: &str, message: &Message, index: usize) -> Verdict {
+        bubbles::verdict(&self.raised, account, message, index)
     }
 
     fn present(&mut self, asking: Asking) {
@@ -3510,9 +3510,13 @@ impl App {
             attached.message.attachment_type(attached.index),
             bytes,
         );
-        if found.group > self.verdict(&attached.message, attached.index).group {
+        if found.group
+            > self
+                .verdict(&attached.account, &attached.message, attached.index)
+                .group
+        {
             self.raised.insert(
-                bubbles::raised_key(&attached.message, attached.index),
+                bubbles::raised_key(&attached.account, &attached.message, attached.index),
                 found.clone(),
             );
         }
@@ -6163,7 +6167,10 @@ mod tests {
         let mut app = demo_app();
         let opened = files_opened(&mut app);
         let message = with_file("ana@vendor.example", "report.pdf");
-        assert_eq!(app.verdict(&message, 0).group, Group::Ordinary);
+        assert_eq!(
+            app.verdict("me@example.com", &message, 0).group,
+            Group::Ordinary
+        );
         arriving(
             &mut app,
             &message,
@@ -6174,11 +6181,18 @@ mod tests {
         assert!(matches!(app.asking, Some(Asking::Program { .. })));
         assert_eq!(
             app.raised
-                .get(&("INBOX".to_string(), 7, 0))
+                .get(&crate::bubbles::raised_key("me@example.com", &message, 0))
                 .map(|verdict| verdict.group),
             Some(Group::Program)
         );
-        assert_eq!(app.verdict(&message, 0).group, Group::Program);
+        assert_eq!(
+            app.verdict("me@example.com", &message, 0).group,
+            Group::Program
+        );
+        assert_eq!(
+            app.verdict("other@example.org", &message, 0).group,
+            Group::Ordinary
+        );
         app.asking = None;
         app.attachment("files", "me@example.com", &message, Choice::Open(0));
         assert!(matches!(app.asking, Some(Asking::Program { .. })));
@@ -6245,6 +6259,11 @@ mod tests {
         let browsed = recording(&mut app);
         let message = with_file("ana@vendor.example", "invoice.html");
         app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        assert!(matches!(
+            &app.asking,
+            Some(Asking::Program { verdict, .. }) if verdict.group == Group::WebPage
+        ));
+        app.asking = None;
         app.poll_fetching(&egui::Context::default());
         let renamed = with_file("ana@vendor.example", "invoice.txt");
         arriving(
@@ -6253,6 +6272,10 @@ mod tests {
             Group::Ordinary,
             b"<!DOCTYPE html><p>Pay here</p>",
         );
+        assert!(matches!(
+            &app.asking,
+            Some(Asking::Program { verdict, .. }) if verdict.group == Group::WebPage
+        ));
         assert!(opened.borrow().is_empty());
         assert!(browsed.borrow().is_empty());
     }

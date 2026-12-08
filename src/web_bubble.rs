@@ -183,7 +183,8 @@ impl WebBubble {
         if !files.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for (index, name) in files {
-                    let verdict = bubbles::verdict(look.raised, &self.message, index);
+                    let verdict =
+                        bubbles::verdict(look.raised, &self.account, &self.message, index);
                     let chip = ui.add(bubbles::attachment_button(
                         name,
                         &verdict,

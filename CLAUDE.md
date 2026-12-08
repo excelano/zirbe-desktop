@@ -99,11 +99,12 @@ behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,
 true host, the facts and warnings about it, Approve Site and the ways to open
 it), `file_panel.rs` the panel a program's or risky attachment's chip opens
 (what the file is, with Save As or Open), `qr.rs` the web addresses read
-offline from the QR codes in a picture, and `page.rs` the Email View: Blitz (`blitz-html`, pinned to an exact beta) lays
-out and paints a message's HTML on its own thread into tiles the reading pane
-draws, after adding a link after each image holding a QR code and marking each
-link that does not open at once, and its `NetProvider` is the only way the page
-reaches anything outside the message.
+offline from the QR codes in a picture, and `page.rs` the Email View: Blitz
+(`blitz-html`, pinned to an exact beta) lays out and paints a message's HTML on
+its own thread into tiles the reading pane draws, after adding a link after
+each image holding a QR code and marking each link that does not open at once,
+and its `NetProvider` is the only way the page reaches anything outside the
+message.
 
 ## Platforms
 

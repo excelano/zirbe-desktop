@@ -128,6 +128,7 @@ struct Style<'a> {
     clock: Clock,
     hearing: Option<&'a str>,
     raised: &'a Raised,
+    account: &'a str,
 }
 
 fn reactions_of(
@@ -192,6 +193,7 @@ pub fn show(
         clock: view.clock,
         hearing: view.hearing,
         raised: view.raised,
+        account: &conversation.account,
     };
     let reactions = reactions_of(conversation, view.pending, &me.address);
     let mut action = None;
@@ -408,7 +410,15 @@ pub fn show(
             };
             choice = choice.or(invitation(ui, message, &around, None));
         }
-        let extra = extras(ui, message, mine, shape, view, palette);
+        let extra = extras(
+            ui,
+            message,
+            mine,
+            shape,
+            view,
+            &conversation.account,
+            palette,
+        );
         if let Some(choice) = choice.or(extra).or(act.map(Choice::Sender)) {
             action = Some(Action {
                 message: message.clone(),
@@ -611,15 +621,20 @@ fn content(
     job
 }
 
-pub type Raised = HashMap<(String, u32, usize), Verdict>;
+pub type Raised = HashMap<(String, String, usize), Verdict>;
 
-pub fn raised_key(message: &Message, index: usize) -> (String, u32, usize) {
-    (message.mailbox.clone(), message.uid, index)
+pub fn raised_key(account: &str, message: &Message, index: usize) -> (String, String, usize) {
+    let held = match (message.uid, &message.message_id) {
+        (0, Some(id)) => format!("id {id}"),
+        (0, None) => format!("unsynced {} {}", message.date.to_rfc3339(), message.subject),
+        (uid, _) => format!("uid {uid} {}", message.mailbox),
+    };
+    (account.to_string(), held, index)
 }
 
-pub fn verdict(raised: &Raised, message: &Message, index: usize) -> Verdict {
+pub fn verdict(raised: &Raised, account: &str, message: &Message, index: usize) -> Verdict {
     raised
-        .get(&raised_key(message, index))
+        .get(&raised_key(account, message, index))
         .cloned()
         .unwrap_or_else(|| {
             let name = message.attachments.get(index).map_or("", String::as_str);
@@ -1143,6 +1158,7 @@ fn extras(
     mine: bool,
     shape: Rect,
     view: &View<'_>,
+    account: &str,
     palette: &Palette,
 ) -> Option<Choice> {
     let mut chosen = None;
@@ -1165,7 +1181,7 @@ fn extras(
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(THUMB * 2.0 + 12.0);
             for (index, name) in &images {
-                let verdict = verdict(view.raised, message, *index);
+                let verdict = verdict(view.raised, account, message, *index);
                 match view.thumbs.get(&thumb_key(message, *index)) {
                     Some(Thumb::Ready { texture, links }) => {
                         let choice = ui
@@ -1470,7 +1486,13 @@ fn bubble(
     let files: Vec<(usize, &String, Verdict)> = message
         .shown_attachments()
         .into_iter()
-        .map(|(index, name)| (index, name, verdict(style.raised, message, index)))
+        .map(|(index, name)| {
+            (
+                index,
+                name,
+                verdict(style.raised, style.account, message, index),
+            )
+        })
         .collect();
     let plays = |name: &str, verdict: &Verdict| is_audio(name) && verdict.group == Group::Ordinary;
     let chips_width = files
@@ -1616,7 +1638,9 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Alert, Conversation, Invite, Message, Person, Warning};
 
-    use super::{Raised, chip, chip_color, chip_label, folds_more, judged_copy, notes, verdict};
+    use super::{
+        Raised, chip, chip_color, chip_label, folds_more, judged_copy, notes, raised_key, verdict,
+    };
     use crate::page::Marks;
     use crate::settings::Settings;
     use crate::trust::Trust;
@@ -1838,11 +1862,55 @@ mod tests {
         let mut message = invitation("");
         message.attachments = vec!["report.pdf".into()];
         let mut raised = Raised::new();
-        assert_eq!(verdict(&raised, &message, 0).group, Group::Ordinary);
+        let account = "me@example.com";
+        assert_eq!(
+            verdict(&raised, account, &message, 0).group,
+            Group::Ordinary
+        );
         raised.insert(
-            ("INBOX".into(), 1, 0),
+            raised_key(account, &message, 0),
             zirbe_store::by_bytes("report.pdf", "", b"MZ"),
         );
-        assert_eq!(verdict(&raised, &message, 0).group, Group::Program);
+        assert_eq!(verdict(&raised, account, &message, 0).group, Group::Program);
+    }
+
+    #[test]
+    fn a_raised_verdict_belongs_to_one_account_and_one_message() {
+        let mut message = invitation("");
+        message.attachments = vec!["report.pdf".into()];
+        let mut raised = Raised::new();
+        raised.insert(
+            raised_key("me@example.com", &message, 0),
+            zirbe_store::by_bytes("report.pdf", "", b"MZ"),
+        );
+        assert_eq!(
+            verdict(&raised, "other@example.org", &message, 0).group,
+            Group::Ordinary
+        );
+        let mut unsynced = message.clone();
+        unsynced.uid = 0;
+        unsynced.message_id = Some("<a@example.com>".into());
+        let mut other = unsynced.clone();
+        other.message_id = Some("<b@example.com>".into());
+        raised.insert(
+            raised_key("me@example.com", &unsynced, 0),
+            zirbe_store::by_bytes("report.pdf", "", b"MZ"),
+        );
+        assert_eq!(
+            verdict(&raised, "me@example.com", &other, 0).group,
+            Group::Ordinary
+        );
+        let mut nameless = unsynced.clone();
+        nameless.message_id = None;
+        let mut later = nameless.clone();
+        later.date += chrono::Duration::seconds(1);
+        raised.insert(
+            raised_key("me@example.com", &nameless, 0),
+            zirbe_store::by_bytes("report.pdf", "", b"MZ"),
+        );
+        assert_eq!(
+            verdict(&raised, "me@example.com", &later, 0).group,
+            Group::Ordinary
+        );
     }
 }

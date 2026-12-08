@@ -97,8 +97,20 @@ fn file_name(name: &str) -> String {
 }
 
 fn written_name(name: &str) -> String {
-    let named = file_name(&zirbe_store::disk_name(name));
-    let clean = named.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let trailing = |c: char| c == '.' || c.is_whitespace();
+    let kept: String = zirbe_store::disk_name(name)
+        .trim_end_matches(trailing)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_control() || ":<>\"|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let named = file_name(&kept);
+    let clean = named.trim_end_matches(trailing);
     let stem = clean.split('.').next().unwrap_or_default().trim_end();
     let device = stem.to_ascii_uppercase();
     let numbered = ["COM", "LPT"].iter().any(|prefix| {
@@ -109,7 +121,12 @@ fn written_name(name: &str) -> String {
             )
         })
     });
-    if numbered || matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+    if numbered
+        || matches!(
+            device.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+    {
         format!("_{clean}")
     } else {
         clean.to_string()
@@ -236,6 +253,32 @@ mod tests {
         assert_eq!(written_name("Aux .doc"), "_Aux .doc");
         assert_eq!(written_name("console.txt"), "console.txt");
         assert_eq!(written_name("com10.txt"), "com10.txt");
+        assert_eq!(written_name("CONIN$"), "_CONIN$");
+        assert_eq!(written_name("conout$.txt"), "_conout$.txt");
+    }
+
+    #[test]
+    fn a_written_name_holds_no_stream_or_reserved_character() {
+        for name in [
+            "x.exe:foo.pdf",
+            "x.bat:notes.txt",
+            "a<b>c\"d|e?f*g.scr",
+            "line\u{1}feed\u{1f}.js",
+            "report.pdf:x.exe",
+        ] {
+            let written = written_name(name);
+            assert!(
+                !written
+                    .chars()
+                    .any(|c| ":<>\"|?*".contains(c) || u32::from(c) < 0x20),
+                "{name:?} -> {written:?}"
+            );
+            assert!(
+                zirbe_store::by_name(&written, "").group >= zirbe_store::by_name(name, "").group,
+                "{name:?} -> {written:?}"
+            );
+        }
+        assert_eq!(written_name("x.exe:foo.pdf"), "x.exe_foo.pdf");
     }
 
     #[test]
