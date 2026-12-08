@@ -248,8 +248,9 @@ above. A link that holds an image and no text gets a yellow lock badge over the
 image's top left corner in place of the host, and no badge while the image is
 not shown; a link with neither text nor an image is followed by its host. With
 "Show links as their addresses" on, each link with text is written as the host
-and path it leads to, the path cut to 60 characters, and a link that holds only
-an image keeps its image. The page is drawn again when Approved sites, the
+and path it leads to, the path cut to 60 characters, drawn like the host after a
+link, so the sender's styling cannot shrink it below 15 pixels, hide it or space
+it out, and a link that holds only an image keeps its image. The page is drawn again when Approved sites, the
 setting or the sender's vouching changes. The marking resists a sender's
 styling of the link and its host: their colour, spacing and generated text
 cannot be overridden, the host's font size is never below 15 pixels, a link

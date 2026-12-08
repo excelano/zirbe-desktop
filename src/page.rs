@@ -56,7 +56,7 @@ const MARKS_CSS: &str = "\
 [data-zirbe=host]::before, [data-zirbe=host]::after {
   content: none !important;
 }
-[data-zirbe=host] {
+[data-zirbe=host], [data-zirbe=address] {
   display: inline !important; visibility: visible !important; opacity: 1 !important;
   position: static !important; font-style: normal !important; font-size: max(15px, 1em) !important;
   font-family: sans-serif !important; letter-spacing: normal !important;
@@ -1002,7 +1002,12 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
                 let named = if marks.as_addresses {
                     let address = shown_address_of(&marking.address, &marking.host);
                     let written = mutator.create_text_node(&address);
-                    mutator.replace_children(marking.link, &[written]);
+                    let holder = mutator.create_element(
+                        QualName::new(None, ns!(html), local_name!("span")),
+                        vec![mark("address")],
+                    );
+                    mutator.append_children(holder, &[written]);
+                    mutator.replace_children(marking.link, &[holder]);
                     marked.texts.insert(marking.link, text);
                     true
                 } else {
@@ -1749,6 +1754,79 @@ mod tests {
         let (large, _) =
             drawn("<p style=\"font-size:30px\"><a href=\"https://evil.example/a\">Click</a></p>");
         assert_eq!(host_size(&large), "30px");
+    }
+
+    fn written_address(renderer: &Renderer) -> NodeId {
+        let document = renderer.document.as_ref().expect("a document");
+        let mark = LocalName::from("data-zirbe");
+        document
+            .tree()
+            .iter()
+            .find(|(_, node)| node.data.attr(mark.clone()) == Some("address"))
+            .map(|(id, _)| id)
+            .expect("a written address")
+    }
+
+    fn addressed(body: &str, marks: Marks) -> Renderer {
+        marked(
+            body,
+            Marks {
+                as_addresses: true,
+                ..marks
+            },
+        )
+    }
+
+    fn style_of(renderer: &Renderer, node: NodeId, property: &str) -> String {
+        let document = renderer.document.as_ref().expect("a document");
+        document.resolved_style_value(node, property)
+    }
+
+    #[test]
+    fn a_written_address_is_never_smaller_than_15px() {
+        let renderer = addressed(
+            "<a href=\"https://evil.example/a\" style=\"font-size:2px;opacity:0;\
+             letter-spacing:-5px\">Click</a>",
+            Marks::default(),
+        );
+        let address = written_address(&renderer);
+        assert_eq!(style_of(&renderer, address, "font-size"), "15px");
+        assert_eq!(style_of(&renderer, address, "opacity"), "1");
+        assert_eq!(style_of(&renderer, address, "letter-spacing"), "normal");
+    }
+
+    #[test]
+    fn a_written_address_under_a_hidden_ancestor_still_shows() {
+        let renderer = addressed(
+            "<p style=\"font-size:0\"><a href=\"https://evil.example/a\">Click</a></p>",
+            Marks::default(),
+        );
+        let address = written_address(&renderer);
+        assert_eq!(style_of(&renderer, address, "font-size"), "15px");
+    }
+
+    #[test]
+    fn a_written_address_replaces_nested_children() {
+        let renderer = addressed(
+            "<p><a href=\"https://x.example/p\"><b><i>t</i></b></a></p>",
+            Marks::default(),
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let link = document.get_node(the_link(document)).expect("the link");
+        assert_eq!(link.children, [written_address(&renderer)]);
+        assert_eq!(link.text_content(), "x.example/p");
+    }
+
+    #[test]
+    fn an_approved_links_written_address_is_readable_but_not_red() {
+        let renderer = addressed(
+            "<a href=\"https://good.example/a\" style=\"font-size:2px;opacity:0\">Home</a>",
+            approving("good.example"),
+        );
+        let address = written_address(&renderer);
+        assert_eq!(style_of(&renderer, address, "font-size"), "15px");
+        assert_eq!(style_of(&renderer, address, "opacity"), "1");
+        assert_ne!(style_of(&renderer, address, "color"), "rgb(198, 40, 40)");
     }
 
     fn rightmost_red(pixels: &[egui::Color32]) -> usize {
