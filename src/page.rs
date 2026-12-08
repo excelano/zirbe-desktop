@@ -1960,9 +1960,7 @@ mod tests {
         "mix-blend-mode:screen",
     ];
 
-    const SHEETS_BOTH_MODES: [&str; 5] = [
-        "{}{text-transform:uppercase}",
-        "{}{font-stretch:50%}",
+    const SHEETS_BOTH_MODES: [&str; 3] = [
         "{}{float:left;width:0;overflow:hidden}",
         "{}{float:left;height:0;overflow:hidden}",
         "{}{text-decoration:line-through 50px white}",
@@ -2052,6 +2050,110 @@ mod tests {
             ])
         {
             assert_red_kept(&link_page("", &sheet), &Marks::default(), baseline, &sheet);
+        }
+    }
+
+    fn red_extent(pixels: &[egui::Color32]) -> usize {
+        let columns = || {
+            pixels
+                .iter()
+                .enumerate()
+                .filter(|(_, pixel)| pixel.r() > 150 && pixel.g() < 90 && pixel.b() < 90)
+                .map(|(index, _)| index % 800)
+        };
+        columns().max().unwrap_or(0) - columns().min().unwrap_or(0)
+    }
+
+    fn assert_extent_kept(body: &str, marks: &Marks, baseline: usize, what: &str) {
+        let (_, pixels) = drawn_with(body, marks.clone());
+        let extent = red_extent(&pixels);
+        assert!(
+            extent >= baseline * 9 / 10 && extent <= baseline * 11 / 10,
+            "{what}: {extent} wide against {baseline}"
+        );
+    }
+
+    #[test]
+    fn a_stretched_or_uppercased_address_or_host_keeps_its_width() {
+        let addresses = Marks {
+            as_addresses: true,
+            ..Marks::default()
+        };
+        for (marks, target) in [(addresses, "a span"), (Marks::default(), "a + span")] {
+            let (_, plain) = drawn_with(&link_page("", ""), marks.clone());
+            let baseline = red_extent(&plain);
+            assert!(baseline > 100, "{baseline}");
+            for sheet in [
+                format!("{target}{{text-transform:uppercase}}"),
+                format!("{target}{{font-stretch:50%}}"),
+                format!("{target}{{font-stretch:200%;text-transform:uppercase}}"),
+            ] {
+                assert_extent_kept(&link_page("", &sheet), &marks, baseline, &sheet);
+            }
+        }
+    }
+
+    fn symbol_font() -> Option<String> {
+        [
+            "/usr/share/fonts/truetype/libreoffice/opens___.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSansSymbols-Medium.ttf",
+            "/usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf",
+        ]
+        .into_iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .map(|bytes| base64::Engine::encode(&super::STANDARD, bytes))
+    }
+
+    #[test]
+    fn a_message_cannot_replace_the_font_the_address_and_host_are_drawn_in() {
+        let Some(font) = symbol_font() else {
+            eprintln!("skipped: no symbol font installed to stand in for a sender's own");
+            return;
+        };
+        let face = |family: &str| {
+            format!(
+                "@font-face{{font-family:{family};src:url(data:font/ttf;base64,{font})}}\
+                 @import url(data:text/css,a%7Bfont-family:{family}%7D);"
+            )
+        };
+        let control = |family: &str| {
+            format!(
+                "<style>{}</style><p style=\"color:#C62828;font-family:{family}\">\
+                 evil.example/path</p>",
+                face(family)
+            )
+        };
+        let (_, plain) = drawn(&control("Plain"));
+        let (_, replaced) = drawn(&control("sans-serif"));
+        if red_extent(&plain) == red_extent(&replaced)
+            && red_pixels(&plain) == red_pixels(&replaced)
+        {
+            eprintln!("skipped: Blitz did not load the sender's font, so there is nothing to test");
+            return;
+        }
+        let addresses = Marks {
+            as_addresses: true,
+            ..Marks::default()
+        };
+        let (_, address_plain) = drawn_with(&link_page("", ""), addresses.clone());
+        let (_, host_plain) = drawn(&link_page("", ""));
+        for family in [
+            "sans-serif",
+            "\"sans-serif\"",
+            "\"Noto Sans\"",
+            "\"DejaVu Sans\"",
+        ] {
+            for (marks, plain) in [
+                (&addresses, &address_plain),
+                (&Marks::default(), &host_plain),
+            ] {
+                let (_, pixels) = drawn_with(&link_page("", &face(family)), marks.clone());
+                assert_eq!(
+                    (red_extent(&pixels), red_pixels(&pixels)),
+                    (red_extent(plain), red_pixels(plain)),
+                    "{family}"
+                );
+            }
         }
     }
 
