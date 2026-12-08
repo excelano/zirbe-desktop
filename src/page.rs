@@ -1365,7 +1365,11 @@ impl NetProvider for Provider {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
         if request.url.scheme() == "data" {
-            handler.bytes(url.clone(), Bytes::from(data_url(&url)));
+            let image = url[5..]
+                .get(..6)
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("image/"));
+            let bytes = if image { data_url(&url) } else { Vec::new() };
+            handler.bytes(url, Bytes::from(bytes));
             return;
         }
         if !self.allowed.contains(&url) {
@@ -2146,7 +2150,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_cannot_replace_the_font_the_address_and_host_are_drawn_in() {
+    fn a_message_cannot_load_a_font_or_style_sheet_of_its_own() {
         let Some(font) = symbol_font() else {
             eprintln!(
                 "SKIPPED, not run: no symbol font is installed to stand in for a sender's own"
@@ -2162,10 +2166,14 @@ mod tests {
         let paragraph = "<p style=\"color:#C62828;font-family:Plain\">evil.example/path</p>";
         let (_, without) = drawn(paragraph);
         let (_, with) = drawn(&format!("<style>{}</style>{paragraph}", face("Plain")));
-        assert!(
-            red_extent(&without) != red_extent(&with) || red_pixels(&without) != red_pixels(&with),
-            "Blitz did not draw the sender's own font, so the test below would prove nothing"
+        assert_eq!(
+            (red_extent(&with), red_pixels(&with)),
+            (red_extent(&without), red_pixels(&without))
         );
+        let (_, imported) = drawn(&format!(
+            "<style>@import url(data:text/css,p%7Bdisplay:none%7D);</style>{paragraph}"
+        ));
+        assert_eq!(red_pixels(&imported), red_pixels(&without));
         let addresses = Marks {
             as_addresses: true,
             ..Marks::default()
