@@ -388,7 +388,12 @@ pub fn by_bytes(name: &str, mime: &str, bytes: &[u8]) -> Verdict {
     } else {
         signature(bytes).into()
     };
-    by_name(name, mime).raised(found)
+    let named = by_name(name, mime);
+    if found.group >= named.group {
+        found
+    } else {
+        named
+    }
 }
 
 fn signature(bytes: &[u8]) -> Reason {
@@ -885,6 +890,10 @@ mod tests {
             sorted(by_bytes("data.bin", "", &bytes)),
             (Group::Risky, Reason::Encrypted)
         );
+        assert_eq!(
+            sorted(by_bytes("photos.zip", "", &bytes)),
+            (Group::Risky, Reason::Encrypted)
+        );
         let bytes = zip(&[("setup.exe", ENCRYPTED)]);
         assert_eq!(by_bytes("photos.zip", "", &bytes).group, Group::Program);
     }
@@ -899,6 +908,10 @@ mod tests {
         let docm = [docx.as_slice(), &["word/vbaProject.bin"]].concat();
         assert_eq!(
             sorted(listed("letter.docx", &docm)),
+            (Group::Risky, Reason::Macros)
+        );
+        assert_eq!(
+            sorted(listed("plan.docm", &docm)),
             (Group::Risky, Reason::Macros)
         );
         assert_eq!(
@@ -944,8 +957,8 @@ mod tests {
             (Group::Risky, Reason::Unlisted)
         );
         assert_eq!(
-            sorted(by_bytes("photos.zip", "", bytes)),
-            (Group::Risky, Reason::Archive)
+            sorted(by_bytes("photos.zip", "application/zip", bytes)),
+            (Group::Risky, Reason::Unlisted)
         );
     }
 
