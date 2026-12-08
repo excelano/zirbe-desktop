@@ -180,6 +180,7 @@ pub use broad::{
 };
 pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
+pub use email::attachment_page;
 pub use host::{address_domain, registrable, shown_address, shown_host};
 pub use kinds::{Kind, is_audio, is_video};
 pub use links::{

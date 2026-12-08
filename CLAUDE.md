@@ -17,8 +17,9 @@ message's image sources once the user chooses Show Images for it.
 The store crate, `store/` (`zirbe-store`), is the mail engine behind
 `MailSource`: `imap.rs` (async-imap over tokio-rustls), `smtp.rs` (lettre),
 `mime.rs` and `content.rs` (mail-parser, html2text, quote folding), `email.rs`
-(a message's HTML for Web View, its embedded images inlined), `folders.rs` (the
-folder list: special-use roles, modified UTF-7 names, the order shown),
+(a message's HTML for Web View, its embedded images inlined, and an attached
+web page's), `folders.rs` (the folder list: special-use roles, modified UTF-7
+names, the order shown),
 `actions.rs` (which copies of a conversation's messages a change touches),
 `owed.rs` (work owed to the server: changes and sends it has not yet accepted,
 saved with the account's cache, settled before every sync and applied to the
@@ -177,7 +178,8 @@ Messages are shown as text, except the newest message of a conversation when it
 is designed HTML (list mail, or HTML that `design.rs` judges laid out), which
 its bubble draws as HTML unless "HTML email opens" is set to a text bubble or
 Web View. HTML is rendered only by Blitz, which runs no script: in that bubble,
-and in Web View, which the user opens per message. The page's `NetProvider` in
+and in Web View, which the user opens per message and where an attached web
+page opens, under its message's sender. The page's `NetProvider` in
 `src/page.rs` answers images embedded in the message and nothing else, unless
 the user chose Show Images; then it fetches the message's `<img>` sources and
 nothing more, and keeps a response only if it is an image. Plain IMAP or SMTP

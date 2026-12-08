@@ -34,7 +34,7 @@ use crate::link_panel;
 use crate::list;
 use crate::media;
 use crate::notify::Notifier;
-use crate::page::Marks;
+use crate::page::{Marks, Page};
 use crate::palette::{self, Palette};
 use crate::people;
 use crate::people_and_sites::{Blocked, PeopleAndSites};
@@ -184,6 +184,7 @@ struct Reading {
     conversation: String,
     account: String,
     message: Message,
+    attachment: Option<String>,
     images: bool,
     marks: Marks,
     shown: Shown,
@@ -876,7 +877,7 @@ impl App {
                         self.audio.stop();
                         let bytes = Arc::unwrap_or_clone(bytes);
                         if let Some(work) =
-                            self.open_downloaded(&load.attached, Group::Ordinary, bytes)
+                            self.open_downloaded(&load.attached, Group::Ordinary, bytes, ctx)
                         {
                             self.fetching.push(Fetching {
                                 conversation: load.attached.conversation,
@@ -1045,8 +1046,9 @@ impl App {
                 attached,
                 agreed,
                 reply,
-            } => arrived(reply, ctx)
-                .map(|result| result.map(|bytes| self.open_downloaded(attached, *agreed, bytes))),
+            } => arrived(reply, ctx).map(|result| {
+                result.map(|bytes| self.open_downloaded(attached, *agreed, bytes, ctx))
+            }),
             Work::Save {
                 attached,
                 agreed,
@@ -3120,7 +3122,7 @@ impl App {
                             .from
                             .as_ref()
                             .map(|from| from.address.to_lowercase())
-                            .filter(|sender| !trusts(sender))
+                            .filter(|sender| reading.attachment.is_none() && !trusts(sender))
                         {
                             let domain = sender
                                 .rsplit_once('@')
@@ -3161,7 +3163,14 @@ impl App {
                     &sender_trust,
                 );
                 let files = reading.message.shown_attachments();
-                if !files.is_empty() {
+                if let Some(name) = &reading.attachment {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!("📎 {}", shown_name(name)))
+                            .size(13.0)
+                            .color(palette.text),
+                    );
+                } else if !files.is_empty() {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         for (index, name) in files {
@@ -3205,7 +3214,12 @@ impl App {
             }
             Shown::Ready { page, .. } => {
                 ScrollArea::vertical()
-                    .id_salt(("email", &reading.conversation, reading.message.uid))
+                    .id_salt((
+                        "email",
+                        &reading.conversation,
+                        reading.message.uid,
+                        &reading.attachment,
+                    ))
                     .auto_shrink(false)
                     .show(ui, |ui| page.show(ui));
                 clicked = page.take_click();
@@ -3227,6 +3241,7 @@ impl App {
             .input(|input| input.viewport().focused.unwrap_or(true));
         let read = (focused
             && !reading.message.seen
+            && reading.attachment.is_none()
             && matches!(&reading.shown, Shown::Ready { page, .. } if page.ready()))
         .then(|| reading.message.clone());
         let clicked = clicked.map(|clicked| (clicked, reading.message.clone()));
@@ -3388,6 +3403,7 @@ impl App {
             account: conversation.account.clone(),
             shown: Shown::Loading(self.source.mail().email(&conversation.account, &message)),
             message,
+            attachment: None,
             images,
             marks: Marks::default(),
         });
@@ -3438,8 +3454,9 @@ impl App {
                         verdict,
                         attached: attached(index),
                     }),
-                    Group::WebPage => self.open_web_page(attached(index), verdict),
-                    Group::Ordinary => self.download_to_open(attached(index), Group::Ordinary),
+                    Group::WebPage | Group::Ordinary => {
+                        self.download_to_open(attached(index), verdict.group)
+                    }
                 }
             }
             Choice::Save(index) => {
@@ -3465,8 +3482,25 @@ impl App {
         self.asking_focused = false;
     }
 
-    fn open_web_page(&mut self, attached: Attached, verdict: Verdict) {
-        self.present(Asking::Program { verdict, attached });
+    fn open_web_page(&mut self, attached: Attached, bytes: &[u8], ctx: &egui::Context) {
+        let html = zirbe_store::attachment_page(&attached.name, bytes);
+        self.reading = Some(Reading {
+            conversation: attached.conversation,
+            account: attached.account,
+            message: attached.message,
+            attachment: Some(attached.name),
+            images: false,
+            marks: Marks::default(),
+            shown: Shown::Ready {
+                page: Box::new(Page::new(
+                    html.clone(),
+                    false,
+                    Marks::default(),
+                    ctx.clone(),
+                )),
+                html,
+            },
+        });
     }
 
     fn download_to_open(&mut self, attached: Attached, agreed: Group) {
@@ -3528,12 +3562,13 @@ impl App {
         attached: &Attached,
         agreed: Group,
         bytes: Vec<u8>,
+        ctx: &egui::Context,
     ) -> Option<Work> {
         let verdict = self.judged_download(attached, &bytes);
         let attached = attached.clone();
         match verdict.group {
             Group::Program => self.present(Asking::Program { verdict, attached }),
-            Group::WebPage => self.open_web_page(attached, verdict),
+            Group::WebPage => self.open_web_page(attached, &bytes, ctx),
             Group::Risky if agreed < Group::Risky => {
                 self.present(Asking::Risky { verdict, attached })
             }
@@ -6008,6 +6043,7 @@ mod tests {
             conversation: conversation.key.clone(),
             account: conversation.account.clone(),
             message,
+            attachment: None,
             images: false,
             marks: Marks::default(),
             shown: Shown::Ready {
@@ -6253,18 +6289,25 @@ mod tests {
     }
 
     #[test]
-    fn a_web_page_opens_neither_in_the_browser_nor_a_default_app() {
+    fn a_web_page_opens_in_email_view_under_its_message() {
         let mut app = demo_app();
         let opened = files_opened(&mut app);
         let browsed = recording(&mut app);
         let message = with_file("ana@vendor.example", "invoice.html");
         app.attachment("files", "me@example.com", &message, Choice::Open(0));
-        assert!(matches!(
-            &app.asking,
-            Some(Asking::Program { verdict, .. }) if verdict.group == Group::WebPage
-        ));
-        app.asking = None;
-        app.poll_fetching(&egui::Context::default());
+        assert!(app.asking.is_none());
+        assert_eq!(downloading(&app), ["open"]);
+        app.fetching.clear();
+        arriving(&mut app, &message, Group::WebPage, b"<p>Pay here</p>");
+        let reading = app.reading.as_ref().expect("the page in Email View");
+        assert_eq!(reading.message, message);
+        assert_eq!(reading.attachment.as_deref(), Some("invoice.html"));
+        assert!(!reading.images);
+        assert!(
+            matches!(&reading.shown, Shown::Ready { html, .. } if html.contains("<p>Pay here</p>"))
+        );
+
+        app.reading = None;
         let renamed = with_file("ana@vendor.example", "invoice.txt");
         arriving(
             &mut app,
@@ -6272,12 +6315,215 @@ mod tests {
             Group::Ordinary,
             b"<!DOCTYPE html><p>Pay here</p>",
         );
-        assert!(matches!(
-            &app.asking,
-            Some(Asking::Program { verdict, .. }) if verdict.group == Group::WebPage
-        ));
+        assert_eq!(
+            app.reading
+                .as_ref()
+                .and_then(|reading| reading.attachment.as_deref()),
+            Some("invoice.txt")
+        );
         assert!(opened.borrow().is_empty());
         assert!(browsed.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_web_page_that_is_a_program_does_not_open() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        let message = with_file("ana@vendor.example", "invoice.html");
+        arriving(&mut app, &message, Group::WebPage, b"MZ\x90\x00");
+        assert!(app.reading.is_none());
+        assert!(matches!(
+            &app.asking,
+            Some(Asking::Program { verdict, .. }) if verdict.group == Group::Program
+        ));
+        assert!(opened.borrow().is_empty());
+    }
+
+    fn attached_page(html: &str) -> (App, Conversation, Message) {
+        let mut app = demo_app();
+        let conversation = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|conversation| {
+                conversation
+                    .messages
+                    .iter()
+                    .any(|m| !m.seen && m.from.is_some())
+            })
+            .cloned()
+            .expect("an unread demo conversation");
+        let mut message = conversation
+            .messages
+            .iter()
+            .rfind(|m| !m.seen && m.from.is_some())
+            .cloned()
+            .expect("an unread message");
+        message.attachments = vec!["statement.html".into()];
+        message.attachment_types = vec!["text/html".into()];
+        let (answer, reply) = std::sync::mpsc::channel();
+        answer
+            .send(Ok(html.as_bytes().to_vec()))
+            .expect("the bytes");
+        app.fetching.push(Fetching {
+            conversation: conversation.key.clone(),
+            work: Work::Open {
+                attached: Attached {
+                    conversation: conversation.key.clone(),
+                    account: conversation.account.clone(),
+                    message: message.clone(),
+                    index: 0,
+                    name: "statement.html".into(),
+                },
+                agreed: Group::WebPage,
+                reply,
+            },
+        });
+        app.poll_fetching(&egui::Context::default());
+        assert!(app.reading.is_some());
+        (app, conversation, message)
+    }
+
+    fn reading_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        conversation: &Conversation,
+        events: Vec<egui::Event>,
+    ) {
+        let window = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            focused: true,
+            events,
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(window, |ui| app.reading_view(ui, conversation, false))
+            .textures_delta
+            .clear();
+    }
+
+    fn page_area(app: &mut App, ctx: &egui::Context, conversation: &Conversation) -> egui::Rect {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            reading_frame(app, ctx, conversation, Vec::new());
+            let area = app
+                .reading
+                .as_ref()
+                .and_then(|reading| match &reading.shown {
+                    Shown::Ready { page, .. } => page.area().map(|area| area.rect),
+                    _ => None,
+                });
+            if let Some(area) = area {
+                return area;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the page was not drawn"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_link_in_an_attached_page_asks_under_its_message_s_sender() {
+        let (mut app, conversation, message) = attached_page(
+            "<body style=\"margin:0\"><a href=\"https://secure-login.example/verify\" \
+             style=\"display:block;height:300px\">Sign in</a></body>",
+        );
+        let browsed = recording(&mut app);
+        let ctx = egui::Context::default();
+        let area = page_area(&mut app, &ctx, &conversation);
+        let at = area.min + egui::vec2(20.0, 20.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        reading_frame(
+            &mut app,
+            &ctx,
+            &conversation,
+            vec![egui::Event::PointerMoved(at)],
+        );
+        reading_frame(&mut app, &ctx, &conversation, vec![button(true)]);
+        reading_frame(&mut app, &ctx, &conversation, vec![button(false)]);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while app.link_panel.is_none() && std::time::Instant::now() < deadline {
+            reading_frame(&mut app, &ctx, &conversation, Vec::new());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let panel = app.link_panel.as_ref().expect("the link panel");
+        assert!(
+            panel.link.address.contains("secure-login.example"),
+            "{}",
+            panel.link.address
+        );
+        assert_eq!(
+            panel.sender.as_ref().map(|(address, _)| address.as_str()),
+            message.from.as_ref().map(|from| from.address.as_str())
+        );
+        assert!(browsed.borrow().is_empty());
+        let still_unread = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|found| found.key == conversation.key)
+            .is_some_and(|found| {
+                found.messages.iter().any(|m| {
+                    crate::bubbles::key_of(m) == crate::bubbles::key_of(&message) && !m.seen
+                })
+            });
+        assert!(
+            still_unread,
+            "opening an attachment marked its message read"
+        );
+    }
+
+    #[test]
+    fn an_attached_page_fetches_no_remote_image_until_show_images() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let served = Arc::new(AtomicUsize::new(0));
+        {
+            let served = served.clone();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    served.fetch_add(1, Ordering::SeqCst);
+                    let _ = stream.read(&mut [0; 1024]);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+            });
+        }
+        let (mut app, conversation, _) = attached_page(&format!(
+            "<p><img width=100 height=100 src=\"http://127.0.0.1:{port}/seal.gif\"></p>"
+        ));
+        let ctx = egui::Context::default();
+        page_area(&mut app, &ctx, &conversation);
+        for _ in 0..25 {
+            reading_frame(&mut app, &ctx, &conversation, Vec::new());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(served.load(Ordering::SeqCst), 0);
+        {
+            let reading = app.reading.as_mut().expect("the page");
+            reading.images = true;
+            reading.shown.redraw(true, &reading.marks, &ctx);
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while served.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            reading_frame(&mut app, &ctx, &conversation, Vec::new());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(served.load(Ordering::SeqCst), 1);
     }
 
     #[test]

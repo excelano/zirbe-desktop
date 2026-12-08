@@ -7,7 +7,6 @@ use zirbe_store::{Group, Verdict, shown_name};
 use crate::palette::Palette;
 
 pub const PROGRAMS: &str = "Zirbe doesn't open programs.";
-const WEB_PAGES: &str = "Zirbe doesn't open web pages yet.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -47,14 +46,9 @@ pub fn show(
         palette.warning
     };
     ui.label(RichText::new(format!("⚠ {}", verdict.text())).color(color));
-    let refusal = match (offered, verdict.group) {
-        (Act::Open, _) => None,
-        (_, Group::WebPage) => Some(WEB_PAGES),
-        _ => Some(PROGRAMS),
-    };
-    if let Some(refusal) = refusal {
+    if offered != Act::Open {
         ui.add_space(4.0);
-        ui.label(RichText::new(refusal).color(palette.text));
+        ui.label(RichText::new(PROGRAMS).color(palette.text));
     }
     ui.add_space(10.0);
     let mut act = None;
