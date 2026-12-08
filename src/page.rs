@@ -51,6 +51,12 @@ const MARKS_CSS: &str = "\
   -webkit-text-fill-color: currentcolor !important;
 }
 [data-zirbe=link] { overflow: visible !important; text-overflow: clip !important; }
+[data-zirbe=link], [data-zirbe=link] *, [data-zirbe-holder] {
+  letter-spacing: normal !important; word-spacing: normal !important;
+}
+[data-zirbe=link], [data-zirbe=link] *, [data-zirbe-holder] {
+  vertical-align: baseline !important;
+}
 [data-zirbe=link], [data-zirbe=link] * {
   text-decoration-thickness: auto !important; text-underline-offset: auto !important;
   text-decoration-color: currentcolor !important;
@@ -61,7 +67,9 @@ const MARKS_CSS: &str = "\
 }
 [data-zirbe=link]::before, [data-zirbe=link]::after,
 [data-zirbe=link] *::before, [data-zirbe=link] *::after,
-[data-zirbe=host]::before, [data-zirbe=host]::after {
+[data-zirbe=host]::before, [data-zirbe=host]::after,
+[data-zirbe-holder]::before, [data-zirbe-holder]::after,
+[data-zirbe=address]::before, [data-zirbe=address]::after {
   content: none !important;
 }
 [data-zirbe=host], [data-zirbe=address] {
@@ -1925,7 +1933,16 @@ mod tests {
             .count()
     }
 
-    const HIDING_STYLES: [&str; 14] = [
+    const STYLES_BOTH_MODES: [&str; 6] = [
+        "text-decoration:line-through 50px white",
+        "text-decoration:underline white;text-decoration-thickness:50px;text-underline-offset:-30px",
+        "vertical-align:3000px",
+        "display:inline-block;vertical-align:-3000px",
+        "vertical-align:-3000px",
+        "letter-spacing:-20px;word-spacing:-20px",
+    ];
+
+    const STYLES_FOR_THE_ADDRESS: [&str; 10] = [
         "display:none;x:(",
         "display:none;/*",
         "display:none;x:'",
@@ -1934,12 +1951,14 @@ mod tests {
         "zoom:0.01",
         "-webkit-text-fill-color:transparent",
         "opacity:0",
-        "text-decoration:line-through 50px white",
-        "text-decoration:underline white;text-decoration-thickness:50px;text-underline-offset:-30px",
         "font-size:0;line-height:0",
-        "float:left;width:0;overflow:hidden",
-        "float:left;height:0;overflow:hidden",
         "mix-blend-mode:screen",
+    ];
+
+    const SHEETS_BOTH_MODES: [&str; 3] = [
+        "{}{float:left;width:0;overflow:hidden}",
+        "{}{float:left;height:0;overflow:hidden}",
+        "{}{text-decoration:line-through 50px white}",
     ];
 
     fn link_page(style: &str, sheet: &str) -> String {
@@ -1967,16 +1986,42 @@ mod tests {
         let (_, plain) = drawn_with(&link_page("", ""), addresses.clone());
         let baseline = red_pixels(&plain);
         assert!(baseline > 200, "{baseline}");
-        for style in HIDING_STYLES {
+        for style in STYLES_FOR_THE_ADDRESS.into_iter().chain(STYLES_BOTH_MODES) {
             assert_red_kept(&link_page(style, ""), &addresses, baseline, style);
         }
+        for sheet in SHEETS_BOTH_MODES
+            .iter()
+            .map(|sheet| sheet.replace("{}", "a span"))
+            .chain([
+                "a span{line-height:0;max-height:0;overflow:hidden}".into(),
+                "a::before{content:'';position:absolute;width:900px;height:90px;background:#fff}"
+                    .into(),
+            ])
+        {
+            assert_red_kept(&link_page("", &sheet), &addresses, baseline, &sheet);
+        }
+    }
+
+    #[test]
+    fn a_senders_box_over_an_approved_links_address_is_not_drawn() {
+        let approved = Marks {
+            as_addresses: true,
+            ..approving("evil.example")
+        };
+        let bare = |sheet: &str| {
+            format!(
+                "<style>{sheet}</style><p><a href=\"https://evil.example/path\" \
+                 style=\"color:#C62828\">Click</a></p>"
+            )
+        };
+        let (_, plain) = drawn_with(&bare(""), approved.clone());
+        let baseline = red_pixels(&plain);
+        assert!(baseline > 100, "{baseline}");
         for sheet in [
-            "a span{float:left;width:0;overflow:hidden}",
-            "a span{float:left;height:0;overflow:hidden}",
-            "a span{text-decoration:line-through 50px white}",
-            "a span{line-height:0;max-height:0;overflow:hidden}",
+            "a::before{content:'';position:absolute;width:900px;height:90px;background:#fff}",
+            "a::after{content:'';position:absolute;width:900px;height:90px;background:#fff}",
         ] {
-            assert_red_kept(&link_page("", sheet), &addresses, baseline, sheet);
+            assert_red_kept(&bare(sheet), &approved, baseline, sheet);
         }
     }
 
@@ -1985,21 +2030,21 @@ mod tests {
         let (_, plain) = drawn(&link_page("", ""));
         let baseline = red_pixels(&plain);
         assert!(baseline > 200, "{baseline}");
-        for style in HIDING_STYLES.iter().skip(8) {
-            if style.starts_with("float") || style.starts_with("font-size") {
-                continue;
-            }
+        for style in STYLES_BOTH_MODES {
             assert_red_kept(&link_page(style, ""), &Marks::default(), baseline, style);
         }
-        for sheet in [
-            "a + span{float:left;width:0;overflow:hidden}",
-            "a + span{float:left;height:0;overflow:hidden}",
-            "a + span{text-decoration:line-through 50px white}",
-            "a + span{line-height:0;max-height:0;overflow:hidden}",
-            "[data-zirbe=host]{-webkit-text-fill-color:transparent}",
-            "a *{-webkit-text-fill-color:transparent}",
-        ] {
-            assert_red_kept(&link_page("", sheet), &Marks::default(), baseline, sheet);
+        for sheet in SHEETS_BOTH_MODES
+            .iter()
+            .map(|sheet| sheet.replace("{}", "a + span"))
+            .chain([
+                "a + span{line-height:0;max-height:0;overflow:hidden}".into(),
+                "[data-zirbe=host]{-webkit-text-fill-color:transparent}".into(),
+                "a *{-webkit-text-fill-color:transparent}".into(),
+                "a::before{content:'';position:absolute;width:900px;height:90px;background:#fff}"
+                    .into(),
+            ])
+        {
+            assert_red_kept(&link_page("", &sheet), &Marks::default(), baseline, &sheet);
         }
     }
 
