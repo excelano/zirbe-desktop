@@ -42,6 +42,10 @@ const TRACKING_PIXEL_AREA: f32 = 25.0;
 const MARK: &str = "data-zirbe";
 const SHOWN_PATH: usize = 60;
 const PLACING: usize = 3;
+const ADDRESS_HOLDER_STYLE: &str = "display: inline !important; visibility: visible !important; \
+opacity: 1 !important; overflow: visible !important; transform: none !important; \
+translate: none !important; scale: none !important; rotate: none !important; \
+clip-path: none !important; filter: none !important; mask: none !important";
 const MARKS_CSS: &str = "\
 [data-zirbe=link], [data-zirbe=link] *, [data-zirbe=host] {
   color: #C62828 !important; font-weight: bold !important;
@@ -992,6 +996,19 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
         value: value.into(),
     };
     let mut marked = Marked::default();
+    let link_styles: HashMap<NodeId, String> = markings
+        .iter()
+        .filter_map(|marking| {
+            let node = document.get_node(marking.link)?;
+            Some((
+                marking.link,
+                node.data
+                    .attr(local_name!("style"))
+                    .unwrap_or_default()
+                    .to_string(),
+            ))
+        })
+        .collect();
     let mut mutator = document.mutate();
     for marking in markings {
         if !marking.opens {
@@ -1008,6 +1025,12 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
                     );
                     mutator.append_children(holder, &[written]);
                     mutator.replace_children(marking.link, &[holder]);
+                    let senders = link_styles.get(&marking.link).map_or("", String::as_str);
+                    mutator.set_attribute(
+                        marking.link,
+                        style(),
+                        &format!("{senders};{ADDRESS_HOLDER_STYLE}"),
+                    );
                     marked.texts.insert(marking.link, text);
                     true
                 } else {
@@ -1793,6 +1816,53 @@ mod tests {
         assert_eq!(style_of(&renderer, address, "font-size"), "15px");
         assert_eq!(style_of(&renderer, address, "opacity"), "1");
         assert_eq!(style_of(&renderer, address, "letter-spacing"), "normal");
+    }
+
+    #[test]
+    fn a_link_cannot_hide_the_address_written_in_it() {
+        for hiding in [
+            "opacity:0",
+            "visibility:hidden",
+            "transform:scale(0)",
+            "display:none",
+            "filter:opacity(0)",
+            "clip-path:inset(100%)",
+            "font-size:0",
+        ] {
+            for marks in [Marks::default(), approving("evil.example")] {
+                let renderer = addressed(
+                    &format!("<a href=\"https://evil.example/a\" style=\"{hiding}\">Click</a>"),
+                    marks,
+                );
+                let document = renderer.document.as_ref().expect("a document");
+                let link = the_link(document);
+                let address = written_address(&renderer);
+                assert_eq!(style_of(&renderer, link, "opacity"), "1", "{hiding}");
+                assert_eq!(
+                    style_of(&renderer, link, "visibility"),
+                    "visible",
+                    "{hiding}"
+                );
+                assert_eq!(style_of(&renderer, link, "transform"), "none", "{hiding}");
+                assert_eq!(style_of(&renderer, link, "display"), "inline", "{hiding}");
+                assert_eq!(
+                    style_of(&renderer, address, "visibility"),
+                    "visible",
+                    "{hiding}"
+                );
+                let size: f32 = style_of(&renderer, address, "font-size")
+                    .trim_end_matches("px")
+                    .parse()
+                    .expect("a size");
+                assert!(size >= 15.0, "{hiding}: {size}");
+                assert!(
+                    document
+                        .get_client_bounding_rect(address)
+                        .is_some_and(|r| r.width > 40.0),
+                    "{hiding}"
+                );
+            }
+        }
     }
 
     #[test]
