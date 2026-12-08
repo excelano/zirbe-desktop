@@ -122,6 +122,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         transcript: None,
         text: content::reply_part(&text),
         calendar_files: content::calendar_files(&listed),
+        attachment_types: listed.iter().map(|file| file.mime.clone()).collect(),
         attachments: listed.into_iter().map(|file| file.name).collect(),
         seen: fetched.seen,
         partial,
@@ -301,6 +302,7 @@ fn files_in(structure: &BodyStructure<'_>, beside_html: bool) -> Vec<Listed> {
         let name = name.unwrap_or_else(|| "attachment".into());
         vec![Listed {
             calendar: content::is_calendar_file(&mime_of(common), &name),
+            mime: mime_of(common),
             name,
             embedded: beside_html && other.id.is_some() && !attached,
         }]
@@ -589,6 +591,17 @@ The tulips did not.\r\n\
     }
 
     #[test]
+    fn keeps_each_attachments_type() {
+        assert_eq!(whole(INLINE_PICTURE).attachment_types, ["image/jpeg"]);
+    }
+
+    #[test]
+    fn keeps_the_type_of_an_attached_message() {
+        let raw = b"From: a@example.com\r\nSubject: Fwd\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n--m\r\nContent-Type: text/plain\r\n\r\nSee attached.\r\n--m\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment; filename=\"original.eml\"\r\n\r\nFrom: b@example.com\r\nSubject: Old\r\n\r\nOld text.\r\n--m--\r\n";
+        assert_eq!(whole(raw).attachment_types, ["message/rfc822"]);
+    }
+
+    #[test]
     fn leaves_a_trailing_text_part_too_large_to_read_out() {
         let long = "x".repeat(TRAILING_TEXT_UP_TO as usize + 1);
         let raw = format!(
@@ -633,6 +646,7 @@ Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
                 data: b"Here they are.",
                 attachments: vec![Listed {
                     name: "beach.jpg".into(),
+                    mime: "image/jpeg".into(),
                     calendar: false,
                     embedded: false,
                 }],
@@ -1049,6 +1063,14 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
     fn a_large_message_leaves_its_signature_logo_out_of_the_files() {
         let message = first_part(&outlook_with_a_large_file());
         assert_eq!(message.attachments, ["report.pdf"]);
+    }
+
+    #[test]
+    fn a_large_message_keeps_its_files_types() {
+        let message = first_part(&outlook_with_a_large_file());
+        assert_eq!(message.attachment_types, ["application/pdf"]);
+        let message = first_part_reading(&outlook_with_a_large_file(), b"");
+        assert_eq!(message.attachment_types, ["image/png", "application/pdf"]);
     }
 
     #[test]

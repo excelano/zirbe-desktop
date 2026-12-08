@@ -1606,6 +1606,7 @@ mod tests {
             quoted: false,
             transcript: None,
             attachments: vec!["invite.ics".into()],
+            attachment_types: Vec::new(),
             calendar_files: vec![0],
             seen: true,
             partial: false,

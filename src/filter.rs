@@ -235,6 +235,7 @@ mod tests {
             quoted: false,
             transcript: None,
             attachments: Vec::new(),
+            attachment_types: Vec::new(),
             calendar_files: Vec::new(),
             seen: true,
             partial: false,

@@ -193,6 +193,8 @@ pub struct Message {
     pub transcript: Option<String>,
     pub attachments: Vec<String>,
     #[serde(default)]
+    pub attachment_types: Vec<String>,
+    #[serde(default)]
     pub calendar_files: Vec<usize>,
     pub seen: bool,
     pub partial: bool,
@@ -318,6 +320,10 @@ impl Invite {
 impl Message {
     pub fn in_inbox(&self) -> bool {
         self.mailbox.eq_ignore_ascii_case(INBOX)
+    }
+
+    pub fn attachment_type(&self, index: usize) -> &str {
+        self.attachment_types.get(index).map_or("", String::as_str)
     }
 
     pub fn shown_attachments(&self) -> Vec<(usize, &String)> {

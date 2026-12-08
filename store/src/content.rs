@@ -300,6 +300,7 @@ fn files<'m>(message: &'m mail_parser::Message<'_>) -> Vec<MessagePart<'m>> {
 #[derive(Clone)]
 pub(crate) struct Listed {
     pub name: String,
+    pub mime: String,
     pub calendar: bool,
     pub embedded: bool,
 }
@@ -324,6 +325,7 @@ pub(crate) fn listed_files(message: &mail_parser::Message<'_>) -> Vec<Listed> {
             Listed {
                 calendar: is_calendar_file(&mime, &name),
                 name,
+                mime,
                 embedded: false,
             }
         })

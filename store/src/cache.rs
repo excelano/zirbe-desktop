@@ -308,6 +308,15 @@ mod tests {
     }
 
     #[test]
+    fn a_message_cached_without_types_has_none() {
+        let mailbox: Mailbox = serde_json::from_str(
+            r#"{"name":"INBOX","uid_validity":1,"messages":{"7":{"uid":7,"message_id":"<v@x>","in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"Hi","date":"2026-11-09T12:00:00Z","text":"","attachments":["a.m4a"],"seen":true,"partial":false}}}"#,
+        )
+        .expect("a mailbox");
+        assert_eq!(mailbox.messages[&7].attachment_type(0), "");
+    }
+
+    #[test]
     fn a_transcript_outlives_its_cached_message() {
         let raw = r#"{"inbox":{"name":"INBOX","uid_validity":1,"messages":{"7":{"uid":7,"message_id":"<v@x>","in_reply_to":null,"references":[],"from":null,"to":[],"cc":[],"subject":"Hi","date":"2026-11-09T12:00:00Z","text":"","attachments":["a.m4a"],"seen":true,"partial":false,"transcript":"See you at noon"}}}}"#;
         let path =

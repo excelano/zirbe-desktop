@@ -95,6 +95,7 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
                 text: line.text.to_string(),
                 quoted: !mine && index > 0,
                 transcript: None,
+                attachment_types: Vec::new(),
                 calendar_files: Vec::new(),
                 attachments: line
                     .attachments
@@ -751,6 +752,7 @@ impl MailSource for Demo {
             text: draft.body.clone(),
             quoted: false,
             transcript: None,
+            attachment_types: Vec::new(),
             calendar_files: Vec::new(),
             attachments: draft
                 .attachments

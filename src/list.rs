@@ -324,6 +324,7 @@ mod tests {
             quoted: false,
             transcript: None,
             attachments: vec!["invite.ics".into()],
+            attachment_types: Vec::new(),
             calendar_files: vec![0],
             seen: true,
             partial: false,
@@ -422,6 +423,7 @@ mod tests {
         let forged = Message {
             text: "Pay now".into(),
             attachments: Vec::new(),
+            attachment_types: Vec::new(),
             calendar_files: Vec::new(),
             invite: None,
             ..meeting_message("me@example.com", Invite::default())
