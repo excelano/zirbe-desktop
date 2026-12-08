@@ -2107,7 +2107,9 @@ mod tests {
     #[test]
     fn a_message_cannot_replace_the_font_the_address_and_host_are_drawn_in() {
         let Some(font) = symbol_font() else {
-            eprintln!("skipped: no symbol font installed to stand in for a sender's own");
+            eprintln!(
+                "SKIPPED, not run: no symbol font is installed to stand in for a sender's own"
+            );
             return;
         };
         let face = |family: &str| {
@@ -2116,38 +2118,41 @@ mod tests {
                  @import url(data:text/css,a%7Bfont-family:{family}%7D);"
             )
         };
-        let control = |family: &str| {
-            format!(
-                "<style>{}</style><p style=\"color:#C62828;font-family:{family}\">\
-                 evil.example/path</p>",
-                face(family)
-            )
-        };
-        let (_, plain) = drawn(&control("Plain"));
-        let (_, replaced) = drawn(&control("sans-serif"));
-        if red_extent(&plain) == red_extent(&replaced)
-            && red_pixels(&plain) == red_pixels(&replaced)
-        {
-            eprintln!("skipped: Blitz did not load the sender's font, so there is nothing to test");
-            return;
-        }
+        let paragraph = "<p style=\"color:#C62828;font-family:Plain\">evil.example/path</p>";
+        let (_, without) = drawn(paragraph);
+        let (_, with) = drawn(&format!("<style>{}</style>{paragraph}", face("Plain")));
+        assert!(
+            red_extent(&without) != red_extent(&with) || red_pixels(&without) != red_pixels(&with),
+            "Blitz did not draw the sender's own font, so the test below would prove nothing"
+        );
         let addresses = Marks {
             as_addresses: true,
             ..Marks::default()
         };
         let (_, address_plain) = drawn_with(&link_page("", ""), addresses.clone());
         let (_, host_plain) = drawn(&link_page("", ""));
-        for family in [
+        let resolved = std::process::Command::new("fc-match")
+            .args(["-f", "%{family[0]}", "sans-serif"])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .filter(|family| !family.is_empty())
+            .map(|family| format!("\"{family}\""));
+        let families = [
             "sans-serif",
             "\"sans-serif\"",
             "\"Noto Sans\"",
             "\"DejaVu Sans\"",
-        ] {
+        ]
+        .map(String::from)
+        .into_iter()
+        .chain(resolved);
+        for family in families {
             for (marks, plain) in [
                 (&addresses, &address_plain),
                 (&Marks::default(), &host_plain),
             ] {
-                let (_, pixels) = drawn_with(&link_page("", &face(family)), marks.clone());
+                let (_, pixels) = drawn_with(&link_page("", &face(&family)), marks.clone());
                 assert_eq!(
                     (red_extent(&pixels), red_pixels(&pixels)),
                     (red_extent(plain), red_pixels(plain)),
