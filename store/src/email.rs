@@ -77,8 +77,22 @@ fn declared_charset(bytes: &[u8]) -> Option<String> {
         let end = value
             .find(['"', '\'', ';', ' ', '/'])
             .unwrap_or(value.len());
-        Some(value[..end].to_string()).filter(|charset| !charset.is_empty())
+        Some(value[..end].to_string()).filter(|charset| !charset.is_empty() && !wide(charset))
     })
+}
+
+/// Whether a charset label names UTF-16 or UTF-32, which a page that could be
+/// read far enough to find its `<meta>` cannot be in.
+fn wide(label: &str) -> bool {
+    [
+        "utf-16", "utf16", "utf-32", "utf32", "ucs-2", "ucs-4", "ucs2", "ucs4",
+    ]
+    .iter()
+    .any(|wide| label.starts_with(wide))
+        || matches!(
+            label,
+            "unicode" | "csunicode" | "iso-10646-ucs-2" | "unicodefeff" | "unicodefffe"
+        )
 }
 
 pub(crate) fn document(raw: &[u8]) -> Option<String> {
@@ -95,13 +109,17 @@ pub(crate) fn document(raw: &[u8]) -> Option<String> {
             escape(&text)
         ));
     }
-    let mut document = html.join("\n");
+    let mut cids = HashMap::new();
+    let mut locations = HashMap::new();
     for part in message.parts() {
         let declared = part
             .content_type()
             .filter(|kind| kind.ctype().eq_ignore_ascii_case("image"))
             .map(|kind| format!("image/{}", kind.subtype().unwrap_or("png")));
-        let location = part.content_location().filter(|_| declared.is_some());
+        let location = part
+            .content_location()
+            .map(str::trim)
+            .filter(|location| declared.is_some() && !location.is_empty());
         let id = part.content_id();
         if id.is_none() && location.is_none() {
             continue;
@@ -112,14 +130,14 @@ pub(crate) fn document(raw: &[u8]) -> Option<String> {
             .or(declared)
             .unwrap_or_else(|| "application/octet-stream".into());
         let uri = format!("data:{kind};base64,{}", STANDARD.encode(bytes));
-        if let Some(id) = id {
-            document = replace_cid(&document, id, &uri);
-        }
         if let Some(location) = location {
-            document = replace_location(&document, location.trim(), &uri);
+            locations.insert(location.to_string(), uri.clone());
+        }
+        if let Some(id) = id {
+            cids.insert(bare_cid(id), uri);
         }
     }
-    Some(document)
+    Some(inlined(&html.join("\n"), &cids, &locations))
 }
 
 /// The image type a part's bytes begin with, since some mailers send an
@@ -142,22 +160,29 @@ fn sniffed(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+fn bare_cid(id: &str) -> String {
+    id.trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .to_ascii_lowercase()
+}
+
+fn ends_cid(next: char) -> bool {
+    matches!(next, '"' | '\'' | ')' | '>' | ' ' | '\t' | '\r' | '\n')
+}
+
 /// Where the HTML says `cid:` and the Content-ID `id`, ignoring case: each
 /// match's byte range, and whether it ends there rather than running on into
 /// a longer ID.
 fn cid_matches(html: &str, id: &str) -> Vec<(usize, usize, bool)> {
     let lower = html.to_ascii_lowercase();
-    let id = id.trim().trim_start_matches('<').trim_end_matches('>');
-    let wanted = format!("cid:{}", id.to_ascii_lowercase());
+    let wanted = format!("cid:{}", bare_cid(id));
     let mut matches = Vec::new();
     let mut rest = 0;
     while let Some(found) = lower[rest..].find(&wanted) {
         let start = rest + found;
         let end = start + wanted.len();
-        let whole = html[end..]
-            .chars()
-            .next()
-            .is_none_or(|next| matches!(next, '"' | '\'' | ')' | '>' | ' ' | '\t' | '\r' | '\n'));
+        let whole = html[end..].chars().next().is_none_or(ends_cid);
         matches.push((start, end, whole));
         rest = end;
     }
@@ -169,41 +194,51 @@ pub(crate) fn references_cid(html: &str, id: &str) -> bool {
     cid_matches(html, id).iter().any(|&(.., whole)| whole)
 }
 
-fn replace_cid(html: &str, id: &str, uri: &str) -> String {
+/// The HTML with each `cid:` reference to a Content-ID in `cids`, and each
+/// quoted or `url()` reference to a Content-Location in `locations`, pointing
+/// at that part's data URI, in one pass. A reference stays as it is once
+/// inlining it would make the page longer than `KEPT_BYTES`.
+fn inlined(
+    html: &str,
+    cids: &HashMap<String, String>,
+    locations: &HashMap<String, String>,
+) -> String {
+    let longest = locations.keys().map(String::len).max().unwrap_or(0);
     let mut out = String::with_capacity(html.len());
-    let mut rest = 0;
-    for (start, end, whole) in cid_matches(html, id) {
-        out.push_str(&html[rest..start]);
-        out.push_str(if whole { uri } else { &html[start..end] });
-        rest = end;
-    }
-    out.push_str(&html[rest..]);
-    out
-}
-
-/// The HTML with each quoted or `url()` reference to an image's
-/// Content-Location, as a saved web archive makes them, pointing at `uri`.
-fn replace_location(html: &str, location: &str, uri: &str) -> String {
-    if location.is_empty() {
-        return html.to_string();
-    }
-    let mut out = String::with_capacity(html.len());
-    let mut rest = 0;
-    for (start, _) in html.match_indices(location) {
-        let end = start + location.len();
-        let before = html[..start].chars().next_back();
-        let after = html[end..].chars().next();
-        let quoted = matches!(
-            (before, after),
-            (Some('"'), Some('"')) | (Some('\''), Some('\'')) | (Some('('), Some(')'))
-        );
-        if quoted && start >= rest {
-            out.push_str(&html[rest..start]);
-            out.push_str(uri);
-            rest = end;
+    let mut at = 0;
+    while let Some(next) = html[at..].chars().next() {
+        let rest = &html[at..];
+        let closer = match html[..at].chars().next_back() {
+            Some('(') => Some(')'),
+            Some(quote @ ('"' | '\'')) => Some(quote),
+            _ => None,
+        };
+        let found = if rest
+            .get(..4)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("cid:"))
+        {
+            let end = rest.find(ends_cid).unwrap_or(rest.len());
+            cids.get(&rest[4..end].to_ascii_lowercase())
+                .map(|uri| (end, uri))
+        } else if let Some(closer) = closer.filter(|_| longest > 0) {
+            rest.char_indices()
+                .take_while(|&(index, _)| index <= longest)
+                .find(|&(_, found)| found == closer)
+                .and_then(|(end, _)| locations.get(&rest[..end]).map(|uri| (end, uri)))
+        } else {
+            None
+        };
+        match found {
+            Some((end, uri)) if out.len() + uri.len() + html.len() - at - end <= KEPT_BYTES => {
+                out.push_str(uri);
+                at += end;
+            }
+            _ => {
+                out.push(next);
+                at += next.len_utf8();
+            }
         }
     }
-    out.push_str(&html[rest..]);
     out
 }
 
@@ -215,8 +250,11 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{KEPT_BYTES, Kept, attachment_page, document, replace_cid};
+    use std::collections::HashMap;
+
+    use super::{KEPT_BYTES, Kept, STANDARD, attachment_page, document, inlined};
     use crate::Located;
+    use base64::Engine;
 
     fn at(uid: u32) -> Located {
         Located {
@@ -268,10 +306,32 @@ mod tests {
 
     #[test]
     fn leaves_a_longer_cid_alone() {
+        let cids = [("a".to_string(), "data:x".to_string())].into();
         assert_eq!(
-            replace_cid("<img src=\"CID:a\"><img src=\"cid:ab\">", "a", "data:x"),
+            inlined(
+                "<img src=\"CID:a\"><img src=\"cid:ab\">",
+                &cids,
+                &HashMap::new()
+            ),
             "<img src=\"data:x\"><img src=\"cid:ab\">"
         );
+    }
+
+    #[test]
+    fn an_image_referenced_over_and_over_stays_within_the_budget() {
+        let image = STANDARD.encode(vec![0u8; 8 * 1024]);
+        let html = "<img src=\"cid:logo@host\">".repeat(10_000);
+        let raw = format!(
+            "From: a@example.com\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n{html}\r\n--x\r\nContent-Type: image/png\r\nContent-ID: <logo@host>\r\nContent-Transfer-Encoding: base64\r\n\r\n{image}\r\n--x--\r\n"
+        );
+        for page in [
+            document(raw.as_bytes()).expect("a document"),
+            attachment_page("logo.mht", raw.as_bytes()),
+        ] {
+            assert!(page.len() <= KEPT_BYTES, "{}", page.len());
+            assert!(page.contains("src=\"data:image/png;base64,"));
+            assert!(page.contains("src=\"cid:logo@host\""));
+        }
     }
 
     #[test]
@@ -296,6 +356,13 @@ mod tests {
         assert!(page.contains("Caf\u{e9}"), "{page}");
         let page = attachment_page("menu.HTML", b"<meta charset='iso-8859-1'><p>Caf\xe9</p>");
         assert!(page.contains("Caf\u{e9}"), "{page}");
+        for label in ["utf-16", "UTF-16LE", "utf-16be", "unicode", "utf-32"] {
+            let page = attachment_page(
+                "a.html",
+                format!("<meta charset=\"{label}\"><p>Caf\u{e9}</p>").as_bytes(),
+            );
+            assert!(page.contains("<p>Caf\u{e9}</p>"), "{label}: {page}");
+        }
     }
 
     #[test]

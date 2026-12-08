@@ -34,7 +34,7 @@ use crate::link_panel;
 use crate::list;
 use crate::media;
 use crate::notify::Notifier;
-use crate::page::{Marks, Page};
+use crate::page::Marks;
 use crate::palette::{self, Palette};
 use crate::people;
 use crate::people_and_sites::{Blocked, PeopleAndSites};
@@ -877,7 +877,7 @@ impl App {
                         self.audio.stop();
                         let bytes = Arc::unwrap_or_clone(bytes);
                         if let Some(work) =
-                            self.open_downloaded(&load.attached, Group::Ordinary, bytes, ctx)
+                            self.open_downloaded(&load.attached, Group::Ordinary, bytes)
                         {
                             self.fetching.push(Fetching {
                                 conversation: load.attached.conversation,
@@ -1046,9 +1046,8 @@ impl App {
                 attached,
                 agreed,
                 reply,
-            } => arrived(reply, ctx).map(|result| {
-                result.map(|bytes| self.open_downloaded(attached, *agreed, bytes, ctx))
-            }),
+            } => arrived(reply, ctx)
+                .map(|result| result.map(|bytes| self.open_downloaded(attached, *agreed, bytes))),
             Work::Save {
                 attached,
                 agreed,
@@ -3106,13 +3105,21 @@ impl App {
                         close = true;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (label, hint) = if reading.images {
-                            ("👁 Hide Images", "Stop loading pictures from the sender's servers")
-                        } else {
-                            (
+                        let (label, hint) = match (reading.images, &reading.attachment) {
+                            (true, None) => {
+                                ("👁 Hide Images", "Stop loading pictures from the sender's servers")
+                            }
+                            (true, Some(_)) => {
+                                ("👁 Hide Images", "Stop loading pictures from the page's servers")
+                            }
+                            (false, None) => (
                                 "👁 Show Images",
                                 "Load pictures from the sender's servers, which can tell the sender you opened this",
-                            )
+                            ),
+                            (false, Some(_)) => (
+                                "👁 Show Images",
+                                "Load pictures from the servers this page names, which can tell them you opened it",
+                            ),
                         };
                         if ui.add(control(label)).on_hover_text(hint).clicked() {
                             toggle = true;
@@ -3482,8 +3489,12 @@ impl App {
         self.asking_focused = false;
     }
 
-    fn open_web_page(&mut self, attached: Attached, bytes: &[u8], ctx: &egui::Context) {
-        let html = zirbe_store::attachment_page(&attached.name, bytes);
+    fn open_web_page(&mut self, attached: Attached, bytes: Vec<u8>) {
+        let (sender, page) = std::sync::mpsc::channel();
+        let name = attached.name.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(Ok(zirbe_store::attachment_page(&name, &bytes)));
+        });
         self.reading = Some(Reading {
             conversation: attached.conversation,
             account: attached.account,
@@ -3491,15 +3502,7 @@ impl App {
             attachment: Some(attached.name),
             images: false,
             marks: Marks::default(),
-            shown: Shown::Ready {
-                page: Box::new(Page::new(
-                    html.clone(),
-                    false,
-                    Marks::default(),
-                    ctx.clone(),
-                )),
-                html,
-            },
+            shown: Shown::Loading(page),
         });
     }
 
@@ -3562,13 +3565,12 @@ impl App {
         attached: &Attached,
         agreed: Group,
         bytes: Vec<u8>,
-        ctx: &egui::Context,
     ) -> Option<Work> {
         let verdict = self.judged_download(attached, &bytes);
         let attached = attached.clone();
         match verdict.group {
             Group::Program => self.present(Asking::Program { verdict, attached }),
-            Group::WebPage => self.open_web_page(attached, &bytes, ctx),
+            Group::WebPage => self.open_web_page(attached, bytes),
             Group::Risky if agreed < Group::Risky => {
                 self.present(Asking::Risky { verdict, attached })
             }
@@ -6299,10 +6301,17 @@ mod tests {
         assert_eq!(downloading(&app), ["open"]);
         app.fetching.clear();
         arriving(&mut app, &message, Group::WebPage, b"<p>Pay here</p>");
-        let reading = app.reading.as_ref().expect("the page in Email View");
+        let reading = app.reading.as_mut().expect("the page in Email View");
         assert_eq!(reading.message, message);
         assert_eq!(reading.attachment.as_deref(), Some("invoice.html"));
         assert!(!reading.images);
+        assert!(matches!(&reading.shown, Shown::Loading(_)));
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while matches!(&reading.shown, Shown::Loading(_)) && std::time::Instant::now() < deadline {
+            reading.shown.poll(false, &Marks::default(), &ctx);
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(
             matches!(&reading.shown, Shown::Ready { html, .. } if html.contains("<p>Pay here</p>"))
         );

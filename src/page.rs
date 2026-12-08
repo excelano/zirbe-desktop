@@ -1369,7 +1369,7 @@ impl NetProvider for Provider {
                 .get(..6)
                 .is_some_and(|kind| kind.eq_ignore_ascii_case("image/"));
             let bytes = if image { data_url(&url) } else { Vec::new() };
-            handler.bytes(url, Bytes::from(bytes));
+            handler.bytes(url, Bytes::from(uncompressed(bytes)));
             return;
         }
         if !self.allowed.contains(&url) {
@@ -1449,7 +1449,17 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
         .take(IMAGE_LIMIT)
         .read_to_end(&mut bytes)
         .ok()?;
-    Some(bytes)
+    Some(uncompressed(bytes))
+}
+
+/// An image's bytes, or none if they are gzip, which Blitz would inflate as an
+/// SVG with no limit on the size.
+fn uncompressed(bytes: Vec<u8>) -> Vec<u8> {
+    if bytes.starts_with(b"\x1f\x8b") {
+        Vec::new()
+    } else {
+        bytes
+    }
 }
 
 #[cfg(test)]
@@ -3095,6 +3105,81 @@ mod tests {
                 Renderer::new(html.into(), images, Marks::default(), wake, answers());
             assert!(renderer.render(800, 1.0, true).height > 0);
         }
+    }
+
+    fn provided(url: &str) -> Vec<u8> {
+        use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
+        struct Handler(mpsc::Sender<Vec<u8>>);
+        impl NetHandler for Handler {
+            fn bytes(self: Box<Self>, _url: String, bytes: Bytes) {
+                let _ = self.0.send(bytes.to_vec());
+            }
+        }
+        let (wake, _keep) = mpsc::channel();
+        let provider = super::Provider {
+            allowed: [url.to_string()].into(),
+            fetched: Default::default(),
+            scanned: Default::default(),
+            wake,
+            jobs: std::sync::OnceLock::new(),
+        };
+        let (sender, answer) = mpsc::channel();
+        provider.fetch(
+            0,
+            Request::get(Url::parse(url).expect("a URL")),
+            Box::new(Handler(sender)),
+        );
+        answer
+            .recv_timeout(Duration::from_secs(10))
+            .expect("an answer")
+    }
+
+    fn sources(html: &str) -> Vec<String> {
+        html.split("src=\"")
+            .skip(1)
+            .map(|rest| rest[..rest.find('"').expect("a closing quote")].to_string())
+            .collect()
+    }
+
+    const GZIP: &[u8] = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xb3\x29\x2e\x4b\xb7\x03\x00";
+
+    #[test]
+    fn a_compressed_svg_is_never_inflated() {
+        let svg = zirbe_store::attachment_page("bomb.svg", GZIP);
+        let plain = zirbe_store::attachment_page("logo.svg", b"<svg></svg>");
+        assert_eq!(provided(&sources(&svg)[0]), Vec::<u8>::new());
+        assert_eq!(provided(&sources(&plain)[0]), b"<svg></svg>");
+        let encoded = base64::Engine::encode(&super::STANDARD, GZIP);
+        let archive = format!(
+            "From: <Saved by Blink>\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:bomb@host\">\r\n--x\r\nContent-Type: image/svg+xml\r\nContent-ID: <bomb@host>\r\nContent-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--x--\r\n"
+        );
+        let page = zirbe_store::attachment_page("page.mht", archive.as_bytes());
+        let embedded = &sources(&page)[0];
+        assert!(embedded.starts_with("data:image/"), "{embedded}");
+        assert_eq!(provided(embedded), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn a_compressed_remote_image_is_never_inflated() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 1024]);
+                let mut response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    GZIP.len()
+                )
+                .into_bytes();
+                response.extend_from_slice(GZIP);
+                let _ = stream.write_all(&response);
+            }
+        });
+        assert_eq!(
+            provided(&format!("http://127.0.0.1:{port}/bomb.svg")),
+            Vec::<u8>::new()
+        );
     }
 
     #[test]

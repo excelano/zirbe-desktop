@@ -180,12 +180,13 @@ its bubble draws as HTML unless "HTML email opens" is set to a text bubble or
 Web View. HTML is rendered only by Blitz, which runs no script: in that bubble,
 and in Web View, which the user opens per message and where an attached web
 page opens, under its message's sender. The page's `NetProvider` in
-`src/page.rs` answers images embedded in the message and nothing else, unless
-the user chose Show Images; then it fetches the message's `<img>` sources and
-nothing more, and keeps a response only if it is an image. Plain IMAP or SMTP
-without TLS is never offered. ffmpeg (a recommended package) and whisper.cpp (a
-suggested one) run on files in Zirbe's private runtime folder, and Zirbe never
-downloads a speech model. Server discovery is the offline table in
+`src/page.rs` answers images embedded in the message or page and nothing else,
+unless the user chose Show Images; then it fetches the message's or attached
+page's `<img>` sources and nothing more, and keeps a response only if it is an
+image. It answers no image whose bytes are gzip, which Blitz would inflate as
+an SVG without limit. Plain IMAP or SMTP without TLS is never offered. ffmpeg
+(a recommended package) and whisper.cpp (a suggested one) run on files in
+Zirbe's private runtime folder, and Zirbe never downloads a speech model. Server discovery is the offline table in
 `store/src/presets.rs`, never a network lookup, because autoconfig and SRV
 lookups leak the address to a third party. Don't commit, push or publish unless
 David asks.
