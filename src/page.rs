@@ -40,15 +40,15 @@ const FETCHERS: usize = 4;
 const SETTLE: Duration = Duration::from_millis(250);
 const TRACKING_PIXEL_AREA: f32 = 25.0;
 const MARK: &str = "data-zirbe";
+const HOLDER_MARK: &str = "data-zirbe-holder";
 const SHOWN_PATH: usize = 60;
 const PLACING: usize = 3;
-const ADDRESS_HOLDER_STYLE: &str = "display: inline !important; visibility: visible !important; \
-opacity: 1 !important; overflow: visible !important; transform: none !important; \
-translate: none !important; scale: none !important; rotate: none !important; \
-clip-path: none !important; filter: none !important; mask: none !important";
 const MARKS_CSS: &str = "\
 [data-zirbe=link], [data-zirbe=link] *, [data-zirbe=host] {
   color: #C62828 !important; font-weight: bold !important;
+}
+[data-zirbe=link], [data-zirbe=link] *, [data-zirbe=host], [data-zirbe=address] {
+  -webkit-text-fill-color: currentcolor !important;
 }
 [data-zirbe=link] { overflow: visible !important; text-overflow: clip !important; }
 [data-zirbe=link]::first-letter, [data-zirbe=link] *::first-letter, [data-zirbe=host]::first-letter {
@@ -65,7 +65,14 @@ const MARKS_CSS: &str = "\
   position: static !important; font-style: normal !important; font-size: max(15px, 1em) !important;
   font-family: sans-serif !important; letter-spacing: normal !important;
   word-spacing: normal !important; vertical-align: baseline !important; margin: 0 !important;
-  padding: 0 !important; text-indent: 0 !important; transform: none !important;
+  padding: 0 !important; text-indent: 0 !important; transform: none !important; zoom: 1 !important;
+}
+[data-zirbe-holder] {
+  display: inline !important; visibility: visible !important; opacity: 1 !important;
+  position: static !important; overflow: visible !important; zoom: 1 !important;
+  transform: none !important; translate: none !important; scale: none !important;
+  rotate: none !important; clip-path: none !important; filter: none !important;
+  mask: none !important;
 }
 [data-zirbe=lock] {
   position: absolute !important; display: block !important; box-sizing: border-box !important;
@@ -947,13 +954,17 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
     let forged: Vec<NodeId> = document
         .tree()
         .iter()
-        .filter(|(_, node)| node.data.attr(LocalName::from(MARK)).is_some())
+        .filter(|(_, node)| {
+            node.data.attr(LocalName::from(MARK)).is_some()
+                || node.data.attr(LocalName::from(HOLDER_MARK)).is_some()
+        })
         .map(|(id, _)| id)
         .collect();
     {
         let mut mutator = document.mutate();
         for id in forged {
             mutator.clear_attribute(id, mark_name());
+            mutator.clear_attribute(id, holder_mark_name());
         }
     }
     let markings: Vec<Marking> = document
@@ -996,19 +1007,6 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
         value: value.into(),
     };
     let mut marked = Marked::default();
-    let link_styles: HashMap<NodeId, String> = markings
-        .iter()
-        .filter_map(|marking| {
-            let node = document.get_node(marking.link)?;
-            Some((
-                marking.link,
-                node.data
-                    .attr(local_name!("style"))
-                    .unwrap_or_default()
-                    .to_string(),
-            ))
-        })
-        .collect();
     let mut mutator = document.mutate();
     for marking in markings {
         if !marking.opens {
@@ -1025,12 +1023,7 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
                     );
                     mutator.append_children(holder, &[written]);
                     mutator.replace_children(marking.link, &[holder]);
-                    let senders = link_styles.get(&marking.link).map_or("", String::as_str);
-                    mutator.set_attribute(
-                        marking.link,
-                        style(),
-                        &format!("{senders};{ADDRESS_HOLDER_STYLE}"),
-                    );
+                    mutator.set_attribute(marking.link, holder_mark_name(), "address");
                     marked.texts.insert(marking.link, text);
                     true
                 } else {
@@ -1073,6 +1066,10 @@ fn mark_links(document: &mut BaseDocument, marks: &Marks) -> Marked {
         }
     }
     marked
+}
+
+fn holder_mark_name() -> QualName {
+    QualName::new(None, ns!(), LocalName::from(HOLDER_MARK))
 }
 
 fn mark_name() -> QualName {
@@ -1713,9 +1710,13 @@ mod tests {
     }
 
     fn drawn(body: &str) -> (Renderer, Vec<egui::Color32>) {
+        drawn_with(body, Marks::default())
+    }
+
+    fn drawn_with(body: &str, marks: Marks) -> (Renderer, Vec<egui::Color32>) {
         let html = format!("<html><body style=\"margin:0;font-size:20px\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, Marks::default(), wake, answers());
+        let mut renderer = Renderer::new(html, false, marks, wake, answers());
         let pixels = renderer
             .render(800, 1.0, true)
             .tiles
@@ -1899,6 +1900,73 @@ mod tests {
         assert_ne!(style_of(&renderer, address, "color"), "rgb(198, 40, 40)");
     }
 
+    fn red_pixels(pixels: &[egui::Color32]) -> usize {
+        pixels
+            .iter()
+            .filter(|pixel| pixel.r() > 150 && pixel.g() < 90 && pixel.b() < 90)
+            .count()
+    }
+
+    #[test]
+    fn a_senders_styling_cannot_draw_the_written_address_or_the_host_out_of_sight() {
+        let addresses = Marks {
+            as_addresses: true,
+            ..Marks::default()
+        };
+        let link = |style: &str| {
+            format!(
+                "<style>a:link, a {{{style}}}</style><p><a href=\"https://evil.example/path\" \
+                 style=\"{style}\">Click</a></p>"
+            )
+        };
+        let (_, plain) = drawn_with(&link(""), addresses.clone());
+        let baseline = red_pixels(&plain);
+        assert!(baseline > 200, "{baseline}");
+        for style in [
+            "display:none;x:(",
+            "display:none;/*",
+            "display:none;x:'",
+            "position:absolute;left:5000px;top:5000px",
+            "position:fixed;left:-5000px",
+            "zoom:0.01",
+            "-webkit-text-fill-color:transparent",
+            "opacity:0",
+        ] {
+            let (_, pixels) = drawn_with(&link(style), addresses.clone());
+            let red = red_pixels(&pixels);
+            let expected = if style == "opacity:0" {
+                0
+            } else {
+                baseline * 9 / 10
+            };
+            assert!(
+                red >= expected && red <= baseline * 11 / 10,
+                "{style}: {red} against {baseline}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_senders_text_fill_cannot_hide_the_host_after_a_link() {
+        let body = |style: &str| {
+            format!("<style>{style}</style><p><a href=\"https://evil.example/a\">Click</a></p>")
+        };
+        let (_, plain) = drawn(&body(""));
+        let baseline = red_pixels(&plain);
+        for style in [
+            "[data-zirbe=host]{-webkit-text-fill-color:transparent}",
+            "a{-webkit-text-fill-color:transparent}",
+            "a *{-webkit-text-fill-color:transparent}",
+        ] {
+            let (_, pixels) = drawn(&body(style));
+            assert!(
+                red_pixels(&pixels) >= baseline * 9 / 10,
+                "{style}: {} against {baseline}",
+                red_pixels(&pixels)
+            );
+        }
+    }
+
     fn rightmost_red(pixels: &[egui::Color32]) -> usize {
         pixels
             .iter()
@@ -2017,16 +2085,19 @@ mod tests {
     fn a_senders_own_marks_get_none_of_zirbes_style() {
         let renderer = link_finder(
             "<p><span id=\"own\" data-zirbe=\"host\" style=\"color:#0000ee\"> (paypal.com)</span>\
-             <span data-zirbe=\"lock\" style=\"color:#0000ee\">x</span></p>",
+             <span data-zirbe=\"lock\" style=\"color:#0000ee\">x</span>\
+             <span data-zirbe-holder=\"address\">y</span></p>",
         );
         let document = renderer.document.as_ref().expect("a document");
-        let mark = LocalName::from("data-zirbe");
-        assert!(
-            !document
-                .tree()
-                .iter()
-                .any(|(_, node)| node.data.attr(mark.clone()).is_some())
-        );
+        for name in ["data-zirbe", "data-zirbe-holder"] {
+            let mark = LocalName::from(name);
+            assert!(
+                !document
+                    .tree()
+                    .iter()
+                    .any(|(_, node)| node.data.attr(mark.clone()).is_some())
+            );
+        }
         let own = document
             .tree()
             .iter()
