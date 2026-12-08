@@ -83,7 +83,12 @@ const MARKS_CSS: &str = "\
   min-width: 0 !important; min-height: 0 !important; overflow: visible !important;
   line-height: normal !important; translate: none !important; scale: none !important;
   rotate: none !important; clip-path: none !important; filter: none !important;
-  mask: none !important; mix-blend-mode: normal !important;
+  mask: none !important; mix-blend-mode: normal !important; text-transform: none !important;
+  font-stretch: normal !important; font-variation-settings: normal !important;
+  font-feature-settings: normal !important; font-variant: normal !important;
+  direction: ltr !important; unicode-bidi: isolate !important;
+  writing-mode: horizontal-tb !important; white-space: normal !important;
+  font-size-adjust: none !important;
 }
 [data-zirbe-holder] {
   display: inline !important; visibility: visible !important; opacity: 1 !important;
@@ -1955,7 +1960,9 @@ mod tests {
         "mix-blend-mode:screen",
     ];
 
-    const SHEETS_BOTH_MODES: [&str; 3] = [
+    const SHEETS_BOTH_MODES: [&str; 5] = [
+        "{}{text-transform:uppercase}",
+        "{}{font-stretch:50%}",
         "{}{float:left;width:0;overflow:hidden}",
         "{}{float:left;height:0;overflow:hidden}",
         "{}{text-decoration:line-through 50px white}",
