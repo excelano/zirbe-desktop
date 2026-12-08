@@ -431,6 +431,17 @@ fn ask(ctx: &egui::Context, title: &str, text: &str, yes: &str) -> Option<bool> 
     answer
 }
 
+/// A page built on a thread of its own, or why it could not be.
+fn built(build: impl FnOnce() -> String + Send + 'static) -> Reply<String> {
+    let (sender, page) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let page = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build))
+            .map_err(|_| "it could not be read".to_string());
+        let _ = sender.send(page);
+    });
+    page
+}
+
 pub(crate) fn arrived<T>(reply: &Reply<T>, ctx: &egui::Context) -> Option<Result<T, String>> {
     match reply.try_recv() {
         Ok(result) => Some(result),
@@ -3204,9 +3215,13 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.spinner();
                     ui.label(
-                        RichText::new("Downloading the email…")
-                            .size(12.0)
-                            .color(palette.secondary),
+                        RichText::new(if reading.attachment.is_some() {
+                            "Opening the attachment…"
+                        } else {
+                            "Downloading the email…"
+                        })
+                        .size(12.0)
+                        .color(palette.secondary),
                     );
                 });
             }
@@ -3214,8 +3229,12 @@ impl App {
                 ui.add_space(24.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new(format!("The email did not open: {error}"))
-                            .color(palette.failure),
+                        RichText::new(if reading.attachment.is_some() {
+                            format!("The attachment did not open: {error}")
+                        } else {
+                            format!("The email did not open: {error}")
+                        })
+                        .color(palette.failure),
                     );
                 });
             }
@@ -3490,11 +3509,8 @@ impl App {
     }
 
     fn open_web_page(&mut self, attached: Attached, bytes: Vec<u8>) {
-        let (sender, page) = std::sync::mpsc::channel();
         let name = attached.name.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send(Ok(zirbe_store::attachment_page(&name, &bytes)));
-        });
+        let page = built(move || zirbe_store::attachment_page(&name, &bytes));
         self.reading = Some(Reading {
             conversation: attached.conversation,
             account: attached.account,
@@ -6332,6 +6348,16 @@ mod tests {
         );
         assert!(opened.borrow().is_empty());
         assert!(browsed.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_built_says_so() {
+        let page = super::built(|| panic!("unreadable"));
+        assert_eq!(
+            page.recv_timeout(Duration::from_secs(10))
+                .expect("an answer"),
+            Err("it could not be read".to_string())
+        );
     }
 
     #[test]

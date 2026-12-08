@@ -551,6 +551,7 @@ impl Renderer {
                     ..DocumentConfig::default()
                 };
                 let mut document = HtmlDocument::from_html(&self.html, config);
+                defuse_compressed(&mut document);
                 if !self.images {
                     label_blocked_images(&mut document);
                 }
@@ -1452,14 +1453,137 @@ fn fetch_image(url: &str) -> Option<Vec<u8>> {
     Some(uncompressed(bytes))
 }
 
-/// An image's bytes, or none if they are gzip, which Blitz would inflate as an
-/// SVG with no limit on the size.
+/// An image's bytes, or none if the SVG reader would inflate gzip reading
+/// them, which it does with no limit on the size.
 fn uncompressed(bytes: Vec<u8>) -> Vec<u8> {
+    if inflates(&bytes) { Vec::new() } else { bytes }
+}
+
+/// Whether usvg, reading `bytes` as an image, could reach gzip: they are gzip,
+/// or they are not a picture and may name a `data:` image other than a
+/// picture, which usvg reads as an SVG of its own.
+fn inflates(bytes: &[u8]) -> bool {
+    const PICTURES: [&[u8]; 5] = [b"\x89PNG", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"RIFF"];
     if bytes.starts_with(b"\x1f\x8b") {
-        Vec::new()
-    } else {
-        bytes
+        return true;
     }
+    if PICTURES.iter().any(|start| bytes.starts_with(start)) {
+        return false;
+    }
+    let text = unescaped(&String::from_utf8_lossy(bytes)).to_ascii_lowercase();
+    text.contains("<!entity")
+        || text.match_indices("data:").any(|(at, _)| {
+            let word = text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|before| before.is_ascii_alphanumeric());
+            let meta = &text[at + 5..];
+            let mime = &meta[..meta
+                .find([';', ',', '"', '\''])
+                .unwrap_or(meta.len())
+                .min(64)];
+            !word
+                && !matches!(
+                    mime.trim(),
+                    "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp"
+                )
+        })
+}
+
+/// The text with XML's character and entity references replaced by what
+/// they stand for.
+fn unescaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let reference = rest[1..]
+            .find(';')
+            .filter(|&end| end <= 10)
+            .map(|end| &rest[1..=end]);
+        let character = reference.and_then(|name| match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => name
+                .strip_prefix("#x")
+                .or_else(|| name.strip_prefix("#X"))
+                .map(|hex| u32::from_str_radix(hex, 16))
+                .or_else(|| name.strip_prefix('#').map(str::parse))
+                .and_then(Result::ok)
+                .and_then(char::from_u32),
+        });
+        match (reference, character) {
+            (Some(name), Some(character)) => {
+                out.push(character);
+                rest = &rest[name.len() + 2..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Points every attribute whose `data:` URL would lead the SVG reader to gzip
+/// at an empty one, before an inline `<svg>` is read.
+fn defuse_compressed(document: &mut BaseDocument) {
+    let found: Vec<(NodeId, QualName)> = document
+        .tree()
+        .iter()
+        .filter_map(|(id, node)| Some((id, node.data.downcast_element()?)))
+        .flat_map(|(id, element)| {
+            element
+                .attrs()
+                .iter()
+                .filter(|attribute| leads_to_gzip(&attribute.value))
+                .map(move |attribute| (id, attribute.name.clone()))
+        })
+        .collect();
+    let mut mutator = document.mutate();
+    for (id, name) in found {
+        mutator.set_attribute(id, name, "data:,");
+    }
+}
+
+/// Whether a `data:` URL holds what `inflates` refuses, read as base64 and as
+/// plain text both, so a reader that judges its encoding otherwise finds the
+/// same.
+fn leads_to_gzip(value: &str) -> bool {
+    let value = value.trim();
+    let Some(body) = value
+        .get(..5)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("data:"))
+        .and_then(|_| value[5..].split_once(','))
+        .map(|(_, body)| body)
+    else {
+        return false;
+    };
+    let plain: Vec<u8> = percent_encoding::percent_decode_str(body).collect();
+    let mut letters: Vec<u8> = plain
+        .iter()
+        .copied()
+        .filter(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+        .collect();
+    if letters.len() % 4 == 1 {
+        letters.pop();
+    }
+    let forgiving = base64::engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::GeneralPurposeConfig::new()
+            .with_decode_allow_trailing_bits(true)
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone),
+    );
+    inflates(&plain)
+        || forgiving
+            .decode(letters)
+            .is_ok_and(|decoded| inflates(&decoded))
 }
 
 #[cfg(test)]
@@ -3157,6 +3281,90 @@ mod tests {
         let embedded = &sources(&page)[0];
         assert!(embedded.starts_with("data:image/"), "{embedded}");
         assert_eq!(provided(embedded), Vec::<u8>::new());
+    }
+
+    fn encoded(bytes: &[u8]) -> String {
+        base64::Engine::encode(&super::STANDARD, bytes)
+    }
+
+    fn hrefs(html: &str) -> Vec<String> {
+        let (wake, _keep) = mpsc::channel();
+        let mut renderer = Renderer::new(html.into(), false, Marks::default(), wake, answers());
+        let document = renderer.document(800, 1.0, false);
+        document
+            .tree()
+            .iter()
+            .filter_map(|(_, node)| node.data.downcast_element())
+            .flat_map(|element| {
+                element
+                    .attrs()
+                    .iter()
+                    .filter(|attribute| &*attribute.name.local == "href")
+                    .map(|attribute| attribute.value.to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn no_compressed_svg_in_the_html_reaches_the_svg_reader() {
+        let gzip = encoded(GZIP);
+        let nested = encoded(
+            format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"data:image/svg+xml;base64,{gzip}\"/></svg>"
+            )
+            .as_bytes(),
+        );
+        let spaced: String = gzip.chars().flat_map(|c| [c, ' ']).collect();
+        for href in [
+            format!("data:image/svg+xml;base64,{gzip}"),
+            "data:image/svg+xml,%1F%8B%08%00%00%00%00%00%00%03".to_string(),
+            format!("data:;base64,{gzip}"),
+            format!("data&colon;image/svg+xml;base64,{gzip}"),
+            format!(" DATA:Image/SVG+XML;BASE64,{spaced}"),
+            format!("data:image/svg+xml;base64,{nested}"),
+        ] {
+            for attribute in ["href", "xlink:href"] {
+                let html = format!(
+                    "<p><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\"><image {attribute}=\"{href}\" width=\"10\" height=\"10\"/></svg></p>"
+                );
+                assert_eq!(hrefs(&html), ["data:,"], "{html}");
+            }
+        }
+        let png = "data:image/png;base64,iVBORw0KGgo=";
+        assert_eq!(
+            hrefs(&format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"{png}\"/></svg>"
+            )),
+            [png]
+        );
+    }
+
+    #[test]
+    fn no_served_svg_leads_the_svg_reader_to_gzip() {
+        let gzip = encoded(GZIP);
+        let served = |inner: &str| {
+            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inner}</svg>");
+            provided(&format!(
+                "data:image/svg+xml;base64,{}",
+                encoded(svg.as_bytes())
+            ))
+        };
+        for inner in [
+            format!("<image href=\"data:image/svg+xml;base64,{gzip}\"/>"),
+            format!("<image href=\"&#100;ata:image/svg+xml;base64,{gzip}\"/>"),
+            format!("<image href=\"&#x64;ATA&#58;;base64,{gzip}\"/>"),
+            "<image href=\"data:image/svg+xml,%3Csvg%2F%3E\"/>".to_string(),
+            "<!DOCTYPE svg [<!ENTITY i \"x\">]><image href=\"&i;\"/>".to_string(),
+        ] {
+            assert_eq!(served(&inner), Vec::<u8>::new(), "{inner}");
+        }
+        for inner in [
+            "<image href=\"data:image/png;base64,iVBORw0KGgo=\"/>",
+            "<metadata>metadata: none, at all</metadata>",
+        ] {
+            assert!(!served(inner).is_empty(), "{inner}");
+        }
     }
 
     #[test]

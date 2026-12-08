@@ -11,6 +11,8 @@ use mail_parser::decoders::charsets::charset_decoder;
 use crate::Located;
 
 const KEPT_BYTES: usize = 32 * 1024 * 1024;
+const PAGE_BYTES: usize = 8 * 1024 * 1024;
+const LONGEST_REFERENCE: usize = 1024;
 
 type Place = (String, String, u32);
 
@@ -130,11 +132,11 @@ pub(crate) fn document(raw: &[u8]) -> Option<String> {
             .or(declared)
             .unwrap_or_else(|| "application/octet-stream".into());
         let uri = format!("data:{kind};base64,{}", STANDARD.encode(bytes));
-        if let Some(location) = location {
+        if let Some(location) = location.filter(|location| location.len() <= LONGEST_REFERENCE) {
             locations.insert(location.to_string(), uri.clone());
         }
-        if let Some(id) = id {
-            cids.insert(bare_cid(id), uri);
+        if let Some(id) = id.map(bare_cid).filter(|id| id.len() <= LONGEST_REFERENCE) {
+            cids.insert(id, uri);
         }
     }
     Some(inlined(&html.join("\n"), &cids, &locations))
@@ -167,8 +169,11 @@ fn bare_cid(id: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn ends_cid(next: char) -> bool {
-    matches!(next, '"' | '\'' | ')' | '>' | ' ' | '\t' | '\r' | '\n')
+fn ends_cid(next: u8) -> bool {
+    matches!(
+        next,
+        b'"' | b'\'' | b')' | b'>' | b' ' | b'\t' | b'\r' | b'\n'
+    )
 }
 
 /// Where the HTML says `cid:` and the Content-ID `id`, ignoring case: each
@@ -182,7 +187,7 @@ fn cid_matches(html: &str, id: &str) -> Vec<(usize, usize, bool)> {
     while let Some(found) = lower[rest..].find(&wanted) {
         let start = rest + found;
         let end = start + wanted.len();
-        let whole = html[end..].chars().next().is_none_or(ends_cid);
+        let whole = html.as_bytes().get(end).is_none_or(|&next| ends_cid(next));
         matches.push((start, end, whole));
         rest = end;
     }
@@ -196,50 +201,82 @@ pub(crate) fn references_cid(html: &str, id: &str) -> bool {
 
 /// The HTML with each `cid:` reference to a Content-ID in `cids`, and each
 /// quoted or `url()` reference to a Content-Location in `locations`, pointing
-/// at that part's data URI, in one pass. A reference stays as it is once
-/// inlining it would make the page longer than `KEPT_BYTES`.
+/// at that part's data URI, in one pass that reads each character a bounded
+/// number of times. A reference stays as it is once inlining it would make
+/// the page longer than `PAGE_BYTES`.
 fn inlined(
     html: &str,
     cids: &HashMap<String, String>,
     locations: &HashMap<String, String>,
 ) -> String {
-    let longest = locations.keys().map(String::len).max().unwrap_or(0);
+    let bytes = html.as_bytes();
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
-    while let Some(next) = html[at..].chars().next() {
-        let rest = &html[at..];
-        let closer = match html[..at].chars().next_back() {
-            Some('(') => Some(')'),
-            Some(quote @ ('"' | '\'')) => Some(quote),
-            _ => None,
+    let fits = |out: &String, uri: &String, after: usize| {
+        out.len() + uri.len() + html.len() - after <= PAGE_BYTES
+    };
+    while at < bytes.len() {
+        let plain = at;
+        while at < bytes.len() && !matches!(bytes[at], b'c' | b'C' | b'"' | b'\'' | b'(') {
+            at += 1;
+        }
+        out.push_str(&html[plain..at]);
+        let Some(&next) = bytes.get(at) else {
+            break;
         };
-        let found = if rest
-            .get(..4)
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("cid:"))
+        if bytes.len() - at >= 4 && bytes[at..at + 4].eq_ignore_ascii_case(b"cid:") {
+            let id = reference(&html[at + 4..], |found| ends_cid(found) || found == b'(');
+            let end = at + 4 + id.len();
+            match cids
+                .get(&id.to_ascii_lowercase())
+                .filter(|uri| fits(&out, uri, end))
+            {
+                Some(uri) => out.push_str(uri),
+                None => out.push_str(&html[at..end]),
+            }
+            at = end;
+            continue;
+        }
+        out.push(char::from(next));
+        at += 1;
+        let closer = match next {
+            b'(' => b')',
+            b'"' | b'\'' => next,
+            _ => continue,
+        };
+        if locations.is_empty() {
+            continue;
+        }
+        let value = reference(&html[at..], |found| {
+            found == closer || (closer == b')' && found == b'(')
+        });
+        if !value.is_empty()
+            && bytes.get(at + value.len()) == Some(&closer)
+            && let Some(uri) = locations
+                .get(value)
+                .filter(|uri| fits(&out, uri, at + value.len()))
         {
-            let end = rest.find(ends_cid).unwrap_or(rest.len());
-            cids.get(&rest[4..end].to_ascii_lowercase())
-                .map(|uri| (end, uri))
-        } else if let Some(closer) = closer.filter(|_| longest > 0) {
-            rest.char_indices()
-                .take_while(|&(index, _)| index <= longest)
-                .find(|&(_, found)| found == closer)
-                .and_then(|(end, _)| locations.get(&rest[..end]).map(|uri| (end, uri)))
-        } else {
-            None
-        };
-        match found {
-            Some((end, uri)) if out.len() + uri.len() + html.len() - at - end <= KEPT_BYTES => {
-                out.push_str(uri);
-                at += end;
-            }
-            _ => {
-                out.push(next);
-                at += next.len_utf8();
-            }
+            out.push_str(uri);
+            at += value.len();
         }
     }
     out
+}
+
+/// The start of `text` up to the first byte `ends` accepts, read no further
+/// than a kept reference can be long. Every byte `ends` accepts is ASCII, so
+/// it always ends between characters.
+fn reference(text: &str, ends: impl Fn(u8) -> bool) -> &str {
+    let bytes = text.as_bytes();
+    let limit = bytes.len().min(LONGEST_REFERENCE + 1);
+    let mut end = 0;
+    while end < limit && !ends(bytes[end]) {
+        end += 1;
+    }
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
 }
 
 fn escape(text: &str) -> String {
@@ -252,7 +289,7 @@ fn escape(text: &str) -> String {
 mod tests {
     use std::collections::HashMap;
 
-    use super::{KEPT_BYTES, Kept, STANDARD, attachment_page, document, inlined};
+    use super::{KEPT_BYTES, Kept, PAGE_BYTES, STANDARD, attachment_page, document, inlined};
     use crate::Located;
     use base64::Engine;
 
@@ -318,6 +355,48 @@ mod tests {
     }
 
     #[test]
+    fn references_are_found_in_linear_time() {
+        let long = format!("https://example.com/{}", "a".repeat(1000));
+        let cids = [("logo@host".to_string(), "data:x".to_string())].into();
+        let locations = [(long.clone(), "data:y".to_string())].into();
+        let size = 4 * 1024 * 1024;
+        for html in [
+            "cid:".repeat(size / 4),
+            "\"".repeat(size),
+            "(".repeat(size),
+            "'".repeat(size),
+            format!("({}", "(a".repeat(size / 2)),
+        ] {
+            let started = std::time::Instant::now();
+            inlined(&html, &cids, &locations);
+            let took = started.elapsed();
+            assert!(
+                took < std::time::Duration::from_secs(2),
+                "{:?} took {took:?}",
+                &html[..8]
+            );
+        }
+        assert_eq!(
+            inlined(
+                &format!("<img src=\"{long}\"><b style=\"background:url({long})\">"),
+                &cids,
+                &locations
+            ),
+            "<img src=\"data:y\"><b style=\"background:url(data:y)\">"
+        );
+    }
+
+    #[test]
+    fn a_reference_longer_than_any_kept_is_left_alone() {
+        let id = format!("{}@host", "a".repeat(2000));
+        let raw = format!(
+            "From: a@example.com\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:{id}\">\r\n--x\r\nContent-Type: image/png\r\nContent-ID: <{id}>\r\nContent-Transfer-Encoding: base64\r\n\r\naGk=\r\n--x--\r\n"
+        );
+        let page = document(raw.as_bytes()).expect("a document");
+        assert!(page.contains(&format!("src=\"cid:{id}\"")), "{page}");
+    }
+
+    #[test]
     fn an_image_referenced_over_and_over_stays_within_the_budget() {
         let image = STANDARD.encode(vec![0u8; 8 * 1024]);
         let html = "<img src=\"cid:logo@host\">".repeat(10_000);
@@ -328,7 +407,7 @@ mod tests {
             document(raw.as_bytes()).expect("a document"),
             attachment_page("logo.mht", raw.as_bytes()),
         ] {
-            assert!(page.len() <= KEPT_BYTES, "{}", page.len());
+            assert!(page.len() <= PAGE_BYTES, "{}", page.len());
             assert!(page.contains("src=\"data:image/png;base64,"));
             assert!(page.contains("src=\"cid:logo@host\""));
         }
