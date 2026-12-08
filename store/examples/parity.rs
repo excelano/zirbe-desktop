@@ -229,25 +229,37 @@ fn rule_tables() -> String {
     swift_file("GeneratedTables", &[&tables[..], &reasons[..]].concat())
 }
 
-const REASONS: [Reason; 17] = [
-    Reason::WindowsProgram,
-    Reason::LinuxProgram,
-    Reason::MacProgram,
-    Reason::Script,
-    Reason::Shortcut,
-    Reason::Launcher,
-    Reason::Installer,
-    Reason::DiskImage,
-    Reason::Profile,
-    Reason::WebPage,
-    Reason::Macros,
-    Reason::Commands,
-    Reason::Archive,
-    Reason::Email,
-    Reason::Unlisted,
-    Reason::Encrypted,
-    Reason::Ordinary,
-];
+macro_rules! reasons {
+    ($($variant:ident),* $(,)?) => {
+        const REASONS: &[Reason] = &[$(Reason::$variant),*];
+
+        fn attachment_reason(reason: Reason) -> String {
+            match reason {
+                $(Reason::$variant => lower_camel(stringify!($variant).to_string()),)*
+            }
+        }
+    };
+}
+
+reasons!(
+    WindowsProgram,
+    LinuxProgram,
+    MacProgram,
+    Script,
+    Shortcut,
+    Launcher,
+    Installer,
+    DiskImage,
+    Profile,
+    WebPage,
+    Macros,
+    Commands,
+    Archive,
+    Email,
+    Unlisted,
+    Encrypted,
+    Ordinary,
+);
 
 fn lower_camel(name: String) -> String {
     let mut chars = name.chars();
@@ -255,10 +267,6 @@ fn lower_camel(name: String) -> String {
         .next()
         .map(|first| first.to_lowercase().chain(chars).collect())
         .unwrap_or_default()
-}
-
-fn attachment_reason(reason: Reason) -> String {
-    lower_camel(format!("{reason:?}"))
 }
 
 fn attachment_group(group: Group) -> String {
@@ -4069,15 +4077,24 @@ fn attachment_byte_inputs() -> Vec<(String, String, String, Vec<u8>)> {
         "",
         listed(&["MIMETYPE", "Basic/a.xml"]),
     );
-    add("latin1 name with a high byte", "photos.zip", "", {
-        let mut bytes = zip(&[("a\u{1}b.txt", 0)]);
-        let at = bytes
-            .windows(5)
-            .rposition(|w| w == b"a\x01b.t")
-            .expect("the name is there");
-        bytes[at + 1] = 0xFF;
-        bytes
-    });
+    for (label, flags) in [
+        ("entry name with a soft hyphen read as Latin-1", 0),
+        ("entry name with a soft hyphen flagged UTF-8", UTF8_FLAG),
+    ] {
+        add(label, "photos.zip", "", {
+            let mut bytes = zip(&[("run.exeX", flags)]);
+            for at in bytes
+                .windows(8)
+                .enumerate()
+                .filter(|(_, w)| *w == b"run.exeX")
+                .map(|(at, _)| at)
+                .collect::<Vec<_>>()
+            {
+                bytes[at + 7] = 0xAD;
+            }
+            bytes
+        });
+    }
     add(
         "zip after junk with macros",
         "letter.docx",
@@ -4160,36 +4177,6 @@ fn attachments_by_bytes() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn reason_index(reason: Reason) -> usize {
-        match reason {
-            Reason::WindowsProgram => 0,
-            Reason::LinuxProgram => 1,
-            Reason::MacProgram => 2,
-            Reason::Script => 3,
-            Reason::Shortcut => 4,
-            Reason::Launcher => 5,
-            Reason::Installer => 6,
-            Reason::DiskImage => 7,
-            Reason::Profile => 8,
-            Reason::WebPage => 9,
-            Reason::Macros => 10,
-            Reason::Commands => 11,
-            Reason::Archive => 12,
-            Reason::Email => 13,
-            Reason::Unlisted => 14,
-            Reason::Encrypted => 15,
-            Reason::Ordinary => 16,
-        }
-    }
-
-    #[test]
-    fn every_reason_is_written_once() {
-        let mut indexes: Vec<usize> = REASONS.iter().map(|reason| reason_index(*reason)).collect();
-        indexes.sort();
-        assert_eq!(indexes, (0..indexes.len()).collect::<Vec<_>>());
-        assert_eq!(REASONS.len(), 17);
-    }
 
     #[test]
     fn a_second_run_writes_the_same_bytes() {

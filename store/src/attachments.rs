@@ -507,7 +507,7 @@ fn by_listing(bytes: &[u8]) -> Verdict {
     let office_macros = entries.iter().any(|entry| {
         entry
             .name
-            .rsplit('/')
+            .rsplit(['/', '\\'])
             .next()
             .is_some_and(|file| file.eq_ignore_ascii_case(VBA_PROJECT))
     });
@@ -1089,6 +1089,28 @@ mod tests {
         let mut program = b"MZ\x90\x00".to_vec();
         program.extend_from_slice(&zip(&[("a.txt", 0)]));
         assert_eq!(by_bytes("invoice.pdf", "", &program).group, Group::Program);
+    }
+
+    #[test]
+    fn macros_are_found_under_either_separator() {
+        for entry in [
+            "word/vbaProject.bin",
+            "word\\vbaProject.bin",
+            "vbaProject.bin",
+        ] {
+            assert_eq!(
+                sorted(listed("letter.docx", &["[Content_Types].xml", entry])),
+                (Group::Risky, Reason::Macros),
+                "{entry}"
+            );
+        }
+        assert_eq!(
+            sorted(listed(
+                "letter.docx",
+                &["[Content_Types].xml", "word\\notvbaProject.bin"]
+            )),
+            (Group::Ordinary, Reason::Ordinary)
+        );
     }
 
     #[test]
