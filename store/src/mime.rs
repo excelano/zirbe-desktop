@@ -34,6 +34,7 @@ pub(crate) enum Body<'a> {
         encrypted: bool,
         notice: bool,
         calendar: Option<&'a [u8]>,
+        trailing: Vec<String>,
     },
 }
 
@@ -64,13 +65,24 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
             encrypted,
             notice,
             calendar,
+            trailing,
         } => {
             let mut raw = mime.unwrap_or(b"Content-Type: text/plain\r\n\r\n").to_vec();
             raw.extend_from_slice(data);
-            let text = parser
+            let first = parser
                 .parse(&raw)
                 .map(|part| content::text_of(&part))
                 .unwrap_or_default();
+            let text = if trailing.is_empty() {
+                first
+            } else {
+                std::iter::once(&first)
+                    .chain(trailing)
+                    .map(|piece| piece.trim_end())
+                    .filter(|piece| !piece.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            };
             let mut facts = content::facts(&headers, &text);
             facts.html = *html;
             facts.encrypted |= *encrypted;
@@ -150,6 +162,64 @@ pub(crate) fn calendar_section(structure: &BodyStructure<'_>) -> Option<Vec<u32>
 
 pub(crate) fn calendar_text(structure: &BodyStructure<'_>, raw: &[u8]) -> Option<Vec<u8>> {
     let (_, common, encoding) = calendar_leaf(structure, Vec::new())?;
+    leaf_text("text/calendar", common, encoding, raw).map(String::into_bytes)
+}
+
+/// The top-level parts of a `multipart/mixed` message whose first part is
+/// plain text that are further plain text written inline, such as the text
+/// Apple Mail sends after an inline picture. A named text part is a file.
+pub(crate) fn trailing_text_sections(structure: &BodyStructure<'_>) -> Vec<u32> {
+    let BodyStructure::Multipart { common, bodies, .. } = structure else {
+        return Vec::new();
+    };
+    if !common.ty.subtype.eq_ignore_ascii_case("mixed")
+        || !bodies.first().is_some_and(inline_plain_text)
+    {
+        return Vec::new();
+    }
+    bodies
+        .iter()
+        .zip(1..)
+        .skip(1)
+        .filter(|(body, _)| inline_plain_text(body))
+        .map(|(_, number)| number)
+        .collect()
+}
+
+fn inline_plain_text(structure: &BodyStructure<'_>) -> bool {
+    let BodyStructure::Text { common, .. } = structure else {
+        return false;
+    };
+    let named = common
+        .disposition
+        .as_ref()
+        .is_some_and(|disposition| parameter(&disposition.params, "filename").is_some())
+        || parameter(&common.ty.params, "name").is_some();
+    mime_of(common) == "text/plain" && !attached(common) && !named
+}
+
+/// A top-level part's text, decoded by its own charset and transfer encoding.
+pub(crate) fn section_text(
+    structure: &BodyStructure<'_>,
+    number: u32,
+    raw: &[u8],
+) -> Option<String> {
+    let BodyStructure::Multipart { bodies, .. } = structure else {
+        return None;
+    };
+    let BodyStructure::Text { common, other, .. } = bodies.get(number.checked_sub(1)? as usize)?
+    else {
+        return None;
+    };
+    leaf_text("text/plain", common, &other.transfer_encoding, raw)
+}
+
+fn leaf_text(
+    mime: &str,
+    common: &BodyContentCommon<'_>,
+    encoding: &ContentEncoding<'_>,
+    raw: &[u8],
+) -> Option<String> {
     let charset = parameter(&common.ty.params, "charset").unwrap_or_else(|| "utf-8".into());
     let encoding = match encoding {
         ContentEncoding::SevenBit => "7bit",
@@ -160,11 +230,11 @@ pub(crate) fn calendar_text(structure: &BodyStructure<'_>, raw: &[u8]) -> Option
         ContentEncoding::Other(other) => other,
     };
     let mut part =
-        format!("Content-Type: text/calendar; charset=\"{charset}\"\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n")
+        format!("Content-Type: {mime}; charset=\"{charset}\"\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n")
             .into_bytes();
     part.extend_from_slice(raw);
     let parsed = MessageParser::default().parse(&part)?;
-    Some(content::part_text(&parsed.part(0)?)?.as_bytes().to_vec())
+    Some(content::part_text(&parsed.part(0)?)?.into_owned())
 }
 
 fn calendar_leaf<'s, 'a>(
@@ -490,6 +560,33 @@ Content-Type: text/html; charset=utf-8\r\n\
         assert_eq!(whole(raw).text, "Hello there");
     }
 
+    const INLINE_PICTURE: &[u8] = b"From: a@example.com\r\n\
+Subject: Garden\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\
+\r\n\
+--m\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+The roses came up.\r\n\
+--m\r\n\
+Content-Type: image/jpeg; name=\"roses.jpg\"\r\n\
+Content-Disposition: inline; filename=\"roses.jpg\"\r\n\
+Content-Transfer-Encoding: base64\r\n\
+\r\n\
+/9j/4AAQ\r\n\
+--m\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\
+\r\n\
+The tulips did not.\r\n\
+--m--\r\n";
+
+    #[test]
+    fn reads_the_text_after_an_inline_picture() {
+        let message = whole(INLINE_PICTURE);
+        assert_eq!(message.text, "The roses came up.\n\nThe tulips did not.");
+        assert_eq!(message.attachments, ["roses.jpg"]);
+    }
+
     #[test]
     fn reads_the_first_part_of_a_large_message() {
         let header = b"From: a@example.com\r\nSubject: Photos\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
@@ -511,6 +608,7 @@ Content-Type: text/html; charset=utf-8\r\n\
                 encrypted: false,
                 notice: false,
                 calendar: None,
+                trailing: Vec::new(),
             },
             arrived: None,
         })
@@ -769,10 +867,90 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
                 encrypted: is_encrypted(structure),
                 notice: is_notice(structure),
                 calendar: None,
+                trailing: Vec::new(),
             },
             arrived: None,
         })
         .expect("a message")
+    }
+
+    fn apple_inline_picture() -> BodyStructure<'static> {
+        multipart(
+            "MIXED",
+            &[],
+            vec![
+                body_text(),
+                leaf(
+                    "IMAGE",
+                    "JPEG",
+                    &[("name", "roses.jpg")],
+                    Some("inline"),
+                    None,
+                    ContentEncoding::Base64,
+                    3_000_000,
+                ),
+                leaf(
+                    "TEXT",
+                    "PLAIN",
+                    &[("charset", "iso-8859-1")],
+                    None,
+                    None,
+                    ContentEncoding::QuotedPrintable,
+                    20,
+                ),
+                leaf(
+                    "TEXT",
+                    "PLAIN",
+                    &[("name", "notes.txt")],
+                    Some("inline"),
+                    None,
+                    ContentEncoding::SevenBit,
+                    20,
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn finds_the_text_parts_after_an_inline_picture() {
+        assert_eq!(trailing_text_sections(&apple_inline_picture()), [3]);
+        assert!(trailing_text_sections(&embedded_image(10)).is_empty());
+        assert!(trailing_text_sections(&body_text()).is_empty());
+    }
+
+    #[test]
+    fn decodes_a_trailing_text_part_by_its_own_charset_and_encoding() {
+        assert_eq!(
+            section_text(&apple_inline_picture(), 3, b"The tulips did=20not=E9.").as_deref(),
+            Some("The tulips did not\u{e9}.")
+        );
+    }
+
+    #[test]
+    fn reads_the_text_after_an_inline_picture_in_a_large_message() {
+        let structure = apple_inline_picture();
+        let header = b"From: a@example.com\r\nSubject: Garden\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
+        let message = parse(&Fetched {
+            mailbox: "INBOX",
+            uid: 1,
+            seen: true,
+            header,
+            body: Body::FirstPart {
+                mime: Some(b"Content-Type: text/plain; charset=utf-8\r\n\r\n"),
+                data: b"The roses came up.\r\n",
+                attachments: listed_files(&structure),
+                html: false,
+                parts: parts_of(&structure),
+                encrypted: false,
+                notice: false,
+                calendar: None,
+                trailing: vec!["The tulips did not.\r\n".into()],
+            },
+            arrived: None,
+        })
+        .expect("a message");
+        assert_eq!(message.text, "The roses came up.\n\nThe tulips did not.");
+        assert_eq!(message.attachments, ["roses.jpg", "notes.txt"]);
     }
 
     fn embedded_image(octets: u32) -> BodyStructure<'static> {
@@ -1431,6 +1609,7 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
                 encrypted: false,
                 notice: false,
                 calendar: Some(ICS.as_bytes()),
+                trailing: Vec::new(),
             },
             arrived: None,
         })

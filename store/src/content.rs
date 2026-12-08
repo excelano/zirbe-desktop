@@ -41,14 +41,20 @@ pub(crate) fn part_text<'m>(part: &MessagePart<'m>) -> Option<Cow<'m, str>> {
     Some(String::from_utf8(bytes.into_owned()).map_or(text, Cow::Owned))
 }
 
-/// The first part of the text body as text, as `Message::body_text` gives it.
+/// Every text part of the text body as text, in order, so text written after
+/// an inline picture is kept.
 pub(crate) fn body_text(message: &mail_parser::Message<'_>) -> Option<String> {
-    let part = message.text_body().next()?;
-    match part.kind() {
-        PartKind::Text => part_text(&part).map(Cow::into_owned),
-        PartKind::Html => part_text(&part).map(|html| html_to_text(&html)),
-        _ => None,
-    }
+    let pieces: Vec<String> = message
+        .text_body()
+        .filter_map(|part| match part.kind() {
+            PartKind::Text => part_text(&part).map(Cow::into_owned),
+            PartKind::Html => part_text(&part).map(|html| html_to_text(&html)),
+            _ => None,
+        })
+        .map(|piece| piece.trim_end().to_string())
+        .filter(|piece| !piece.trim().is_empty())
+        .collect();
+    (!pieces.is_empty()).then(|| pieces.join("\n\n"))
 }
 
 /// The first part of the HTML body as HTML, as `Message::body_html` gives it.

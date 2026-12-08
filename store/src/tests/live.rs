@@ -542,3 +542,58 @@ fn live_the_servers_size_limit_is_read() {
     assert!(limit.is_some_and(|limit| limit > 1_000_000), "{limit:?}");
     eprintln!("the test server accepts {limit:?} bytes");
 }
+
+#[test]
+#[ignore = "needs the live test account"]
+fn live_a_large_message_keeps_the_text_after_its_inline_picture() {
+    let live = Live::new();
+    let picture = "QUJD".repeat(19).repeat(30_000);
+    let mail = format!(
+        "From: Live Test <tester@example.org>\r\nTo: {}\r\nSubject: {} garden\r\n\
+         Date: Mon, 16 Nov 2026 10:00:00 +0000\r\nMessage-ID: <{}-garden@example.org>\r\n\
+         Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+         --m\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nThe roses came up.\r\n\
+         --m\r\nContent-Type: image/jpeg; name=\"roses.jpg\"\r\n\
+         Content-Disposition: inline; filename=\"roses.jpg\"\r\n\
+         Content-Transfer-Encoding: base64\r\n\r\n{}\r\n\
+         --m\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\
+         Content-Transfer-Encoding: quoted-printable\r\n\r\nThe tulips did not=E9.\r\n--m--\r\n",
+        live.harness.account.address,
+        live.tag,
+        live.tag,
+        picture
+            .as_bytes()
+            .chunks(76)
+            .map(|line| std::str::from_utf8(line).expect("ascii"))
+            .collect::<Vec<_>>()
+            .join("\r\n"),
+    );
+    assert!(mail.len() > 2 * 1024 * 1024);
+    let tag = live.tag.clone();
+    let text = live.on_server(async |connection, host| {
+        connection
+            .append_with(host, INBOX, mail.as_bytes(), "()")
+            .await
+            .expect("a seeded message");
+        let mut mailbox = Mailbox {
+            name: INBOX.to_string(),
+            ..Mailbox::default()
+        };
+        connection
+            .sync(host, &mut mailbox)
+            .await
+            .expect("the inbox read");
+        mailbox
+            .messages
+            .into_values()
+            .find(|message| message.subject.contains(&tag))
+            .map(|message| (message.text, message.partial))
+    });
+    assert_eq!(
+        text,
+        Some((
+            "The roses came up.\n\nThe tulips did not\u{e9}.".to_string(),
+            true
+        ))
+    );
+}

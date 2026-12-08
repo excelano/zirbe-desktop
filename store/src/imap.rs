@@ -157,6 +157,16 @@ impl Connection {
                 calendars.insert(uid, text);
             }
         }
+        let mut trailing: HashMap<u32, Vec<String>> = HashMap::new();
+        for fetch in fetched.iter().filter(|fetch| fetch.body().is_none()) {
+            let (Some(uid), Some(structure)) = (fetch.uid, fetch.bodystructure()) else {
+                continue;
+            };
+            let sections = mime::trailing_text_sections(structure);
+            if !sections.is_empty() {
+                trailing.insert(uid, self.texts_of(uid, &sections, structure).await);
+            }
+        }
         let mime_path = SectionPath::Part(vec![1], Some(MessageSection::Mime));
         let part_path = SectionPath::Part(vec![1], None);
         let name = mailbox.name.clone();
@@ -193,6 +203,7 @@ impl Connection {
                             encrypted: fetch.bodystructure().is_some_and(mime::is_encrypted),
                             notice: fetch.bodystructure().is_some_and(mime::is_notice),
                             calendar: calendars.get(&uid).map(Vec::as_slice),
+                            trailing: trailing.remove(&uid).unwrap_or_default(),
                         },
                         arrived,
                     })
@@ -229,6 +240,38 @@ impl Connection {
             .iter()
             .find_map(|fetch| fetch.section(&SectionPath::Part(section.to_vec(), None)))?;
         mime::calendar_text(structure, raw)
+    }
+
+    async fn texts_of(
+        &mut self,
+        uid: u32,
+        sections: &[u32],
+        structure: &BodyStructure<'_>,
+    ) -> Vec<String> {
+        let query = sections
+            .iter()
+            .map(|number| format!("BODY.PEEK[{number}]"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let Ok(stream) = self
+            .session
+            .uid_fetch(uid.to_string(), format!("(UID {query})"))
+            .await
+        else {
+            return Vec::new();
+        };
+        let Ok(fetched) = stream.try_collect::<Vec<Fetch>>().await else {
+            return Vec::new();
+        };
+        sections
+            .iter()
+            .filter_map(|&number| {
+                let raw = fetched
+                    .iter()
+                    .find_map(|fetch| fetch.section(&SectionPath::Part(vec![number], None)))?;
+                mime::section_text(structure, number, raw)
+            })
+            .collect()
     }
 
     async fn store(&mut self, host: &str, set: &str, query: &str) -> Result<(), String> {
