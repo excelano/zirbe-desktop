@@ -73,16 +73,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
                 .parse(&raw)
                 .map(|part| content::text_of(&part))
                 .unwrap_or_default();
-            let text = if trailing.is_empty() {
-                first
-            } else {
-                std::iter::once(&first)
-                    .chain(trailing)
-                    .map(|piece| piece.trim_end())
-                    .filter(|piece| !piece.trim().is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            };
+            let text = content::joined(std::iter::once(&first).chain(trailing));
             let mut facts = content::facts(&headers, &text);
             facts.html = *html;
             facts.encrypted |= *encrypted;
@@ -181,7 +172,7 @@ pub(crate) fn trailing_text_sections(structure: &BodyStructure<'_>) -> Vec<u32> 
         .iter()
         .zip(1..)
         .skip(1)
-        .filter(|(body, _)| inline_plain_text(body))
+        .filter(|(body, _)| inline_plain_text(body) && octets(body) <= TRAILING_TEXT_UP_TO)
         .map(|(_, number)| number)
         .collect()
 }
@@ -197,6 +188,16 @@ fn inline_plain_text(structure: &BodyStructure<'_>) -> bool {
         || parameter(&common.ty.params, "name").is_some();
     mime_of(common) == "text/plain" && !attached(common) && !named
 }
+
+fn octets(structure: &BodyStructure<'_>) -> u32 {
+    match structure {
+        BodyStructure::Text { other, .. } | BodyStructure::Basic { other, .. } => other.octets,
+        _ => u32::MAX,
+    }
+}
+
+/// The largest later text part a large message's bubble reads.
+const TRAILING_TEXT_UP_TO: u32 = 256 * 1024;
 
 /// A top-level part's text, decoded by its own charset and transfer encoding.
 pub(crate) fn section_text(
@@ -588,6 +589,26 @@ The tulips did not.\r\n\
     }
 
     #[test]
+    fn leaves_a_list_footer_after_an_alternative_body_out() {
+        let raw = b"From: list@example.com\r\nSubject: Digest\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: multipart/alternative; boundary=\"a\"\r\n\r\n\
+--a\r\nContent-Type: text/plain\r\n\r\nToday's posts.\r\n\
+--a\r\nContent-Type: text/html\r\n\r\n<p>Today's posts.</p>\r\n--a--\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nTo leave this list, write to leave@example.com.\r\n--m--\r\n";
+        assert_eq!(whole(raw).text, "Today's posts.");
+    }
+
+    #[test]
+    fn reads_plain_text_then_html_in_a_mixed_message_once() {
+        let raw = b"From: a@example.com\r\nSubject: Hi\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nHello there.\r\n\
+--m\r\nContent-Type: text/html\r\n\r\n<p>Hello there.</p>\r\n--m--\r\n";
+        assert_eq!(whole(raw).text, "Hello there.");
+    }
+
+    #[test]
     fn reads_the_first_part_of_a_large_message() {
         let header = b"From: a@example.com\r\nSubject: Photos\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
         let message = parse(&Fetched {
@@ -914,6 +935,13 @@ Content-Transfer-Encoding: base64\r\nContent-ID: <photo@example.com>\r\n\r\n{pho
     #[test]
     fn finds_the_text_parts_after_an_inline_picture() {
         assert_eq!(trailing_text_sections(&apple_inline_picture()), [3]);
+        let mut oversized = apple_inline_picture();
+        if let BodyStructure::Multipart { bodies, .. } = &mut oversized
+            && let BodyStructure::Text { other, .. } = &mut bodies[2]
+        {
+            other.octets = TRAILING_TEXT_UP_TO + 1;
+        }
+        assert!(trailing_text_sections(&oversized).is_empty());
         assert!(trailing_text_sections(&embedded_image(10)).is_empty());
         assert!(trailing_text_sections(&body_text()).is_empty());
     }

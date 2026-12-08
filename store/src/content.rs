@@ -41,20 +41,52 @@ pub(crate) fn part_text<'m>(part: &MessagePart<'m>) -> Option<Cow<'m, str>> {
     Some(String::from_utf8(bytes.into_owned()).map_or(text, Cow::Owned))
 }
 
-/// Every text part of the text body as text, in order, so text written after
-/// an inline picture is kept.
+/// The first part of the text body as text, as `Message::body_text` gives it,
+/// then the text written after an inline picture: the later unnamed, inline
+/// plain text parts of a `multipart/mixed` message whose first part is one.
 pub(crate) fn body_text(message: &mail_parser::Message<'_>) -> Option<String> {
-    let pieces: Vec<String> = message
-        .text_body()
-        .filter_map(|part| match part.kind() {
-            PartKind::Text => part_text(&part).map(Cow::into_owned),
-            PartKind::Html => part_text(&part).map(|html| html_to_text(&html)),
-            _ => None,
-        })
-        .map(|piece| piece.trim_end().to_string())
+    let part = message.text_body().next()?;
+    let first = match part.kind() {
+        PartKind::Text => part_text(&part).map(Cow::into_owned),
+        PartKind::Html => part_text(&part).map(|html| html_to_text(&html)),
+        _ => None,
+    }?;
+    Some(joined(
+        std::iter::once(first).chain(trailing_texts(message)),
+    ))
+}
+
+fn trailing_texts(message: &mail_parser::Message<'_>) -> Vec<String> {
+    let root = message.root_part();
+    let mut children = root.children();
+    if !root.is_content_type("multipart", "mixed")
+        || !children.next().is_some_and(|part| inline_plain_text(&part))
+    {
+        return Vec::new();
+    }
+    children
+        .filter(inline_plain_text)
+        .filter_map(|part| part_text(&part).map(Cow::into_owned))
+        .collect()
+}
+
+fn inline_plain_text(part: &MessagePart<'_>) -> bool {
+    part.is_content_type("text", "plain")
+        && part.attachment_name().is_none()
+        && !part
+            .content_disposition()
+            .is_some_and(|disposition| disposition.ctype().eq_ignore_ascii_case("attachment"))
+}
+
+/// Pieces of body text in order, each trimmed at its end, blank ones left
+/// out, a blank line between them.
+pub(crate) fn joined(pieces: impl IntoIterator<Item = impl AsRef<str>>) -> String {
+    pieces
+        .into_iter()
+        .map(|piece| piece.as_ref().trim_end().to_string())
         .filter(|piece| !piece.trim().is_empty())
-        .collect();
-    (!pieces.is_empty()).then(|| pieces.join("\n\n"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// The first part of the HTML body as HTML, as `Message::body_html` gives it.
