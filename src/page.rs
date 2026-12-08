@@ -88,7 +88,8 @@ const MARKS_CSS: &str = "\
   font-feature-settings: normal !important; font-variant: normal !important;
   direction: ltr !important; unicode-bidi: isolate !important;
   writing-mode: horizontal-tb !important; white-space: normal !important;
-  font-size-adjust: none !important;
+  font-size-adjust: none !important; border: 0 !important; outline: none !important;
+  contain: none !important; content-visibility: visible !important;
 }
 [data-zirbe-holder] {
   display: inline !important; visibility: visible !important; opacity: 1 !important;
@@ -96,7 +97,15 @@ const MARKS_CSS: &str = "\
   transform: none !important; translate: none !important; scale: none !important;
   rotate: none !important; clip-path: none !important; filter: none !important;
   mask: none !important; text-decoration: none !important; mix-blend-mode: normal !important;
-  line-height: normal !important; font-size: max(15px, 1em) !important;
+  line-height: normal !important; font-size: max(15px, 1em) !important; float: none !important;
+  margin: 0 !important; padding: 0 !important; border: 0 !important; outline: none !important;
+  contain: none !important; content-visibility: visible !important; width: auto !important;
+  height: auto !important; max-width: none !important; max-height: none !important;
+  min-width: 0 !important; min-height: 0 !important;
+}
+[data-zirbe=host], [data-zirbe=address], [data-zirbe-holder] {
+  flex: none !important; order: 0 !important; grid-area: auto !important;
+  z-index: auto !important; columns: auto !important; column-rule: none !important;
 }
 [data-zirbe=lock] {
   position: absolute !important; display: block !important; box-sizing: border-box !important;
@@ -2071,6 +2080,38 @@ mod tests {
             extent >= baseline * 9 / 10 && extent <= baseline * 11 / 10,
             "{what}: {extent} wide against {baseline}"
         );
+    }
+
+    #[test]
+    fn a_flex_or_grid_container_cannot_hide_the_address_or_host() {
+        let addresses = Marks {
+            as_addresses: true,
+            ..Marks::default()
+        };
+        let cases = [
+            ("p{display:flex;background:#fff}", "z-index:-1"),
+            ("p{display:grid;background:#fff}", "z-index:-1"),
+            ("p{display:flex}", "flex:0 0 0;min-width:0;contain:paint"),
+            ("p{display:grid;grid-template-columns:0}", "contain:paint"),
+            (
+                "p{display:grid;grid-template-columns:repeat(1000,1px)}",
+                "grid-column:999",
+            ),
+            (
+                "p{display:flex}p::before{content:'';flex:0 0 2000px;order:1}",
+                "order:2",
+            ),
+            ("p{display:flex}", "margin-left:-3000px"),
+        ];
+        for (marks, target) in [(addresses, "a"), (Marks::default(), "a + span")] {
+            for (parent, item) in cases {
+                let (_, placed) = drawn_with(&link_page("", parent), marks.clone());
+                let baseline = red_pixels(&placed);
+                assert!(baseline > 100, "{parent}: {baseline}");
+                let sheet = format!("{parent} {target}{{{item}}}");
+                assert_red_kept(&link_page("", &sheet), &marks, baseline, &sheet);
+            }
+        }
     }
 
     #[test]
