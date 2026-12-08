@@ -242,6 +242,10 @@ impl Connection {
         mime::calendar_text(structure, raw)
     }
 
+    /// The later text parts of one message. A connection that fails fails the
+    /// sync, which fetches the message again; a server that answers without a
+    /// part, or refuses it, leaves that message with its first part, so one
+    /// damaged message never stops its folder from syncing.
     async fn texts_of(
         &mut self,
         host: &str,
@@ -254,23 +258,30 @@ impl Connection {
             .map(|number| format!("BODY.PEEK[{number}]"))
             .collect::<Vec<_>>()
             .join(" ");
-        let fetched: Vec<Fetch> = self
+        let answered = match self
             .session
             .uid_fetch(uid.to_string(), format!("(UID {query})"))
             .await
-            .map_err(failed(host))?
-            .try_collect()
-            .await
-            .map_err(failed(host))?;
-        let mut texts = Vec::new();
-        for &number in sections {
-            let raw = fetched
-                .iter()
-                .find_map(|fetch| fetch.section(&SectionPath::Part(vec![number], None)))
-                .ok_or_else(|| format!("{host}: part {number} of message {uid} did not arrive"))?;
-            texts.extend(mime::section_text(structure, number, raw));
-        }
-        Ok(texts)
+        {
+            Ok(stream) => stream.try_collect::<Vec<Fetch>>().await,
+            Err(error) => Err(error),
+        };
+        let fetched = match answered {
+            Ok(fetched) => fetched,
+            Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(failed(host)(error)),
+        };
+        Ok(sections
+            .iter()
+            .filter_map(|&number| {
+                let raw = fetched
+                    .iter()
+                    .find_map(|fetch| fetch.section(&SectionPath::Part(vec![number], None)))?;
+                mime::section_text(structure, number, raw)
+            })
+            .collect())
     }
 
     async fn store(&mut self, host: &str, set: &str, query: &str) -> Result<(), String> {
