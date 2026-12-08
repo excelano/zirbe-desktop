@@ -8,6 +8,7 @@ const LONGEST_NAME: usize = 1_024;
 const END_RECORD: usize = 22;
 const END_SEARCH: usize = END_RECORD + u16::MAX as usize;
 const DIRECTORY_RECORD: usize = 46;
+const COMPOUND_FILE: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 const ENCRYPTED: usize = 1;
 const UTF8_NAME: usize = 1 << 11;
 
@@ -20,7 +21,19 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("cpl", Reason::WindowsProgram),
     ("diagcab", Reason::WindowsProgram),
     ("exe", Reason::WindowsProgram),
+    ("fxp", Reason::WindowsProgram),
     ("gadget", Reason::WindowsProgram),
+    ("mad", Reason::WindowsProgram),
+    ("maf", Reason::WindowsProgram),
+    ("mag", Reason::WindowsProgram),
+    ("mam", Reason::WindowsProgram),
+    ("maq", Reason::WindowsProgram),
+    ("mar", Reason::WindowsProgram),
+    ("mas", Reason::WindowsProgram),
+    ("mat", Reason::WindowsProgram),
+    ("mau", Reason::WindowsProgram),
+    ("mav", Reason::WindowsProgram),
+    ("maw", Reason::WindowsProgram),
     ("mda", Reason::WindowsProgram),
     ("mdb", Reason::WindowsProgram),
     ("mde", Reason::WindowsProgram),
@@ -29,6 +42,7 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("mdz", Reason::WindowsProgram),
     ("msc", Reason::WindowsProgram),
     ("pif", Reason::WindowsProgram),
+    ("prg", Reason::WindowsProgram),
     ("scr", Reason::WindowsProgram),
     ("xbap", Reason::WindowsProgram),
     ("xll", Reason::WindowsProgram),
@@ -40,17 +54,24 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("bas", Reason::Script),
     ("bash", Reason::Script),
     ("bat", Reason::Script),
+    ("cdxml", Reason::Script),
     ("chm", Reason::Script),
+    ("class", Reason::Script),
     ("cmd", Reason::Script),
+    ("cnt", Reason::Script),
     ("command", Reason::Script),
     ("csh", Reason::Script),
     ("fish", Reason::Script),
     ("hlp", Reason::Script),
+    ("hpj", Reason::Script),
     ("hta", Reason::Script),
+    ("htc", Reason::Script),
+    ("its", Reason::Script),
     ("jar", Reason::Script),
     ("js", Reason::Script),
     ("jse", Reason::Script),
     ("ksh", Reason::Script),
+    ("mcf", Reason::Script),
     ("msh", Reason::Script),
     ("msh1", Reason::Script),
     ("msh1xml", Reason::Script),
@@ -65,6 +86,7 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("psc1", Reason::Script),
     ("psc2", Reason::Script),
     ("psd1", Reason::Script),
+    ("psdm1", Reason::Script),
     ("psm1", Reason::Script),
     ("py", Reason::Script),
     ("pyc", Reason::Script),
@@ -93,6 +115,9 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("wsf", Reason::Script),
     ("wsh", Reason::Script),
     ("zsh", Reason::Script),
+    ("appcontent-ms", Reason::Shortcut),
+    ("asx", Reason::Shortcut),
+    ("grp", Reason::Shortcut),
     ("library-ms", Reason::Shortcut),
     ("lnk", Reason::Shortcut),
     ("scf", Reason::Shortcut),
@@ -100,6 +125,7 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("settingcontent-ms", Reason::Shortcut),
     ("url", Reason::Shortcut),
     ("website", Reason::Shortcut),
+    ("xnk", Reason::Shortcut),
     ("desktop", Reason::Launcher),
     ("jnlp", Reason::Launcher),
     ("terminal", Reason::Launcher),
@@ -119,6 +145,7 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("msp", Reason::Installer),
     ("mst", Reason::Installer),
     ("msu", Reason::Installer),
+    ("osd", Reason::Installer),
     ("pkg", Reason::Installer),
     ("printerexport", Reason::Installer),
     ("rpm", Reason::Installer),
@@ -134,8 +161,11 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("ins", Reason::Profile),
     ("isp", Reason::Profile),
     ("mobileconfig", Reason::Profile),
+    ("prf", Reason::Profile),
+    ("pssc", Reason::Profile),
     ("reg", Reason::Profile),
     ("theme", Reason::Profile),
+    ("udl", Reason::Profile),
 ];
 
 pub const WEB_EXTENSIONS: &[&str] = &["htm", "html", "mht", "mhtml", "shtml", "svg", "xhtml"];
@@ -144,6 +174,8 @@ pub const MACRO_EXTENSIONS: &[&str] = &[
     "doc", "docm", "dot", "dotm", "fodg", "fodp", "fods", "fodt", "pot", "potm", "ppam", "pps",
     "ppsm", "ppt", "pptm", "sldm", "xla", "xlam", "xls", "xlsb", "xlsm", "xlt", "xltm",
 ];
+
+pub const COMMAND_EXTENSIONS: &[&str] = &["iqy", "one", "slk"];
 
 pub const ARCHIVE_EXTENSIONS: &[&str] = &[
     "7z", "ace", "arj", "bz2", "cab", "gz", "lz", "lzh", "rar", "slpc", "tar", "tbz2", "tgz",
@@ -235,6 +267,7 @@ const SIGNATURES: &[(&[u8], Reason)] = &[
     (b"\xCE\xFA\xED\xFE", Reason::MacProgram),
     (b"\xCF\xFA\xED\xFE", Reason::MacProgram),
     (b"\xCA\xFE\xBA\xBE", Reason::MacProgram),
+    (b"\xCA\xFE\xBA\xBF", Reason::MacProgram),
     (b"#!", Reason::Script),
     (b"\x4C\x00\x00\x00\x01\x14\x02\x00", Reason::Shortcut),
 ];
@@ -260,6 +293,7 @@ pub enum Reason {
     Profile,
     WebPage,
     Macros,
+    Commands,
     Archive,
     Email,
     Unlisted,
@@ -273,7 +307,7 @@ impl Reason {
             Reason::WindowsProgram => "This is a Windows program.",
             Reason::LinuxProgram => "This is a Linux program.",
             Reason::MacProgram => "This is a Mac or iPhone app.",
-            Reason::Script => "This is a script, which runs as a program.",
+            Reason::Script => "This is a script or other program that runs on its own.",
             Reason::Shortcut => "This is a shortcut that can start a program.",
             Reason::Launcher => "This is a launcher that can start a program.",
             Reason::Installer => "This is an installer that adds programs to a device.",
@@ -281,6 +315,7 @@ impl Reason {
             Reason::Profile => "This file can change a device's settings.",
             Reason::WebPage => "This is a web page.",
             Reason::Macros => "This document can run macros.",
+            Reason::Commands => "This document can run commands or open other files.",
             Reason::Archive => "Zirbe can't check what's inside this archive.",
             Reason::Email => "Zirbe can't check what's inside this attached email.",
             Reason::Unlisted => "Zirbe can't read the list of files in this archive.",
@@ -293,6 +328,7 @@ impl Reason {
         match self {
             Reason::WebPage => Group::WebPage,
             Reason::Macros
+            | Reason::Commands
             | Reason::Archive
             | Reason::Email
             | Reason::Unlisted
@@ -345,6 +381,7 @@ pub fn by_name(name: &str, mime: &str) -> Verdict {
             &[
                 (WEB_EXTENSIONS, Reason::WebPage),
                 (MACRO_EXTENSIONS, Reason::Macros),
+                (COMMAND_EXTENSIONS, Reason::Commands),
                 (ARCHIVE_EXTENSIONS, Reason::Archive),
                 (EMAIL_EXTENSIONS, Reason::Email),
             ],
@@ -383,16 +420,33 @@ fn looked_up(key: &str, programs: &[(&str, Reason)], others: &[(&[&str], Reason)
 }
 
 pub fn by_bytes(name: &str, mime: &str, bytes: &[u8]) -> Verdict {
-    let found = if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
-        by_listing(bytes)
-    } else {
-        signature(bytes).into()
-    };
     let named = by_name(name, mime);
-    if found.group >= named.group {
+    let found = contents(bytes);
+    let verdict = if found.group >= named.group {
         found
     } else {
         named
+    };
+    if bytes.starts_with(COMPOUND_FILE) {
+        verdict.raised(Reason::Macros.into())
+    } else {
+        verdict
+    }
+}
+
+fn contents(bytes: &[u8]) -> Verdict {
+    let signed = Verdict::from(signature(bytes));
+    let zip = bytes.starts_with(b"PK\x03\x04")
+        || bytes.starts_with(b"PK\x05\x06")
+        || end_record(bytes).is_ok();
+    if !zip {
+        return signed;
+    }
+    let listed = by_listing(bytes);
+    if listed.group >= signed.group {
+        listed
+    } else {
+        signed
     }
 }
 
@@ -457,10 +511,7 @@ fn by_listing(bytes: &[u8]) -> Verdict {
         } else {
             Reason::Ordinary
         }
-    } else if entries
-        .first()
-        .is_some_and(|entry| entry.name == "mimetype")
-    {
+    } else if named("mimetype") {
         if under("Basic/") || under("Scripts/") {
             Reason::Macros
         } else {
@@ -571,9 +622,13 @@ fn number(bytes: &[u8], at: usize, width: usize) -> Result<usize, Unlisted> {
 }
 
 pub fn real_extension(name: &str) -> Option<String> {
-    disk_name(name)
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_lowercase())
+    disk_name(name).rsplit_once('.').map(|(_, extension)| {
+        extension
+            .chars()
+            .flat_map(char::to_uppercase)
+            .flat_map(char::to_lowercase)
+            .collect()
+    })
 }
 
 pub fn disk_name(name: &str) -> String {
@@ -607,9 +662,12 @@ pub fn misleading(name: &str) -> bool {
     if clean != name {
         return true;
     }
-    let Some((stem, _)) = clean.rsplit_once('.') else {
+    let Some((stem, extension)) = clean.rsplit_once('.') else {
         return false;
     };
+    if !extension.is_ascii() {
+        return true;
+    }
     let padded = stem.chars().rev().take_while(|c| c.is_whitespace()).count() >= 2;
     let second_extension = stem.trim_end().rsplit_once('.').is_some_and(|(_, second)| {
         second.chars().all(char::is_alphanumeric) && second.chars().any(char::is_alphabetic)
@@ -622,11 +680,15 @@ pub fn misleading(name: &str) -> bool {
 mod tests {
     use super::*;
 
-    const ENCRYPTED: u16 = 1;
-    const UTF8: u16 = 1 << 11;
+    const ENCRYPTED_FLAG: u16 = 1;
+    const UTF8_FLAG: u16 = 1 << 11;
 
     fn zip(entries: &[(&str, u16)]) -> Vec<u8> {
-        let mut bytes = Vec::new();
+        zip_after(b"", entries)
+    }
+
+    fn zip_after(prefix: &[u8], entries: &[(&str, u16)]) -> Vec<u8> {
+        let mut bytes = prefix.to_vec();
         let mut directory = Vec::new();
         for (name, flags) in entries {
             let offset = bytes.len() as u32;
@@ -683,6 +745,7 @@ mod tests {
                 programs(PROGRAM_EXTENSIONS),
                 WEB_EXTENSIONS.to_vec(),
                 MACRO_EXTENSIONS.to_vec(),
+                COMMAND_EXTENSIONS.to_vec(),
                 ARCHIVE_EXTENSIONS.to_vec(),
                 EMAIL_EXTENSIONS.to_vec(),
             ]
@@ -750,6 +813,52 @@ mod tests {
         assert_eq!(by_name("report.e\u{200B}xe", "").group, Group::Program);
         assert_eq!(real_extension("report.exe. ").as_deref(), Some("exe"));
         assert_eq!(real_extension("README"), None);
+    }
+
+    #[test]
+    fn extensions_fold_as_windows_compares_them() {
+        for name in ["a.\u{17F}cr", "b.p\u{131}f", "invoice.vb\u{17F}"] {
+            assert_eq!(by_name(name, "").group, Group::Program, "{name}");
+        }
+        assert_eq!(real_extension("a.\u{17F}cr").as_deref(), Some("scr"));
+        assert!(misleading("invoice.vb\u{17F}"));
+        assert!(misleading("photo.j\u{E9}pg"));
+    }
+
+    #[test]
+    fn outlook_s_blocked_extensions_are_programs_and_linking_documents_are_risky() {
+        for name in [
+            "a.htc",
+            "a.its",
+            "a.mcf",
+            "a.xnk",
+            "a.udl",
+            "a.cnt",
+            "a.hpj",
+            "a.grp",
+            "a.pssc",
+            "a.psdm1",
+            "a.cdxml",
+            "a.appcontent-ms",
+            "a.asx",
+            "a.mad",
+            "a.maw",
+            "a.prf",
+            "a.osd",
+            "a.fxp",
+            "a.prg",
+            "a.class",
+            "a.jar",
+        ] {
+            assert_eq!(by_name(name, "").group, Group::Program, "{name}");
+        }
+        for name in ["a.one", "a.iqy", "a.slk"] {
+            assert_eq!(
+                sorted(by_name(name, "")),
+                (Group::Risky, Reason::Commands),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -826,7 +935,13 @@ mod tests {
 
     #[test]
     fn first_bytes_raise_the_group() {
-        let cases: [(&[u8], Group, Reason); 10] = [
+        let cases: [(&[u8], Group, Reason); 12] = [
+            (b"\xCA\xFE\xBA\xBF\x00", Group::Program, Reason::MacProgram),
+            (
+                b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1\x00",
+                Group::Risky,
+                Reason::Macros,
+            ),
             (b"MZ\x90\x00\x03", Group::Program, Reason::WindowsProgram),
             (b"\x7FELF\x02\x01", Group::Program, Reason::LinuxProgram),
             (b"\xCF\xFA\xED\xFE\x07", Group::Program, Reason::MacProgram),
@@ -849,6 +964,25 @@ mod tests {
                 "{bytes:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_ole_file_is_a_legacy_office_document_unless_its_name_says_more() {
+        let ole = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1\x00\x00";
+        for name in ["letter.docx", "report.pdf"] {
+            assert_eq!(
+                sorted(by_bytes(name, "", ole)),
+                (Group::Risky, Reason::Macros)
+            );
+        }
+        assert_eq!(
+            sorted(by_bytes("fwd.msg", "", ole)),
+            (Group::Risky, Reason::Email)
+        );
+        assert_eq!(
+            sorted(by_bytes("setup.msi", "", ole)),
+            (Group::Program, Reason::Installer)
+        );
     }
 
     #[test]
@@ -885,7 +1019,7 @@ mod tests {
 
     #[test]
     fn an_encrypted_entry_cannot_be_checked() {
-        let bytes = zip(&[("a.txt", 0), ("b.txt", ENCRYPTED)]);
+        let bytes = zip(&[("a.txt", 0), ("b.txt", ENCRYPTED_FLAG)]);
         assert_eq!(
             sorted(by_bytes("data.bin", "", &bytes)),
             (Group::Risky, Reason::Encrypted)
@@ -894,7 +1028,7 @@ mod tests {
             sorted(by_bytes("photos.zip", "", &bytes)),
             (Group::Risky, Reason::Encrypted)
         );
-        let bytes = zip(&[("setup.exe", ENCRYPTED)]);
+        let bytes = zip(&[("setup.exe", ENCRYPTED_FLAG)]);
         assert_eq!(by_bytes("photos.zip", "", &bytes).group, Group::Program);
     }
 
@@ -921,6 +1055,37 @@ mod tests {
     }
 
     #[test]
+    fn a_zip_with_bytes_in_front_is_judged_by_its_listing() {
+        let docm = [
+            ("[Content_Types].xml", 0),
+            ("word/document.xml", 0),
+            ("word/vbaProject.bin", 0),
+        ];
+        assert_eq!(
+            sorted(by_bytes("letter.docx", "", &zip_after(b"junk", &docm))),
+            (Group::Risky, Reason::Macros)
+        );
+        let odt = [
+            ("mimetype", 0),
+            ("content.xml", 0),
+            ("Basic/Module1.xml", 0),
+        ];
+        assert_eq!(
+            sorted(by_bytes("letter.odt", "", &zip_after(b"junk", &odt))),
+            (Group::Risky, Reason::Macros)
+        );
+        let mut shifted = b"junk".to_vec();
+        shifted.extend_from_slice(&zip(&docm));
+        assert_eq!(
+            sorted(by_bytes("letter.docx", "", &shifted)),
+            (Group::Risky, Reason::Unlisted)
+        );
+        let mut program = b"MZ\x90\x00".to_vec();
+        program.extend_from_slice(&zip(&[("a.txt", 0)]));
+        assert_eq!(by_bytes("invoice.pdf", "", &program).group, Group::Program);
+    }
+
+    #[test]
     fn opendocument_files_are_ordinary_unless_they_hold_macros() {
         let odt = ["mimetype", "content.xml", "Pictures/logo.svg"];
         assert_eq!(
@@ -933,14 +1098,14 @@ mod tests {
             (Group::Risky, Reason::Macros)
         );
         assert_eq!(
-            sorted(listed("letter.odt", &["content.xml", "mimetype"])),
+            sorted(listed("letter.odt", &["content.xml", "styles.xml"])),
             (Group::Risky, Reason::Archive)
         );
     }
 
     #[test]
     fn entry_names_are_read_as_utf8_or_latin1() {
-        let bytes = zip(&[("caf\u{e9}.txt", UTF8)]);
+        let bytes = zip(&[("caf\u{e9}.txt", UTF8_FLAG)]);
         let entries = zip_entries(&bytes).unwrap();
         assert_eq!(entries[0].name, "caf\u{e9}.txt");
         assert!(!entries[0].encrypted);
@@ -998,6 +1163,15 @@ mod tests {
         let mut padded = vec![0u8; 200_000];
         padded[..4].copy_from_slice(b"PK\x03\x04");
         unlisted(&padded);
+    }
+
+    #[test]
+    fn a_name_over_the_limit_is_unlisted() {
+        let name = format!("{}.txt", "a".repeat(1_021));
+        assert_eq!(name.len(), 1_025);
+        unlisted(&zip(&[(&name, 0)]));
+        let name = format!("{}.txt", "a".repeat(1_020));
+        assert!(zip_entries(&zip(&[(&name, 0)])).is_ok());
     }
 
     #[test]

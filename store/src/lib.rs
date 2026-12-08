@@ -200,8 +200,8 @@ pub use zone::Moment;
 #[doc(hidden)]
 pub mod parity {
     pub use crate::attachments::{
-        ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, EMAIL_EXTENSIONS, EMAIL_TYPES, MACRO_EXTENSIONS,
-        PROGRAM_EXTENSIONS, PROGRAM_TYPES, WEB_EXTENSIONS, WEB_TYPES,
+        ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, COMMAND_EXTENSIONS, EMAIL_EXTENSIONS, EMAIL_TYPES,
+        MACRO_EXTENSIONS, PROGRAM_EXTENSIONS, PROGRAM_TYPES, WEB_EXTENSIONS, WEB_TYPES,
     };
     pub use crate::broad::FREE_MAIL;
     pub use crate::host::{host_of, is_public_suffix};
