@@ -96,6 +96,26 @@ fn file_name(name: &str) -> String {
     }
 }
 
+fn written_name(name: &str) -> String {
+    let named = file_name(&zirbe_store::disk_name(name));
+    let clean = named.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem = clean.split('.').next().unwrap_or_default().trim_end();
+    let device = stem.to_ascii_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|prefix| {
+        device.strip_prefix(prefix).is_some_and(|number| {
+            matches!(
+                number,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    if numbered || matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        format!("_{clean}")
+    } else {
+        clean.to_string()
+    }
+}
+
 /// Writes a file to Zirbe's private folder and opens it in its default app,
 /// on a thread of its own, since asking for the launch can take most of a
 /// second.
@@ -108,7 +128,7 @@ pub fn open(name: String, bytes: Vec<u8>) -> Reply {
 }
 
 fn write_and_open(name: &str, bytes: &[u8]) -> Result<(), String> {
-    let path = private("attachments")?.join(file_name(name));
+    let path = private("attachments")?.join(written_name(name));
     fs::write(&path, bytes)
         .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
     #[cfg(target_os = "linux")]
@@ -122,7 +142,7 @@ pub fn save(name: String, bytes: Vec<u8>) -> Reply {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {
         let chosen = rfd::FileDialog::new()
-            .set_file_name(file_name(&name))
+            .set_file_name(written_name(&name))
             .save_file();
         let result = match chosen {
             None => Ok(()),
@@ -183,13 +203,39 @@ pub fn size(files: &[Outgoing]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_name, read_dropped, sweep};
+    use super::{file_name, read_dropped, sweep, written_name};
 
     #[test]
     fn keeps_a_name_inside_its_folder() {
         assert_eq!(file_name("../../.bashrc"), "_.._.bashrc");
         assert_eq!(file_name("..."), "attachment");
         assert_eq!(file_name("Grüße.pdf"), "Grüße.pdf");
+    }
+
+    #[test]
+    fn a_written_name_shows_its_real_extension() {
+        assert_eq!(written_name("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
+        assert_eq!(written_name("report.pdf.exe. . "), "report.pdf.exe");
+        assert_eq!(written_name("../setup.exe"), "_setup.exe");
+    }
+
+    #[test]
+    fn a_written_name_is_never_empty() {
+        assert_eq!(written_name("..."), "attachment");
+        assert_eq!(written_name("\u{202E}"), "attachment");
+        assert_eq!(written_name(" . "), "attachment");
+        assert_eq!(written_name("notes.\t\u{202E}"), "notes");
+    }
+
+    #[test]
+    fn a_written_name_is_never_a_windows_device() {
+        assert_eq!(written_name("CON"), "_CON");
+        assert_eq!(written_name("nul.txt"), "_nul.txt");
+        assert_eq!(written_name("com1.tar.gz"), "_com1.tar.gz");
+        assert_eq!(written_name("LPT\u{b9}.pdf"), "_LPT\u{b9}.pdf");
+        assert_eq!(written_name("Aux .doc"), "_Aux .doc");
+        assert_eq!(written_name("console.txt"), "console.txt");
+        assert_eq!(written_name("com10.txt"), "com10.txt");
     }
 
     #[test]

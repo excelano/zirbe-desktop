@@ -12,13 +12,14 @@ use eframe::egui::{
     TextFormat, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use zirbe_store::{
-    Account, CardState, Conversation, Message, Method, Moment, Person, Warning, address_domain,
-    shown_address, shown_host,
+    Account, CardState, Conversation, Group, Message, Method, Moment, Person, Verdict, Warning,
+    address_domain, by_name, shown_address, shown_host, shown_name,
 };
 
 use crate::audio::{self, Sound};
 use crate::contacts::Faces;
 use crate::dates;
+use crate::file_panel;
 use crate::list;
 use crate::media::{is_audio, is_video};
 use crate::page::Marks;
@@ -107,6 +108,7 @@ pub struct View<'a> {
     pub hearing: Option<&'a str>,
     pub web: Option<&'a RefCell<WebBubble>>,
     pub trust: &'a Trust,
+    pub raised: &'a Raised,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -125,6 +127,7 @@ struct Style<'a> {
     sound: Option<&'a Sound<'a>>,
     clock: Clock,
     hearing: Option<&'a str>,
+    raised: &'a Raised,
 }
 
 fn reactions_of(
@@ -188,6 +191,7 @@ pub fn show(
         sound: view.sound.as_ref(),
         clock: view.clock,
         hearing: view.hearing,
+        raised: view.raised,
     };
     let reactions = reactions_of(conversation, view.pending, &me.address);
     let mut action = None;
@@ -607,17 +611,63 @@ fn content(
     job
 }
 
-pub fn attachment_button(name: &str, color: Color32) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(format!("📎 {name}")).size(13.0).color(color))
-        .fill(color.gamma_multiply(0.12))
-        .corner_radius(10.0)
-        .truncate()
+pub type Raised = HashMap<(String, u32, usize), Verdict>;
+
+pub fn raised_key(message: &Message, index: usize) -> (String, u32, usize) {
+    (message.mailbox.clone(), message.uid, index)
 }
 
-pub fn attachment_choice(chip: &egui::Response, index: usize) -> Option<Choice> {
-    let chip = chip
-        .clone()
-        .on_hover_text("Click to open, right-click to save");
+pub fn verdict(raised: &Raised, message: &Message, index: usize) -> Verdict {
+    raised
+        .get(&raised_key(message, index))
+        .cloned()
+        .unwrap_or_else(|| {
+            let name = message.attachments.get(index).map_or("", String::as_str);
+            by_name(name, message.attachment_type(index))
+        })
+}
+
+pub fn chip_label(name: &str, verdict: &Verdict) -> String {
+    let mark = match verdict.group {
+        Group::Program => "⛔",
+        Group::Risky => "⚠",
+        Group::WebPage | Group::Ordinary => "📎",
+    };
+    format!("{mark} {}", shown_name(name))
+}
+
+pub fn chip_color(verdict: &Verdict, color: Color32, palette: &Palette) -> Color32 {
+    match verdict.group {
+        Group::Program => palette.failure,
+        Group::Risky => palette.warning,
+        Group::WebPage | Group::Ordinary => color,
+    }
+}
+
+pub fn attachment_button(
+    name: &str,
+    verdict: &Verdict,
+    color: Color32,
+    palette: &Palette,
+) -> egui::Button<'static> {
+    let color = chip_color(verdict, color, palette);
+    egui::Button::new(
+        RichText::new(chip_label(name, verdict))
+            .size(13.0)
+            .color(color),
+    )
+    .fill(color.gamma_multiply(0.12))
+    .corner_radius(10.0)
+    .truncate()
+}
+
+pub fn attachment_choice(chip: &egui::Response, index: usize, verdict: &Verdict) -> Option<Choice> {
+    let hint = match verdict.group {
+        Group::Program => format!("{} {}", verdict.text(), file_panel::PROGRAMS),
+        Group::Risky => format!("{} Click to open, right-click to save", verdict.text()),
+        Group::WebPage | Group::Ordinary => "Click to open, right-click to save".into(),
+    };
+    let chip = chip.clone().on_hover_text(hint);
     file_menu(&chip, index).or(chip.clicked().then_some(Choice::Open(index)))
 }
 
@@ -651,7 +701,8 @@ fn player(
             Sense::click(),
         )
         .on_hover_text(format!(
-            "{name}: click to play, right-click to open or save"
+            "{}: click to play, right-click to open or save",
+            shown_name(name)
         ));
     let mut chosen = file_menu(&row, index).or(row.clicked().then_some(Choice::Play(index)));
     let symbol = match sound {
@@ -669,7 +720,7 @@ fn player(
     let time = match duration {
         Some(duration) => format!("{} / {}", audio::clock(position), audio::clock(duration)),
         None if position > Duration::ZERO => audio::clock(position),
-        None => name.to_string(),
+        None => shown_name(name),
     };
     let time_width = label_width(ui, &time, color).min(spot.width() * 0.5);
     let time_rect = Rect::from_min_max(
@@ -1114,11 +1165,12 @@ fn extras(
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(THUMB * 2.0 + 12.0);
             for (index, name) in &images {
+                let verdict = verdict(view.raised, message, *index);
                 match view.thumbs.get(&thumb_key(message, *index)) {
                     Some(Thumb::Ready { texture, links }) => {
                         let choice = ui
                             .vertical(|ui| {
-                                let opened = thumbnail(ui, texture, name, *index);
+                                let opened = thumbnail(ui, texture, name, *index, &verdict);
                                 let followed = qr_chips(ui, message, links, view, palette);
                                 opened.or(followed)
                             })
@@ -1149,15 +1201,17 @@ fn thumbnail(
     texture: &egui::TextureHandle,
     name: &str,
     index: usize,
+    verdict: &Verdict,
 ) -> Option<Choice> {
     let size = texture.size_vec2();
     let scale = (THUMB / size.x.max(size.y)).min(1.0);
     let image = egui::Image::new((texture.id(), size * scale))
         .corner_radius(10.0)
         .sense(Sense::click());
-    let response = ui
-        .add(image)
-        .on_hover_text(format!("{name}: click to open, right-click to save"));
+    let response = ui.add(image).on_hover_text(format!(
+        "{}: click to open, right-click to save",
+        shown_name(name)
+    ));
     if is_video(name) {
         let center = response.rect.center();
         let painter = ui.painter();
@@ -1170,7 +1224,7 @@ fn thumbnail(
             Color32::WHITE,
         );
     }
-    attachment_choice(&response, index)
+    attachment_choice(&response, index, verdict)
 }
 
 fn chip(link: &str, marks: &Marks) -> Option<(String, bool)> {
@@ -1326,6 +1380,7 @@ fn web_bubble_in(
         mine,
         palette,
         settings: style.settings,
+        raised: style.raised,
     };
     let drawn = ui.scope_builder(
         UiBuilder::new()
@@ -1412,14 +1467,19 @@ fn bubble(
         0.0
     };
     let fold_width = fold.map_or(0.0, |label| label_width(ui, label, tone));
-    let files = message.shown_attachments();
+    let files: Vec<(usize, &String, Verdict)> = message
+        .shown_attachments()
+        .into_iter()
+        .map(|(index, name)| (index, name, verdict(style.raised, message, index)))
+        .collect();
+    let plays = |name: &str, verdict: &Verdict| is_audio(name) && verdict.group == Group::Ordinary;
     let chips_width = files
         .iter()
-        .map(|(_, name)| {
-            if is_audio(name) {
+        .map(|(_, name, verdict)| {
+            if plays(name, verdict) {
                 PLAYER
             } else {
-                label_width(ui, &format!("📎 {name}"), color) + 2.0 * PADDING.x
+                label_width(ui, &chip_label(name, verdict), color) + 2.0 * PADDING.x
             }
         })
         .fold(0.0, f32::max);
@@ -1533,15 +1593,15 @@ fn bubble(
         folded,
         &mut chosen,
     );
-    for (index, name) in files {
+    for (index, name, verdict) in files {
         let spot = Rect::from_min_size(pos2(inside.left(), top), vec2(inside.width(), CHIP));
-        let choice = if is_audio(name) {
+        let choice = if plays(name, &verdict) {
             let key = thumb_key(message, index);
             let sound = style.sound.filter(|sound| sound.key == key);
             player(ui, spot, name, index, sound, color)
         } else {
-            let chip = ui.put(spot, attachment_button(name, color));
-            attachment_choice(&chip, index)
+            let chip = ui.put(spot, attachment_button(name, &verdict, color, palette));
+            attachment_choice(&chip, index, &verdict)
         };
         if choice.is_some() {
             chosen = choice;
@@ -1556,10 +1616,11 @@ mod tests {
     use chrono::Utc;
     use zirbe_store::{Alert, Conversation, Invite, Message, Person, Warning};
 
-    use super::{chip, folds_more, judged_copy, notes};
+    use super::{Raised, chip, chip_color, chip_label, folds_more, judged_copy, notes, verdict};
     use crate::page::Marks;
     use crate::settings::Settings;
     use crate::trust::Trust;
+    use zirbe_store::Group;
 
     #[test]
     fn a_qr_chip_is_red_unless_its_link_opens_at_once() {
@@ -1742,5 +1803,46 @@ mod tests {
             ..invitation("")
         };
         assert!(folds_more(&formatted));
+    }
+
+    #[test]
+    fn a_program_s_chip_is_red_and_marked_and_a_risky_one_warns() {
+        let palette = crate::palette::LIGHT;
+        let text = palette.text;
+        let program = zirbe_store::by_name("setup.exe", "");
+        let risky = zirbe_store::by_name("plan.docm", "");
+        let ordinary = zirbe_store::by_name("report.pdf", "");
+        let page = zirbe_store::by_name("invoice.html", "");
+        assert_eq!(chip_color(&program, text, &palette), palette.failure);
+        assert_eq!(chip_color(&risky, text, &palette), palette.warning);
+        assert_eq!(chip_color(&ordinary, text, &palette), text);
+        assert_eq!(chip_color(&page, text, &palette), text);
+        assert_eq!(chip_label("setup.exe", &program), "⛔ setup.exe");
+        assert_eq!(chip_label("plan.docm", &risky), "⚠ plan.docm");
+        assert_eq!(chip_label("report.pdf", &ordinary), "📎 report.pdf");
+    }
+
+    #[test]
+    fn a_chip_shows_a_hidden_character_in_the_name() {
+        let name = "invoice\u{202E}fdp.exe";
+        let verdict = zirbe_store::by_name(name, "");
+        assert_eq!(
+            chip_label(name, &verdict),
+            format!("⛔ {}", zirbe_store::shown_name(name))
+        );
+        assert!(!chip_label(name, &verdict).contains('\u{202E}'));
+    }
+
+    #[test]
+    fn a_raised_verdict_outlasts_the_name_s() {
+        let mut message = invitation("");
+        message.attachments = vec!["report.pdf".into()];
+        let mut raised = Raised::new();
+        assert_eq!(verdict(&raised, &message, 0).group, Group::Ordinary);
+        raised.insert(
+            ("INBOX".into(), 1, 0),
+            zirbe_store::by_bytes("report.pdf", "", b"MZ"),
+        );
+        assert_eq!(verdict(&raised, &message, 0).group, Group::Program);
     }
 }

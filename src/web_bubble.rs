@@ -79,6 +79,7 @@ pub struct Look<'a> {
     pub mine: bool,
     pub palette: &'a Palette,
     pub settings: &'a Settings,
+    pub raised: &'a bubbles::Raised,
 }
 
 impl WebBubble {
@@ -182,8 +183,14 @@ impl WebBubble {
         if !files.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for (index, name) in files {
-                    let chip = ui.add(bubbles::attachment_button(name, look.text));
-                    if let Some(choice) = bubbles::attachment_choice(&chip, index) {
+                    let verdict = bubbles::verdict(look.raised, &self.message, index);
+                    let chip = ui.add(bubbles::attachment_button(
+                        name,
+                        &verdict,
+                        look.text,
+                        look.palette,
+                    ));
+                    if let Some(choice) = bubbles::attachment_choice(&chip, index, &verdict) {
                         self.events.push(Event::Attachment(choice));
                     }
                 }
@@ -345,6 +352,7 @@ mod tests {
             mine: false,
             palette: &LIGHT,
             settings: &settings,
+            raised: &crate::bubbles::Raised::new(),
         };
         let ready = |bubble: &mut WebBubble| {
             let deadline = Instant::now() + Duration::from_secs(20);
@@ -405,6 +413,7 @@ mod tests {
             mine: false,
             palette: &LIGHT,
             settings: &settings,
+            raised: &crate::bubbles::Raised::new(),
         };
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut height = 0.0;

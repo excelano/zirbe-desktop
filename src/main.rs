@@ -13,6 +13,7 @@ mod composer;
 mod contacts;
 mod dates;
 mod demo;
+mod file_panel;
 mod files;
 mod filter;
 mod held;

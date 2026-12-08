@@ -13,9 +13,9 @@ use eframe::egui::{
     ScrollArea, TextEdit, Ui, UiBuilder, pos2,
 };
 use zirbe_store::{
-    Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, INBOX, Invite, Kind, Link,
-    MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store, Warning,
-    address_domain, shown_address, too_broad_sender,
+    Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, Group, INBOX, Invite, Kind,
+    Link, MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store, Verdict,
+    Warning, address_domain, by_bytes, shown_address, shown_name, too_broad_sender,
 };
 
 use crate::audio::{self, Audio};
@@ -24,6 +24,7 @@ use crate::composer::{self, Composer};
 use crate::contacts::Contacts;
 use crate::dates;
 use crate::demo::Demo;
+use crate::file_panel;
 use crate::files;
 use crate::filter::{self, Filter, View};
 use crate::held::Held;
@@ -194,11 +195,13 @@ enum Work {
         reply: Reply<zirbe_store::Original>,
     },
     Open {
-        name: String,
+        attached: Attached,
+        agreed: Group,
         reply: Reply<Vec<u8>>,
     },
     Save {
-        name: String,
+        attached: Attached,
+        agreed: Group,
         reply: Reply<Vec<u8>>,
     },
     Saving {
@@ -219,21 +222,25 @@ impl Work {
                 Purpose::Quoted { .. } => "Downloading the quoted text…".into(),
                 Purpose::Draft { .. } => "Opening the draft…".into(),
             },
-            Work::Open { name, .. } | Work::Save { name, .. } => format!("Downloading {name}…"),
-            Work::Saving { name, .. } => format!("Saving {name}…"),
-            Work::Opening { name, .. } => format!("Opening {name}…"),
+            Work::Open { attached, .. } | Work::Save { attached, .. } => {
+                format!("Downloading {}…", shown_name(&attached.name))
+            }
+            Work::Saving { name, .. } => format!("Saving {}…", shown_name(name)),
+            Work::Opening { name, .. } => format!("Opening {}…", shown_name(name)),
         }
     }
 
     fn failed(&self, error: &str) -> String {
         match self {
             Work::Original { .. } => format!("The message could not be downloaded: {error}"),
-            Work::Open { name, .. } | Work::Opening { name, .. } => {
-                format!("{name} did not open: {error}")
+            Work::Open { attached, .. } => {
+                format!("{} did not open: {error}", shown_name(&attached.name))
             }
-            Work::Save { name, .. } | Work::Saving { name, .. } => {
-                format!("{name} was not saved: {error}")
+            Work::Opening { name, .. } => format!("{} did not open: {error}", shown_name(name)),
+            Work::Save { attached, .. } => {
+                format!("{} was not saved: {error}", shown_name(&attached.name))
             }
+            Work::Saving { name, .. } => format!("{} was not saved: {error}", shown_name(name)),
         }
     }
 }
@@ -435,10 +442,29 @@ pub(crate) fn arrived<T>(reply: &Reply<T>, ctx: &egui::Context) -> Option<Result
 }
 
 struct AudioLoad {
-    conversation: String,
+    attached: Attached,
     key: String,
-    name: String,
     reply: Reply<Vec<u8>>,
+}
+
+#[derive(Clone)]
+struct Attached {
+    conversation: String,
+    account: String,
+    message: Message,
+    index: usize,
+    name: String,
+}
+
+enum Asking {
+    Program {
+        verdict: Verdict,
+        attached: Attached,
+    },
+    Risky {
+        verdict: Verdict,
+        attached: Attached,
+    },
 }
 
 struct LinkPanel {
@@ -503,6 +529,10 @@ pub struct App {
     confirm_block: Option<(String, Person)>,
     link_panel: Option<LinkPanel>,
     opener: Box<dyn FnMut(&str)>,
+    file_opener: Box<dyn FnMut(String, Vec<u8>) -> Reply>,
+    raised: bubbles::Raised,
+    asking: Option<Asking>,
+    asking_focused: bool,
     unsubscribing: Option<Unsubscribing>,
     thumbs: HashMap<String, bubbles::Thumb>,
     thumb_loads: Vec<(String, Picture, Reply<Vec<u8>>)>,
@@ -582,6 +612,10 @@ impl App {
             opener: Box::new(|address| {
                 let _ = open::that_detached(address);
             }),
+            file_opener: Box::new(files::open),
+            raised: bubbles::Raised::new(),
+            asking: None,
+            asking_focused: false,
             unsubscribing: None,
             thumbs: HashMap::new(),
             thumb_loads: Vec::new(),
@@ -729,6 +763,11 @@ impl App {
         {
             self.link_panel = None;
         }
+        if self.asking.is_some()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.asking = None;
+        }
         if self.find.is_some()
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -831,24 +870,26 @@ impl App {
                     let bytes = Arc::new(bytes);
                     if self
                         .audio
-                        .play(&load.key, &load.name, bytes.clone())
+                        .play(&load.key, &load.attached.name, bytes.clone())
                         .is_err()
                     {
                         self.audio.stop();
-                        self.fetching.push(Fetching {
-                            conversation: load.conversation,
-                            work: Work::Opening {
-                                reply: files::open(load.name.clone(), Arc::unwrap_or_clone(bytes)),
-                                name: load.name,
-                            },
-                        });
+                        let bytes = Arc::unwrap_or_clone(bytes);
+                        if let Some(work) =
+                            self.open_downloaded(&load.attached, Group::Ordinary, bytes)
+                        {
+                            self.fetching.push(Fetching {
+                                conversation: load.attached.conversation,
+                                work,
+                            });
+                        }
                     }
                 }
                 Some(Err(error)) => {
                     self.audio.stop();
                     self.failures.insert(
-                        load.conversation,
-                        format!("{} did not play: {error}", load.name),
+                        load.attached.conversation,
+                        format!("{} did not play: {error}", shown_name(&load.attached.name)),
                     );
                 }
             }
@@ -1000,22 +1041,18 @@ impl App {
                     None
                 })
             }),
-            Work::Open { name, reply } => arrived(reply, ctx).map(|result| {
-                result.map(|bytes| {
-                    Some(Work::Opening {
-                        name: name.clone(),
-                        reply: files::open(name.clone(), bytes),
-                    })
-                })
-            }),
-            Work::Save { name, reply } => arrived(reply, ctx).map(|result| {
-                result.map(|bytes| {
-                    Some(Work::Saving {
-                        name: name.clone(),
-                        reply: files::save(name.clone(), bytes),
-                    })
-                })
-            }),
+            Work::Open {
+                attached,
+                agreed,
+                reply,
+            } => arrived(reply, ctx)
+                .map(|result| result.map(|bytes| self.open_downloaded(attached, *agreed, bytes))),
+            Work::Save {
+                attached,
+                agreed,
+                reply,
+            } => arrived(reply, ctx)
+                .map(|result| result.map(|bytes| self.save_downloaded(attached, *agreed, bytes))),
             Work::Saving { reply, .. } | Work::Opening { reply, .. } => {
                 arrived(reply, ctx).map(|result| result.map(|()| None))
             }
@@ -1922,6 +1959,7 @@ impl App {
             || self.confirm_delete.is_some()
             || self.confirm_block.is_some()
             || self.link_panel.is_some()
+            || self.asking.is_some()
             || matches!(self.unsubscribing, Some(Unsubscribing::Asking { .. }))
             || self.confirm_empty.is_some()
             || self.confirm_sweep.is_some()
@@ -2824,6 +2862,7 @@ impl App {
                 }),
                 palette: &palette,
                 settings: &self.settings,
+                raised: &self.raised,
             };
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(palette.canvas))
@@ -2906,6 +2945,7 @@ impl App {
                                         .map(|hearing| hearing.key.as_str()),
                                     web: self.web.as_ref(),
                                     trust: &trust,
+                                    raised: &self.raised,
                                 },
                             )
                         })
@@ -2956,7 +2996,7 @@ impl App {
                                     conversation: conversation.key.clone(),
                                     work: Work::Opening {
                                         name: "invitation.ics".into(),
-                                        reply: files::open(
+                                        reply: (self.file_opener)(
                                             "invitation.ics".into(),
                                             invite.ics.clone().into_bytes(),
                                         ),
@@ -3125,8 +3165,16 @@ impl App {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         for (index, name) in files {
-                            let chip = ui.add(bubbles::attachment_button(name, palette.text));
-                            if let Some(chosen) = bubbles::attachment_choice(&chip, index) {
+                            let verdict = bubbles::verdict(&self.raised, &reading.message, index);
+                            let chip = ui.add(bubbles::attachment_button(
+                                name,
+                                &verdict,
+                                palette.text,
+                                &palette,
+                            ));
+                            if let Some(chosen) =
+                                bubbles::attachment_choice(&chip, index, &verdict)
+                            {
                                 choice = Some(chosen);
                             }
                         }
@@ -3346,9 +3394,14 @@ impl App {
     }
 
     fn attachment(&mut self, conversation: &str, account: &str, message: &Message, choice: Choice) {
-        let mail = self.source.mail();
-        let name = |index: usize| message.attachments.get(index).cloned().unwrap_or_default();
-        let work = match choice {
+        let attached = |index: usize| Attached {
+            conversation: conversation.to_string(),
+            account: account.to_string(),
+            message: message.clone(),
+            index,
+            name: message.attachments.get(index).cloned().unwrap_or_default(),
+        };
+        match choice {
             Choice::Web { .. }
             | Choice::React(_)
             | Choice::Join(_)
@@ -3358,39 +3411,200 @@ impl App {
             | Choice::ReplyTo
             | Choice::Forward
             | Choice::Copy
-            | Choice::Quoted => return,
+            | Choice::Quoted => {}
             Choice::Play(index) => {
                 let key = bubbles::thumb_key(message, index);
                 if !self.audio.toggle(&key) {
                     self.audio.loading(&key);
                     self.audio_load = Some(AudioLoad {
-                        conversation: conversation.to_string(),
+                        attached: attached(index),
                         key,
-                        name: name(index),
-                        reply: mail.attachment(account, message, index),
+                        reply: self.source.mail().attachment(account, message, index),
                     });
                 }
-                return;
             }
             Choice::Seek(index, fraction) => {
                 self.audio
                     .seek(&bubbles::thumb_key(message, index), fraction);
-                return;
             }
-            Choice::Open(index) => Work::Open {
-                name: name(index),
-                reply: mail.attachment(account, message, index),
+            Choice::Open(index) => {
+                let verdict = self.verdict(message, index);
+                match verdict.group {
+                    Group::Program => self.present(Asking::Program {
+                        verdict,
+                        attached: attached(index),
+                    }),
+                    Group::Risky => self.present(Asking::Risky {
+                        verdict,
+                        attached: attached(index),
+                    }),
+                    Group::WebPage => self.open_web_page(attached(index), verdict),
+                    Group::Ordinary => self.download_to_open(attached(index), Group::Ordinary),
+                }
+            }
+            Choice::Save(index) => {
+                let verdict = self.verdict(message, index);
+                if verdict.group == Group::Program {
+                    self.present(Asking::Program {
+                        verdict,
+                        attached: attached(index),
+                    });
+                } else {
+                    self.download_to_save(attached(index), verdict.group);
+                }
+            }
+        }
+    }
+
+    fn verdict(&self, message: &Message, index: usize) -> Verdict {
+        bubbles::verdict(&self.raised, message, index)
+    }
+
+    fn present(&mut self, asking: Asking) {
+        self.asking = Some(asking);
+        self.asking_focused = false;
+    }
+
+    fn open_web_page(&mut self, attached: Attached, verdict: Verdict) {
+        self.present(Asking::Program { verdict, attached });
+    }
+
+    fn download_to_open(&mut self, attached: Attached, agreed: Group) {
+        let reply = self.downloaded(&attached);
+        self.fetch(
+            attached.conversation.clone(),
+            Work::Open {
+                attached,
+                agreed,
+                reply,
             },
-            Choice::Save(index) => Work::Save {
-                name: name(index),
-                reply: mail.attachment(account, message, index),
+        );
+    }
+
+    fn download_to_save(&mut self, attached: Attached, agreed: Group) {
+        let reply = self.downloaded(&attached);
+        self.fetch(
+            attached.conversation.clone(),
+            Work::Save {
+                attached,
+                agreed,
+                reply,
             },
+        );
+    }
+
+    fn downloaded(&self, attached: &Attached) -> Reply<Vec<u8>> {
+        self.source
+            .mail()
+            .attachment(&attached.account, &attached.message, attached.index)
+    }
+
+    fn fetch(&mut self, conversation: String, work: Work) {
+        self.failures.remove(&conversation);
+        self.fetching.push(Fetching { conversation, work });
+    }
+
+    fn judged_download(&mut self, attached: &Attached, bytes: &[u8]) -> Verdict {
+        let found = by_bytes(
+            &attached.name,
+            attached.message.attachment_type(attached.index),
+            bytes,
+        );
+        if found.group > self.verdict(&attached.message, attached.index).group {
+            self.raised.insert(
+                bubbles::raised_key(&attached.message, attached.index),
+                found.clone(),
+            );
+        }
+        found
+    }
+
+    fn open_downloaded(
+        &mut self,
+        attached: &Attached,
+        agreed: Group,
+        bytes: Vec<u8>,
+    ) -> Option<Work> {
+        let verdict = self.judged_download(attached, &bytes);
+        let attached = attached.clone();
+        match verdict.group {
+            Group::Program => self.present(Asking::Program { verdict, attached }),
+            Group::WebPage => self.open_web_page(attached, verdict),
+            Group::Risky if agreed < Group::Risky => {
+                self.present(Asking::Risky { verdict, attached })
+            }
+            Group::Risky | Group::Ordinary => {
+                return Some(Work::Opening {
+                    reply: (self.file_opener)(attached.name.clone(), bytes),
+                    name: attached.name,
+                });
+            }
+        }
+        None
+    }
+
+    fn save_downloaded(
+        &mut self,
+        attached: &Attached,
+        agreed: Group,
+        bytes: Vec<u8>,
+    ) -> Option<Work> {
+        let verdict = self.judged_download(attached, &bytes);
+        if verdict.group == Group::Program && agreed < Group::Program {
+            self.present(Asking::Program {
+                verdict,
+                attached: attached.clone(),
+            });
+            return None;
+        }
+        Some(Work::Saving {
+            name: attached.name.clone(),
+            reply: files::save(attached.name.clone(), bytes),
+        })
+    }
+
+    fn answer(&mut self, act: file_panel::Act) {
+        match (self.asking.take(), act) {
+            (Some(Asking::Program { verdict, attached }), file_panel::Act::SaveAs) => {
+                self.download_to_save(attached, verdict.group)
+            }
+            (Some(Asking::Risky { verdict, attached }), file_panel::Act::Open) => {
+                self.download_to_open(attached, verdict.group)
+            }
+            _ => {}
+        }
+    }
+
+    fn file_window(&mut self, ctx: &egui::Context) {
+        let Some(asking) = &self.asking else {
+            return;
         };
-        self.failures.remove(conversation);
-        self.fetching.push(Fetching {
-            conversation: conversation.to_string(),
-            work,
-        });
+        let (verdict, attached, offered) = match asking {
+            Asking::Program { verdict, attached } => (verdict, attached, file_panel::Act::SaveAs),
+            Asking::Risky { verdict, attached } => (verdict, attached, file_panel::Act::Open),
+        };
+        let palette = self.palette;
+        let mut act = None;
+        egui::Window::new("Attachment")
+            .collapsible(false)
+            .resizable(false)
+            .min_width(420.0)
+            .max_width(420.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                act = file_panel::show(
+                    ui,
+                    &attached.name,
+                    verdict,
+                    offered,
+                    !self.asking_focused,
+                    &palette,
+                );
+            });
+        self.asking_focused = true;
+        if let Some(act) = act {
+            self.answer(act);
+        }
     }
 
     fn voice_bar(&mut self, ui: &mut Ui, key: &str, conversation: &Conversation) -> bool {
@@ -4340,6 +4554,7 @@ impl eframe::App for App {
         self.confirm_window(&ctx);
         self.block_window(&ctx);
         self.link_window(&ctx);
+        self.file_window(&ctx);
         self.unsubscribe_step(&ctx);
         self.empty_window(&ctx);
         self.sweep_window(&ctx);
@@ -4456,11 +4671,13 @@ mod tests {
     use zirbe_store::Draft;
 
     use super::{
-        App, Fetching, Origin, Pane, Purpose, Reading, Source, Unsubscribing, Work, alert_for,
-        badged, favorite_refusal, known_refusal, offers, opens_in_web_view,
+        App, Asking, Attached, Fetching, Origin, Pane, Purpose, Reading, Source, Unsubscribing,
+        Work, alert_for, badged, favorite_refusal, known_refusal, offers, opens_in_web_view,
     };
+    use crate::bubbles::Choice;
     use crate::composer::Composer;
     use crate::demo::Demo;
+    use crate::file_panel;
     use crate::filter::View;
     use crate::held::Held;
     use crate::link_panel::Act;
@@ -4472,6 +4689,7 @@ mod tests {
     use crate::web_bubble::{Shown, WebBubble};
     use std::cell::RefCell;
     use std::rc::Rc;
+    use zirbe_store::Group;
 
     fn conversation(message_id: &str, alert: Alert) -> Conversation {
         Conversation {
@@ -5828,5 +6046,275 @@ mod tests {
         app.pick(&key, Modifiers::NONE);
         assert!(matches!(app.pane, Pane::Conversation));
         assert_eq!(app.selected, Some(key));
+    }
+
+    fn with_file(from: &str, name: &str) -> Message {
+        let mut message = unread(from, &[]);
+        message.uid = 7;
+        message.attachments = vec![name.into()];
+        message.attachment_types = vec![String::new()];
+        message
+    }
+
+    fn files_opened(app: &mut App) -> Rc<RefCell<Vec<String>>> {
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let log = Rc::clone(&opened);
+        app.file_opener = Box::new(move |name, _bytes| {
+            log.borrow_mut().push(name);
+            let (answer, reply) = std::sync::mpsc::channel();
+            let _ = answer.send(Ok(()));
+            reply
+        });
+        opened
+    }
+
+    fn downloading(app: &App) -> Vec<&'static str> {
+        app.fetching
+            .iter()
+            .map(|fetching| match fetching.work {
+                Work::Open { .. } => "open",
+                Work::Save { .. } => "save",
+                Work::Opening { .. } => "opening",
+                Work::Saving { .. } => "saving",
+                Work::Original { .. } => "original",
+            })
+            .collect()
+    }
+
+    fn arriving(app: &mut App, message: &Message, agreed: Group, bytes: &[u8]) {
+        let (answer, reply) = std::sync::mpsc::channel();
+        answer.send(Ok(bytes.to_vec())).expect("the bytes");
+        app.fetching.push(Fetching {
+            conversation: "files".into(),
+            work: Work::Open {
+                attached: Attached {
+                    conversation: "files".into(),
+                    account: "me@example.com".into(),
+                    message: message.clone(),
+                    index: 0,
+                    name: message.attachments[0].clone(),
+                },
+                agreed,
+                reply,
+            },
+        });
+        app.poll_fetching(&egui::Context::default());
+    }
+
+    #[test]
+    fn a_program_s_chip_explains_instead_of_downloading() {
+        let mut app = demo_app();
+        let message = with_file("ana@vendor.example", "setup.exe");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        assert!(matches!(app.asking, Some(Asking::Program { .. })));
+        assert!(downloading(&app).is_empty());
+    }
+
+    #[test]
+    fn a_program_is_saved_only_after_the_panel_s_save_as() {
+        let mut app = demo_app();
+        let message = with_file("ana@vendor.example", "setup.exe");
+        app.attachment("files", "me@example.com", &message, Choice::Save(0));
+        assert!(matches!(app.asking, Some(Asking::Program { .. })));
+        assert!(downloading(&app).is_empty());
+        app.answer(file_panel::Act::SaveAs);
+        assert!(app.asking.is_none());
+        assert_eq!(downloading(&app), ["save"]);
+    }
+
+    #[test]
+    fn a_program_s_panel_offers_no_open() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        let message = with_file("ana@vendor.example", "setup.exe");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        app.answer(file_panel::Act::Open);
+        assert!(downloading(&app).is_empty());
+        assert!(opened.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_macro_document_opens_only_after_the_warning() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        let message = with_file("ana@vendor.example", "plan.docm");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        assert!(matches!(app.asking, Some(Asking::Risky { .. })));
+        assert!(downloading(&app).is_empty());
+        app.answer(file_panel::Act::Open);
+        assert!(app.asking.is_none());
+        assert_eq!(downloading(&app), ["open"]);
+        app.poll_fetching(&egui::Context::default());
+        assert_eq!(*opened.borrow(), ["plan.docm"]);
+    }
+
+    #[test]
+    fn cancelling_the_warning_downloads_nothing() {
+        let mut app = demo_app();
+        let message = with_file("ana@vendor.example", "plan.docm");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        app.answer(file_panel::Act::Dismiss);
+        assert!(app.asking.is_none());
+        assert!(downloading(&app).is_empty());
+    }
+
+    #[test]
+    fn a_pdf_that_is_a_program_does_not_open_and_stays_a_program() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        let message = with_file("ana@vendor.example", "report.pdf");
+        assert_eq!(app.verdict(&message, 0).group, Group::Ordinary);
+        arriving(
+            &mut app,
+            &message,
+            Group::Ordinary,
+            b"MZ\x90\x00 a Windows program",
+        );
+        assert!(opened.borrow().is_empty());
+        assert!(matches!(app.asking, Some(Asking::Program { .. })));
+        assert_eq!(
+            app.raised
+                .get(&("INBOX".to_string(), 7, 0))
+                .map(|verdict| verdict.group),
+            Some(Group::Program)
+        );
+        assert_eq!(app.verdict(&message, 0).group, Group::Program);
+        app.asking = None;
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        assert!(matches!(app.asking, Some(Asking::Program { .. })));
+        assert!(downloading(&app).is_empty());
+    }
+
+    #[test]
+    fn a_pdf_that_is_a_program_is_explained_before_it_is_saved() {
+        let mut app = demo_app();
+        let message = with_file("ana@vendor.example", "report.pdf");
+        let (answer, reply) = std::sync::mpsc::channel();
+        answer.send(Ok(b"MZ\x90\x00".to_vec())).expect("the bytes");
+        app.fetching.push(Fetching {
+            conversation: "files".into(),
+            work: Work::Save {
+                attached: Attached {
+                    conversation: "files".into(),
+                    account: "me@example.com".into(),
+                    message: message.clone(),
+                    index: 0,
+                    name: "report.pdf".into(),
+                },
+                agreed: Group::Ordinary,
+                reply,
+            },
+        });
+        app.poll_fetching(&egui::Context::default());
+        assert!(matches!(app.asking, Some(Asking::Program { .. })));
+        assert!(downloading(&app).is_empty());
+    }
+
+    #[test]
+    fn a_document_found_to_hold_macros_warns_before_it_opens() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        let message = with_file("ana@vendor.example", "budget.xls");
+        let mut compound = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1".to_vec();
+        compound.extend([0; 64]);
+        let renamed = with_file("ana@vendor.example", "budget.txt");
+        arriving(&mut app, &renamed, Group::Ordinary, &compound);
+        assert!(opened.borrow().is_empty());
+        assert!(matches!(app.asking, Some(Asking::Risky { .. })));
+        app.asking = None;
+        arriving(&mut app, &message, Group::Risky, &compound);
+        assert_eq!(*opened.borrow(), ["budget.xls"]);
+    }
+
+    #[test]
+    fn an_ordinary_file_opens_at_once() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        let message = with_file("ana@vendor.example", "report.pdf");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        assert!(app.asking.is_none());
+        assert_eq!(downloading(&app), ["open"]);
+        app.poll_fetching(&egui::Context::default());
+        assert_eq!(*opened.borrow(), ["report.pdf"]);
+    }
+
+    #[test]
+    fn a_web_page_opens_neither_in_the_browser_nor_a_default_app() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        let browsed = recording(&mut app);
+        let message = with_file("ana@vendor.example", "invoice.html");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        app.poll_fetching(&egui::Context::default());
+        let renamed = with_file("ana@vendor.example", "invoice.txt");
+        arriving(
+            &mut app,
+            &renamed,
+            Group::Ordinary,
+            b"<!DOCTYPE html><p>Pay here</p>",
+        );
+        assert!(opened.borrow().is_empty());
+        assert!(browsed.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_known_favorite_sender_s_program_does_not_open_either() {
+        let mut app = demo_app();
+        let opened = files_opened(&mut app);
+        app.settings.know("ana@vendor.example").expect("known");
+        app.settings
+            .favor("ana@vendor.example")
+            .expect("a favorite");
+        let message = with_file("ana@vendor.example", "setup.exe");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        assert!(matches!(app.asking, Some(Asking::Program { .. })));
+        assert!(downloading(&app).is_empty());
+        let pdf = with_file("ana@vendor.example", "report.pdf");
+        arriving(&mut app, &pdf, Group::Ordinary, b"MZ\x90\x00");
+        assert!(opened.borrow().is_empty());
+    }
+
+    fn panel_frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let window = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            focused: true,
+            events,
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(window, |ui| {
+            app.shortcuts(ui.ctx());
+            app.file_window(ui.ctx());
+        })
+        .textures_delta
+        .clear();
+    }
+
+    #[test]
+    fn the_warning_takes_the_focus_and_escape_closes_it() {
+        let mut app = demo_app();
+        let ctx = egui::Context::default();
+        let elsewhere = egui::Id::unique("composer field");
+        ctx.memory_mut(|memory| memory.request_focus(elsewhere));
+        let message = with_file("ana@vendor.example", "plan.docm");
+        app.attachment("files", "me@example.com", &message, Choice::Open(0));
+        panel_frame(&mut app, &ctx, Vec::new());
+        let focused = ctx.memory(|memory| memory.focused());
+        assert!(
+            focused.is_some() && focused != Some(elsewhere),
+            "{focused:?}"
+        );
+        let esc = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        panel_frame(&mut app, &ctx, vec![esc]);
+        assert!(app.asking.is_none());
+        assert!(downloading(&app).is_empty());
     }
 }
