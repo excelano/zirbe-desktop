@@ -261,9 +261,9 @@ resists a sender's styling of the link and its host: their colour, spacing and
 generated text cannot be overridden, the host's font size is never below 15
 pixels, a link cannot clip its own text, and marks a message writes itself are
 removed before the page is marked. A message can still cover, strike through,
-clip, fade, filter or scale part of its own page from an element around a link,
-so the marking is not the guarantee; the link panel, which every link that does
-not open at once opens, always shows the true host.
+clip, fade, filter or scale part of its own page from an element around or
+beside a link, so the marking is not the guarantee; the link panel, which every
+link that does not open at once opens, always shows the true host.
 
 A link is checked for six warnings, about the host it leads to. A numeric
 address warning is given when the host is an IPv4 or IPv6 address. An
