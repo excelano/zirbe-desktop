@@ -71,6 +71,7 @@ enum Pane {
 struct Replying {
     target: Option<Message>,
     removed: Vec<Person>,
+    all_recipients: bool,
     attachments: Vec<Outgoing>,
     picking: Option<std::sync::mpsc::Receiver<Vec<Outgoing>>>,
     voice: Option<VoiceStep>,
@@ -3614,40 +3615,67 @@ impl App {
             .unwrap_or_default();
         let mut remove = None;
         let mut undo = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("To").size(12.0).color(palette.secondary));
-            for person in recipients
-                .iter()
-                .filter(|person| !state.removed.iter().any(|gone| gone.is(&person.address)))
-            {
-                let chip = egui::Button::new(
-                    RichText::new(format!("{} ✕", person.short()))
-                        .size(12.0)
-                        .color(palette.text),
-                )
-                .fill(palette.field)
-                .corner_radius(10.0);
-                if ui
-                    .add(chip)
-                    .on_hover_text(format!(
-                        "Leave {} out of this reply",
-                        shown_address(&person.address)
-                    ))
-                    .clicked()
-                {
-                    remove = Some(person.clone());
+        let kept: Vec<&Person> = recipients
+            .iter()
+            .filter(|person| !state.removed.iter().any(|gone| gone.is(&person.address)))
+            .collect();
+        let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        let rows = if state.all_recipients { 8.0 } else { 2.0 };
+        let chips = egui::ScrollArea::vertical()
+            .id_salt(("recipients", &key))
+            .max_height(rows * row)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("To").size(12.0).color(palette.secondary));
+                    for person in &kept {
+                        let chip = egui::Button::new(
+                            RichText::new(format!("{} ✕", person.short()))
+                                .size(12.0)
+                                .color(palette.text),
+                        )
+                        .fill(palette.field)
+                        .corner_radius(10.0);
+                        if ui
+                            .add(chip)
+                            .on_hover_text(format!(
+                                "Leave {} out of this reply",
+                                shown_address(&person.address)
+                            ))
+                            .clicked()
+                        {
+                            remove = Some((*person).clone());
+                        }
+                    }
+                });
+            });
+        let overflows = chips.content_size.y > chips.inner_rect.height() + 1.0;
+        if overflows || state.all_recipients || !state.removed.is_empty() {
+            ui.horizontal(|ui| {
+                if overflows || state.all_recipients {
+                    let label = if state.all_recipients {
+                        "Show fewer".to_string()
+                    } else {
+                        format!("Show all {} people", kept.len())
+                    };
+                    let toggle =
+                        egui::Button::new(RichText::new(label).size(12.0).color(palette.accent))
+                            .frame(false);
+                    if ui.add(toggle).clicked() {
+                        state.all_recipients = !state.all_recipients;
+                    }
                 }
-            }
-            if let Some(last) = state.removed.last() {
-                let link = egui::Button::new(
-                    RichText::new(format!("Undo removing {}", last.short()))
-                        .size(12.0)
-                        .color(palette.accent),
-                )
-                .frame(false);
-                undo = ui.add(link).clicked();
-            }
-        });
+                if let Some(last) = state.removed.last() {
+                    let link = egui::Button::new(
+                        RichText::new(format!("Undo removing {}", last.short()))
+                            .size(12.0)
+                            .color(palette.accent),
+                    )
+                    .frame(false);
+                    undo = ui.add(link).clicked();
+                }
+            });
+        }
         if let Some(person) = remove {
             state.removed.push(person);
         }
