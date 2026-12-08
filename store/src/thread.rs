@@ -199,14 +199,14 @@ fn refuse_posting_addresses_of_people(
                 .as_ref()
                 .is_none_or(|id| !sent.contains(id) && !listed.contains(id))
         })
-        .filter_map(|message| Some(message.from.as_ref()?.address.to_lowercase()))
+        .filter_map(|message| Some(message.from.as_ref()?.address.trim().to_lowercase()))
         .collect();
     for list in messages
         .iter_mut()
         .filter_map(|message| message.mailing_list.as_mut())
     {
         if list.post.as_ref().is_some_and(|post| {
-            let post = post.to_lowercase();
+            let post = post.trim().to_lowercase();
             people.contains(&post) || writers.contains(&post)
         }) {
             list.post = None;
@@ -2327,6 +2327,14 @@ pub(crate) mod tests {
     fn a_list_cannot_claim_someone_you_know() {
         let people = HashSet::from(["bob@example.com".to_string()]);
         mail_to_a_list_named_by("bob@example.com", &people, Vec::new());
+    }
+
+    #[test]
+    fn a_list_cannot_claim_someone_by_spacing_the_address() {
+        let people = HashSet::from(["bob@example.com".to_string()]);
+        mail_to_a_list_named_by(" Bob@Example.com ", &people, Vec::new());
+        let hello = about(message("h", &[], " bob@example.com ", 1), "hello");
+        mail_to_a_list_named_by("bob@example.com", &HashSet::new(), vec![hello]);
     }
 
     #[test]
