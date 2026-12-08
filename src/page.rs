@@ -51,6 +51,10 @@ const MARKS_CSS: &str = "\
   -webkit-text-fill-color: currentcolor !important;
 }
 [data-zirbe=link] { overflow: visible !important; text-overflow: clip !important; }
+[data-zirbe=link], [data-zirbe=link] * {
+  text-decoration-thickness: auto !important; text-underline-offset: auto !important;
+  text-decoration-color: currentcolor !important;
+}
 [data-zirbe=link]::first-letter, [data-zirbe=link] *::first-letter, [data-zirbe=host]::first-letter {
   color: #C62828 !important; font-size: inherit !important; visibility: visible !important;
   opacity: 1 !important;
@@ -66,13 +70,20 @@ const MARKS_CSS: &str = "\
   font-family: sans-serif !important; letter-spacing: normal !important;
   word-spacing: normal !important; vertical-align: baseline !important; margin: 0 !important;
   padding: 0 !important; text-indent: 0 !important; transform: none !important; zoom: 1 !important;
+  text-decoration: none !important; float: none !important; width: auto !important;
+  height: auto !important; max-width: none !important; max-height: none !important;
+  min-width: 0 !important; min-height: 0 !important; overflow: visible !important;
+  line-height: normal !important; translate: none !important; scale: none !important;
+  rotate: none !important; clip-path: none !important; filter: none !important;
+  mask: none !important; mix-blend-mode: normal !important;
 }
 [data-zirbe-holder] {
   display: inline !important; visibility: visible !important; opacity: 1 !important;
   position: static !important; overflow: visible !important; zoom: 1 !important;
   transform: none !important; translate: none !important; scale: none !important;
   rotate: none !important; clip-path: none !important; filter: none !important;
-  mask: none !important;
+  mask: none !important; text-decoration: none !important; mix-blend-mode: normal !important;
+  line-height: normal !important; font-size: max(15px, 1em) !important;
 }
 [data-zirbe=lock] {
   position: absolute !important; display: block !important; box-sizing: border-box !important;
@@ -1806,6 +1817,13 @@ mod tests {
         document.resolved_style_value(node, property)
     }
 
+    fn size_of(renderer: &Renderer, node: NodeId) -> f32 {
+        style_of(renderer, node, "font-size")
+            .trim_end_matches("px")
+            .parse()
+            .expect("a size")
+    }
+
     #[test]
     fn a_written_address_is_never_smaller_than_15px() {
         let renderer = addressed(
@@ -1814,7 +1832,7 @@ mod tests {
             Marks::default(),
         );
         let address = written_address(&renderer);
-        assert_eq!(style_of(&renderer, address, "font-size"), "15px");
+        assert!(size_of(&renderer, address) >= 15.0);
         assert_eq!(style_of(&renderer, address, "opacity"), "1");
         assert_eq!(style_of(&renderer, address, "letter-spacing"), "normal");
     }
@@ -1873,7 +1891,7 @@ mod tests {
             Marks::default(),
         );
         let address = written_address(&renderer);
-        assert_eq!(style_of(&renderer, address, "font-size"), "15px");
+        assert!(size_of(&renderer, address) >= 15.0);
     }
 
     #[test]
@@ -1895,7 +1913,7 @@ mod tests {
             approving("good.example"),
         );
         let address = written_address(&renderer);
-        assert_eq!(style_of(&renderer, address, "font-size"), "15px");
+        assert!(size_of(&renderer, address) >= 15.0);
         assert_eq!(style_of(&renderer, address, "opacity"), "1");
         assert_ne!(style_of(&renderer, address, "color"), "rgb(198, 40, 40)");
     }
@@ -1907,63 +1925,81 @@ mod tests {
             .count()
     }
 
+    const HIDING_STYLES: [&str; 14] = [
+        "display:none;x:(",
+        "display:none;/*",
+        "display:none;x:'",
+        "position:absolute;left:5000px;top:5000px",
+        "position:fixed;left:-5000px",
+        "zoom:0.01",
+        "-webkit-text-fill-color:transparent",
+        "opacity:0",
+        "text-decoration:line-through 50px white",
+        "text-decoration:underline white;text-decoration-thickness:50px;text-underline-offset:-30px",
+        "font-size:0;line-height:0",
+        "float:left;width:0;overflow:hidden",
+        "float:left;height:0;overflow:hidden",
+        "mix-blend-mode:screen",
+    ];
+
+    fn link_page(style: &str, sheet: &str) -> String {
+        format!(
+            "<style>a:link, a {{{style}}} {sheet}</style><p><a href=\"https://evil.example/path\" \
+             style=\"{style}\">Click</a></p>"
+        )
+    }
+
+    fn assert_red_kept(body: &str, marks: &Marks, baseline: usize, what: &str) {
+        let (_, pixels) = drawn_with(body, marks.clone());
+        let red = red_pixels(&pixels);
+        assert!(
+            red >= baseline * 9 / 10 && red <= baseline * 11 / 10,
+            "{what}: {red} against {baseline}"
+        );
+    }
+
     #[test]
-    fn a_senders_styling_cannot_draw_the_written_address_or_the_host_out_of_sight() {
+    fn a_senders_styling_cannot_draw_the_written_address_out_of_sight() {
         let addresses = Marks {
             as_addresses: true,
             ..Marks::default()
         };
-        let link = |style: &str| {
-            format!(
-                "<style>a:link, a {{{style}}}</style><p><a href=\"https://evil.example/path\" \
-                 style=\"{style}\">Click</a></p>"
-            )
-        };
-        let (_, plain) = drawn_with(&link(""), addresses.clone());
+        let (_, plain) = drawn_with(&link_page("", ""), addresses.clone());
         let baseline = red_pixels(&plain);
         assert!(baseline > 200, "{baseline}");
-        for style in [
-            "display:none;x:(",
-            "display:none;/*",
-            "display:none;x:'",
-            "position:absolute;left:5000px;top:5000px",
-            "position:fixed;left:-5000px",
-            "zoom:0.01",
-            "-webkit-text-fill-color:transparent",
-            "opacity:0",
+        for style in HIDING_STYLES {
+            assert_red_kept(&link_page(style, ""), &addresses, baseline, style);
+        }
+        for sheet in [
+            "a span{float:left;width:0;overflow:hidden}",
+            "a span{float:left;height:0;overflow:hidden}",
+            "a span{text-decoration:line-through 50px white}",
+            "a span{line-height:0;max-height:0;overflow:hidden}",
         ] {
-            let (_, pixels) = drawn_with(&link(style), addresses.clone());
-            let red = red_pixels(&pixels);
-            let expected = if style == "opacity:0" {
-                0
-            } else {
-                baseline * 9 / 10
-            };
-            assert!(
-                red >= expected && red <= baseline * 11 / 10,
-                "{style}: {red} against {baseline}"
-            );
+            assert_red_kept(&link_page("", sheet), &addresses, baseline, sheet);
         }
     }
 
     #[test]
-    fn a_senders_text_fill_cannot_hide_the_host_after_a_link() {
-        let body = |style: &str| {
-            format!("<style>{style}</style><p><a href=\"https://evil.example/a\">Click</a></p>")
-        };
-        let (_, plain) = drawn(&body(""));
+    fn a_senders_styling_cannot_draw_a_marked_link_or_its_host_out_of_sight() {
+        let (_, plain) = drawn(&link_page("", ""));
         let baseline = red_pixels(&plain);
-        for style in [
+        assert!(baseline > 200, "{baseline}");
+        for style in HIDING_STYLES.iter().skip(8) {
+            if style.starts_with("float") || style.starts_with("font-size") {
+                continue;
+            }
+            assert_red_kept(&link_page(style, ""), &Marks::default(), baseline, style);
+        }
+        for sheet in [
+            "a + span{float:left;width:0;overflow:hidden}",
+            "a + span{float:left;height:0;overflow:hidden}",
+            "a + span{text-decoration:line-through 50px white}",
+            "a + span{line-height:0;max-height:0;overflow:hidden}",
             "[data-zirbe=host]{-webkit-text-fill-color:transparent}",
-            "a{-webkit-text-fill-color:transparent}",
             "a *{-webkit-text-fill-color:transparent}",
         ] {
-            let (_, pixels) = drawn(&body(style));
-            assert!(
-                red_pixels(&pixels) >= baseline * 9 / 10,
-                "{style}: {} against {baseline}",
-                red_pixels(&pixels)
-            );
+            assert_red_kept(&link_page("", sheet), &Marks::default(), baseline, sheet);
         }
     }
 

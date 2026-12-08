@@ -250,16 +250,17 @@ not shown; a link with neither text nor an image is followed by its host. With
 "Show links as their addresses" on, each link with text is written as the host
 and path it leads to, the path cut to 60 characters, and a link that holds only
 an image keeps its image. The written address is drawn as the host after a link
-is: the sender's styling cannot shrink it below 15 pixels, hide, move, zoom or
-space it out, or make its text transparent, and the link around it cannot do
+is: the sender's styling cannot shrink it below 15 pixels, hide, move, zoom,
+float, clip, strike through or space it out, and the link around it cannot do
 those things to it either. An approved link's address keeps the sender's
-colour, since the site is approved and the link opens at once; a marked link's
-address is red and bold. The page is drawn again when Approved sites, the
-setting or the sender's vouching changes. The marking resists a sender's
-styling of the link and its host: their colour, spacing and generated text
-cannot be overridden, the host's font size is never below 15 pixels, a link
-cannot clip its own text, and marks a message writes itself are removed before
-the page is marked. A message can still cover, clip, fade, filter or scale part
+colour, since the site is approved and the link opens at once, so it may be any
+colour the sender chooses, transparent included; a marked link's address is red
+and bold, and no fill can make it transparent. The page is drawn again when
+Approved sites, the setting or the sender's vouching changes. The marking
+resists a sender's styling of the link and its host: their colour, spacing and
+generated text cannot be overridden, the host's font size is never below 15
+pixels, a link cannot clip its own text, and marks a message writes itself are
+removed before the page is marked. A message can still cover, clip, fade, filter or scale part
 of its own page from an element around a link, so the marking is not the
 guarantee; the link panel, which every link that does not open at once opens,
 always shows the true host.
