@@ -1459,161 +1459,95 @@ fn uncompressed(bytes: Vec<u8>) -> Vec<u8> {
     if inflates(&bytes) { Vec::new() } else { bytes }
 }
 
-/// Whether usvg, reading `bytes` as an image, could reach gzip: they are gzip,
-/// or they are not a picture and may name a `data:` image other than a
-/// picture, which usvg reads as an SVG of its own.
 fn inflates(bytes: &[u8]) -> bool {
-    const PICTURES: [&[u8]; 5] = [b"\x89PNG", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"RIFF"];
     if bytes.starts_with(b"\x1f\x8b") {
         return true;
     }
-    if PICTURES.iter().any(|start| bytes.starts_with(start)) {
-        return false;
-    }
-    let text = unescaped(&String::from_utf8_lossy(bytes)).to_ascii_lowercase();
-    text.contains("<!entity")
-        || text.match_indices("data:").any(|(at, _)| {
-            let word = text[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|before| before.is_ascii_alphanumeric());
-            !word && reads_as_svg(&text.as_bytes()[at + 5..])
-        })
-}
-
-/// Whether usvg reads a `data:` URL whose type starts `meta` as an SVG of its
-/// own: an SVG, plain text, or a type it cannot read, which it takes for plain
-/// text. A type longer than any real one is taken for one it cannot read.
-fn reads_as_svg(meta: &[u8]) -> bool {
-    let Some(end) = meta
-        .iter()
-        .take(64)
-        .position(|byte| matches!(byte, b';' | b',' | b'"' | b'\''))
-    else {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return picture(bytes).is_none();
+    };
+    if text.contains("<!ENTITY") {
         return true;
+    }
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
     };
-    let mime = meta[..end].trim_ascii();
-    let token = |part: &[u8]| {
-        !part.is_empty()
-            && part
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(byte))
-    };
-    match mime.split(|&byte| byte == b'/').collect::<Vec<_>>()[..] {
-        [kind, subtype] if token(kind) && token(subtype) => {
-            matches!(mime, b"image/svg+xml" | b"text/plain")
-        }
-        _ => true,
+    match roxmltree::Document::parse_with_options(text, options) {
+        Ok(svg) => svg
+            .descendants()
+            .flat_map(|node| node.attributes())
+            .any(|attribute| attribute.name() == "href" && !harmless(attribute.value())),
+        Err(_) => picture(bytes).is_none(),
     }
 }
 
-/// The text with XML's character and entity references replaced by what
-/// they stand for.
-fn unescaped(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let (mut plain, mut at) = (0, 0);
-    while at < bytes.len() {
-        if bytes[at] != b'&' {
-            at += 1;
-            continue;
-        }
-        let mut end = at + 1;
-        while end < bytes.len()
-            && end <= at + 11
-            && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'#')
-        {
-            end += 1;
-        }
-        match (bytes.get(end) == Some(&b';'))
-            .then(|| referenced(&text[at + 1..end]))
-            .flatten()
-        {
-            Some(character) => {
-                out.push_str(&text[plain..at]);
-                out.push(character);
-                at = end + 1;
-                plain = at;
+fn harmless(href: &str) -> bool {
+    let Ok(url) = data_url::DataUrl::process(href) else {
+        return !href
+            .bytes()
+            .filter(|byte| *byte > b' ')
+            .take(5)
+            .map(|byte| byte.to_ascii_lowercase())
+            .eq(*b"data:");
+    };
+    let mut start = Vec::new();
+    let decoded = url
+        .decode(|bytes| {
+            if start.len() < 12 {
+                start.extend_from_slice(&bytes[..bytes.len().min(12)]);
             }
-            None => at += 1,
-        }
-    }
-    out.push_str(&text[plain..]);
-    out
-}
-
-/// The character an XML reference names, from what stands between its `&`
-/// and `;`.
-fn referenced(name: &str) -> Option<char> {
-    match name {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        _ => name
-            .strip_prefix("#x")
-            .or_else(|| name.strip_prefix("#X"))
-            .map(|hex| u32::from_str_radix(hex, 16))
-            .or_else(|| name.strip_prefix('#').map(str::parse))
-            .and_then(Result::ok)
-            .and_then(char::from_u32),
-    }
-}
-
-/// Points every attribute whose `data:` URL would lead the SVG reader to gzip
-/// at an empty one, before an inline `<svg>` is read.
-fn defuse_compressed(document: &mut BaseDocument) {
-    let found: Vec<(NodeId, QualName)> = document
-        .tree()
-        .iter()
-        .filter_map(|(id, node)| Some((id, node.data.downcast_element()?)))
-        .flat_map(|(id, element)| {
-            element
-                .attrs()
-                .iter()
-                .filter(|attribute| leads_to_gzip(&attribute.value))
-                .map(move |attribute| (id, attribute.name.clone()))
+            Ok::<_, std::convert::Infallible>(())
         })
-        .collect();
+        .is_ok();
+    let kind = url.mime_type();
+    decoded && kind.type_ == "image" && picture(&start) == Some(kind.subtype.as_str())
+}
+
+fn harmless_inline(href: &str) -> bool {
+    harmless(href) && harmless(&href.replace(['\t', '\n', '\r'], " "))
+}
+
+fn picture(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+fn defuse_compressed(document: &mut BaseDocument) {
+    let mut found: Vec<(NodeId, QualName)> = Vec::new();
+    let mut unvisited = vec![(document.root_node().id, false)];
+    while let Some((id, in_svg)) = unvisited.pop() {
+        let Some(node) = document.get_node(id) else {
+            continue;
+        };
+        let element = node.data.downcast_element();
+        let in_svg = in_svg || element.is_some_and(|element| &*element.name.local == "svg");
+        if in_svg && let Some(element) = element {
+            found.extend(
+                element
+                    .attrs()
+                    .iter()
+                    .filter(|attribute| {
+                        &*attribute.name.local == "href" && !harmless_inline(&attribute.value)
+                    })
+                    .map(|attribute| (id, attribute.name.clone())),
+            );
+        }
+        unvisited.extend(node.children.iter().map(|&child| (child, in_svg)));
+    }
     let mut mutator = document.mutate();
     for (id, name) in found {
         mutator.set_attribute(id, name, "data:,");
     }
-}
-
-/// Whether a `data:` URL holds what `inflates` refuses, read as base64 and as
-/// plain text both, so a reader that judges its encoding otherwise finds the
-/// same.
-fn leads_to_gzip(value: &str) -> bool {
-    let value = value.trim();
-    let Some(body) = value
-        .get(..5)
-        .filter(|scheme| scheme.eq_ignore_ascii_case("data:"))
-        .and_then(|_| value[5..].split_once(','))
-        .map(|(_, body)| body)
-    else {
-        return false;
-    };
-    let plain: Vec<u8> = percent_encoding::percent_decode_str(body).collect();
-    let mut letters: Vec<u8> = plain
-        .iter()
-        .copied()
-        .filter(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
-        .collect();
-    if letters.len() % 4 == 1 {
-        letters.pop();
-    }
-    let forgiving = base64::engine::GeneralPurpose::new(
-        &base64::alphabet::STANDARD,
-        base64::engine::GeneralPurposeConfig::new()
-            .with_decode_allow_trailing_bits(true)
-            .with_decode_padding_mode(base64::engine::DecodePaddingMode::RequireNone),
-    );
-    inflates(&plain)
-        || forgiving
-            .decode(letters)
-            .is_ok_and(|decoded| inflates(&decoded))
 }
 
 #[cfg(test)]
@@ -3317,27 +3251,30 @@ mod tests {
         base64::Engine::encode(&super::STANDARD, bytes)
     }
 
-    fn hrefs(html: &str) -> Vec<String> {
+    fn prepared(html: &str) -> (Vec<String>, Vec<String>) {
         let (wake, _keep) = mpsc::channel();
         let mut renderer = Renderer::new(html.into(), false, Marks::default(), wake, answers());
         let document = renderer.document(800, 1.0, false);
-        document
+        let elements: Vec<_> = document
             .tree()
             .iter()
-            .filter_map(|(_, node)| node.data.downcast_element())
-            .flat_map(|element| {
-                element
-                    .attrs()
-                    .iter()
-                    .filter(|attribute| &*attribute.name.local == "href")
-                    .map(|attribute| attribute.value.to_string())
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+            .filter_map(|(_, node)| Some((node, node.data.downcast_element()?)))
+            .collect();
+        let hrefs = elements
+            .iter()
+            .flat_map(|(_, element)| element.attrs().iter())
+            .filter(|attribute| &*attribute.name.local == "href")
+            .map(|attribute| attribute.value.to_string())
+            .collect();
+        let sources = elements
+            .iter()
+            .filter(|(_, element)| &*element.name.local == "svg")
+            .map(|(node, _)| node.svg_source())
+            .collect();
+        (hrefs, sources)
     }
 
-    #[test]
-    fn no_compressed_svg_in_the_html_reaches_the_svg_reader() {
+    fn nested_gzip() -> Vec<(String, String)> {
         let gzip = encoded(GZIP);
         let nested = encoded(
             format!(
@@ -3346,79 +3283,144 @@ mod tests {
             .as_bytes(),
         );
         let spaced: String = gzip.chars().flat_map(|c| [c, ' ']).collect();
-        for href in [
+        let mut forms: Vec<(String, String)> = [
             format!("data:image/svg+xml;base64,{gzip}"),
-            "data:image/svg+xml,%1F%8B%08%00%00%00%00%00%00%03".to_string(),
             format!("data:;base64,{gzip}"),
-            format!("data&colon;image/svg+xml;base64,{gzip}"),
             format!(" DATA:Image/SVG+XML;BASE64,{spaced}"),
-            format!("data:image/svg+xml;base64,{nested}"),
-        ] {
-            for attribute in ["href", "xlink:href"] {
-                let html = format!(
-                    "<p><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\"><image {attribute}=\"{href}\" width=\"10\" height=\"10\"/></svg></p>"
-                );
-                assert_eq!(hrefs(&html), ["data:,"], "{html}");
+            format!("data:image/png&quot;;base64,{gzip}"),
+            format!("&#000000000100;ata:image/svg+xml;base64,{gzip}"),
+            format!("d&#9;ata:image/svg+xml;base64,{gzip}"),
+            format!("d&#10;ata:;base64,{gzip}"),
+            format!("d\nata:;base64,{gzip}"),
+            format!("data:image/png;base64,{gzip}"),
+        ]
+        .into_iter()
+        .map(|href| (href, gzip.clone()))
+        .collect();
+        forms.push((format!("data:image/svg+xml;base64,{nested}"), nested));
+        forms.push((
+            "data:image/svg+xml,%1F%8B%08%00%00%00%00%00%00%03".into(),
+            "%1F%8B".into(),
+        ));
+        forms
+    }
+
+    fn real_png() -> String {
+        format!(
+            "data:image/png;base64,{}",
+            encoded(crate::demo::DEMO_QR_PNG)
+        )
+    }
+
+    const SVG_OPEN: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
+        xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
+        xmlns:q=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">";
+
+    fn images(attribute: &str, href: &str) -> [String; 2] {
+        [
+            format!("<image {attribute}=\"{href}\" width=\"10\" height=\"10\"/>"),
+            format!(
+                "<filter id=\"f\"><feImage {attribute}=\"{href}\"/></filter><rect filter=\"url(#f)\" width=\"10\" height=\"10\"/>"
+            ),
+        ]
+    }
+
+    #[test]
+    fn no_compressed_svg_in_the_html_reaches_the_svg_reader() {
+        for (href, payload) in nested_gzip() {
+            for attribute in ["href", "xlink:href", "q:href"] {
+                for image in images(attribute, &href) {
+                    let html = format!("<p>{SVG_OPEN}{image}</svg></p>");
+                    let (hrefs, sources) = prepared(&html);
+                    assert!(hrefs.iter().all(|href| href == "data:,"), "{html}");
+                    assert!(
+                        sources.iter().all(|source| !source.contains(&payload)),
+                        "{html}"
+                    );
+                }
             }
         }
-        let png = "data:image/png;base64,iVBORw0KGgo=";
-        assert_eq!(
-            hrefs(&format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"{png}\"/></svg>"
-            )),
-            [png]
-        );
+        for kept in [real_png(), "#shape".to_string()] {
+            let html = format!("<p>{SVG_OPEN}<image href=\"{kept}\"/></svg></p>");
+            assert_eq!(prepared(&html).0, [kept]);
+        }
     }
 
     #[test]
     fn no_served_svg_leads_the_svg_reader_to_gzip() {
-        let gzip = encoded(GZIP);
         let served = |inner: &str| {
-            let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inner}</svg>");
+            let svg = format!("{SVG_OPEN}{inner}</svg>");
             provided(&format!(
                 "data:image/svg+xml;base64,{}",
                 encoded(svg.as_bytes())
             ))
         };
-        for inner in [
-            format!("<image href=\"data:image/svg+xml;base64,{gzip}\"/>"),
-            format!("<image href=\"&#100;ata:image/svg+xml;base64,{gzip}\"/>"),
-            format!("<image href=\"&#x64;ATA&#58;;base64,{gzip}\"/>"),
-            "<image href=\"data:image/svg+xml,%3Csvg%2F%3E\"/>".to_string(),
-            "<image href=\"data:TEXT/Plain;charset=utf-8,%3Csvg%2F%3E\"/>".to_string(),
-            "<image href=\"data: image/svg+xml ;base64,PHN2Zy8+\"/>".to_string(),
-            "<image href=\"data:image svg,%3Csvg%2F%3E\"/>".to_string(),
-            "<!DOCTYPE svg [<!ENTITY i \"x\">]><image href=\"&i;\"/>".to_string(),
-        ] {
-            assert_eq!(served(&inner), Vec::<u8>::new(), "{inner}");
+        for (href, _) in nested_gzip() {
+            for attribute in ["href", "xlink:href", "q:href", "other:href"] {
+                for image in images(attribute, &href) {
+                    let image =
+                        image.replace("<image ", "<image xmlns:other=\"urn:example:other\" ");
+                    assert_eq!(served(&image), Vec::<u8>::new(), "{image}");
+                }
+            }
         }
         for inner in [
-            "<image href=\"data:image/png;base64,iVBORw0KGgo=\"/>",
-            "<metadata>metadata: none, at all</metadata>",
-            "<style>@font-face { src: url(data:font/woff2;base64,d09GMg==) }</style>",
+            "<image href=\"data:image/svg+xml,%3Csvg%2F%3E\"/>",
+            "<image href=\"data:TEXT/Plain;charset=utf-8,%3Csvg%2F%3E\"/>",
+            "<image href=\"data:image svg,%3Csvg%2F%3E\"/>",
+            "<image href=\"data:image/png;base64,R0lGODlh\"/>",
+            "<image href=\"<\"/>",
+            "<image href=\"x\">",
         ] {
-            assert!(!served(inner).is_empty(), "{inner}");
+            assert_eq!(served(inner), Vec::<u8>::new(), "{inner}");
         }
+        let entity =
+            format!("<!DOCTYPE svg [<!ENTITY i \"x\">]>{SVG_OPEN}<image href=\"&i;\"/></svg>");
+        assert_eq!(
+            provided(&format!(
+                "data:image/svg+xml;base64,{}",
+                encoded(entity.as_bytes())
+            )),
+            Vec::<u8>::new()
+        );
+        let png = real_png();
+        for inner in [
+            format!("<image href=\"{png}\"/>"),
+            format!("<image xlink:href=\"{png}\"/>"),
+            "<image href=\"#shape\"/>".to_string(),
+            "<metadata>metadata: none, at all</metadata>".to_string(),
+            "<style>@font-face { src: url(data:font/woff2;base64,d09GMg==) }</style>".to_string(),
+        ] {
+            assert!(!served(&inner).is_empty(), "{inner}");
+        }
+        assert_eq!(provided(&png), crate::demo::DEMO_QR_PNG);
     }
 
     #[test]
-    fn a_crafted_data_address_neither_panics_nor_slows_the_page() {
-        let cut = format!("data:,data:{}\u{e9}", "a".repeat(63));
-        assert!(super::leads_to_gzip(&cut));
+    fn judging_a_served_svg_or_an_href_stays_linear() {
         let size = 4 * 1024 * 1024;
-        for value in [
-            format!("data:,{}", "&".repeat(size)),
-            format!("data:,{}", "data:".repeat(size / 5)),
-            format!("data:,{}", "&#".repeat(size / 2)),
-        ] {
+        let within = |what: &str, judge: &dyn Fn()| {
             let started = Instant::now();
-            super::leads_to_gzip(&value);
+            judge();
             let took = started.elapsed();
-            assert!(
-                took < Duration::from_secs(2),
-                "{:?} took {took:?}",
-                &value[..8]
-            );
+            assert!(took < Duration::from_secs(2), "{what} took {took:?}");
+        };
+        for (what, href) in [
+            ("&amp;", format!("data:,{}", "&amp;".repeat(size / 5))),
+            ("data:", format!("data:,{}", "data:".repeat(size / 5))),
+            ("spaces", format!("{}data:,", " ".repeat(size))),
+        ] {
+            let svg = format!("{SVG_OPEN}<image href=\"{href}\"/></svg>");
+            within(what, &|| assert!(super::inflates(svg.as_bytes())));
+        }
+        let unparsed = format!("{SVG_OPEN}{}</svg>", "&#".repeat(size / 2));
+        within("&#", &|| assert!(super::inflates(unparsed.as_bytes())));
+        for (what, value) in [
+            ("&", format!("data:,{}", "&".repeat(size))),
+            ("data:", format!("data:,{}", "data:".repeat(size / 5))),
+            ("tabs", format!("{}data:,", "\t".repeat(size))),
+        ] {
+            within(what, &|| assert!(!super::harmless_inline(&value)));
         }
     }
 
