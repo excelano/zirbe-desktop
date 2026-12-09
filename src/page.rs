@@ -551,12 +551,12 @@ impl Renderer {
                     ..DocumentConfig::default()
                 };
                 let mut document = HtmlDocument::from_html(&self.html, config);
+                drop_compressed_svgs(&mut document);
                 if !self.images {
                     label_blocked_images(&mut document);
                 }
                 add_qr_links(&mut document, &provider, &mut seen);
                 let marked = mark_links(&mut document, &self.marks);
-                drop_compressed_svgs(&mut document);
                 (document, marked)
             };
             let (mut probe, marked) = parse(HashSet::new());
@@ -1502,7 +1502,11 @@ fn harmless(href: &str) -> bool {
         })
         .is_ok();
     let kind = url.mime_type();
-    decoded && kind.type_ == "image" && picture(&start) == Some(kind.subtype.as_str())
+    let subtype = match kind.subtype.as_str() {
+        "jpg" => "jpeg",
+        subtype => subtype,
+    };
+    decoded && kind.type_ == "image" && picture(&start) == Some(subtype)
 }
 
 fn picture(bytes: &[u8]) -> Option<&'static str> {
@@ -3228,8 +3232,10 @@ mod tests {
     #[test]
     fn a_compressed_svg_is_never_inflated() {
         let svg = zirbe_store::attachment_page("bomb.svg", GZIP);
+        let svgz = zirbe_store::attachment_page("bomb.svgz", GZIP);
         let plain = zirbe_store::attachment_page("logo.svg", b"<svg></svg>");
         assert_eq!(provided(&sources(&svg)[0]), Vec::<u8>::new());
+        assert_eq!(provided(&sources(&svgz)[0]), Vec::<u8>::new());
         assert_eq!(provided(&sources(&plain)[0]), b"<svg></svg>");
         let encoded = base64::Engine::encode(&super::STANDARD, GZIP);
         let archive = format!(
@@ -3347,18 +3353,46 @@ mod tests {
             ),
             &gzip,
         );
-        for kept in [
-            format!(
-                "<image href=\"{}\" width=\"10\" height=\"10\"/>",
-                real_png()
+        let png = real_png();
+        for (kept, href) in [
+            (
+                format!("<image href=\"{png}\" width=\"10\" height=\"10\"/>"),
+                png.as_str(),
             ),
-            "<path d=\"M0 0L10 10\" stroke=\"red\"/><image href=\"#shape\"/>".to_string(),
+            (
+                "<path d=\"M0 0L10 10\" stroke=\"red\"/><image href=\"#shape\"/>".to_string(),
+                "#shape",
+            ),
         ] {
             let html = format!("<p>{SVG_OPEN}{kept}</svg></p>");
             let sources = prepared(&html);
             assert_eq!(sources.len(), 1, "{html}");
             assert!(!super::inflates(sources[0].as_bytes()), "{}", sources[0]);
+            assert!(
+                sources[0].contains(&format!("href=\"{href}\"")),
+                "{}",
+                sources[0]
+            );
         }
+    }
+
+    #[test]
+    fn no_mark_is_made_inside_a_compressed_svg() {
+        let gzip = encoded(GZIP);
+        let png = real_png();
+        let html = format!(
+            "<p>{SVG_OPEN}<foreignObject><a href=\"https://evil.example/a\"><img src=\"{png}\" width=\"10\" height=\"10\"></a></foreignObject><image href=\"data:image/svg+xml;base64,{gzip}\"/></svg></p>"
+        );
+        let (wake, _keep) = mpsc::channel();
+        let mut renderer = Renderer::new(html, false, Marks::default(), wake, answers());
+        let document = renderer.document(800, 1.0, false);
+        let marks = document
+            .tree()
+            .iter()
+            .filter(|(_, node)| node.data.attr(LocalName::from(super::MARK)).is_some())
+            .count();
+        assert_eq!(marks, 0);
+        assert!(renderer.marked.locks.is_empty());
     }
 
     #[test]
@@ -3384,6 +3418,7 @@ mod tests {
             "<image href=\"data:TEXT/Plain;charset=utf-8,%3Csvg%2F%3E\"/>",
             "<image href=\"data:image svg,%3Csvg%2F%3E\"/>",
             "<image href=\"data:image/png;base64,R0lGODlh\"/>",
+            "<image href=\"data:image/jpg;base64,R0lGODlh\"/>",
             "<image href=\"<\"/>",
             "<image href=\"x\">",
         ] {
@@ -3403,6 +3438,8 @@ mod tests {
             format!("<image href=\"{png}\"/>"),
             format!("<image xlink:href=\"{png}\"/>"),
             "<image href=\"#shape\"/>".to_string(),
+            "<image href=\"data:image/jpg;base64,/9j/4AAQSkZJRgABAQ==\"/>".to_string(),
+            "<image href=\"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==\"/>".to_string(),
             "<metadata>metadata: none, at all</metadata>".to_string(),
             "<style>@font-face { src: url(data:font/woff2;base64,d09GMg==) }</style>".to_string(),
         ] {
