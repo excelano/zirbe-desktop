@@ -4,18 +4,14 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.27.0"
+version = "0.28.0"
 
 [locales."en-us"]
 whats-new = """
-The conversation list can be filtered to show only text messages.
-People and Sites, opened from Settings, keeps the senders you know, your favorites, the sites you trust and the senders you blocked, for every account in one place.
-A sender is shown by address until you accept the name it gives or have it in your address book. Hover over the address to see that name and accept it, or to add the sender to Known senders.
-Mail that imitates a brand, hides characters in an address, writes another address into its name, pretends to answer a message you never sent, or comes from a domain that imitates one you know is marked with a warning that says why.
-The conversation list shows senders you know, with everyone else one click away under Unknown. Notifications can be limited to known senders.
-Links in a message show the site they really go to until you approve it, and clicking one opens a panel that names the site and warns about tricks before anything opens. A setting shows every link as its address.
-A web address in a QR code, in a picture or an attachment, becomes a link you can check the same way.
-Brands spelled with look-alike letters, mailing lists that name themselves after a brand, and addresses that mix alphabets are caught too.
-Archiving no longer stops mail syncing on an account with a folder named in a non-Latin script, an email whose link has an unusual character in its scheme is shown instead of failing, and a mailing list keeps a brand's name as its title only when its sender draws no warning.
-Join and a list's unsubscribe page show who sent them and any warnings before they open, a link to a numeric address shows the whole address, a forged copy of your own message can no longer move it, or your private mail, into a mailing list, and People and Sites says why an entry was not added.
+Zirbe now helps you tell real mail from fakes.
+A sender is shown by address until you accept the name it gives or have it in your address book. Mail that imitates a brand, hides characters, writes another address into its name, pretends to answer a message you never sent, or comes from a look-alike domain is marked with a warning that says why.
+The list shows senders you know, with everyone else one click away under Unknown. People and Sites, in Settings, keeps your known senders, favorites, trusted sites and blocked senders.
+Links show the site they really go to, and clicking one opens a panel that names the site and warns about tricks before anything opens. QR codes in pictures become links you can check the same way.
+Attachments are judged by what they really are. A program, script or installer never opens from Zirbe, whoever sent it. A document with macros, an archive or an attached email opens after a warning. An attached web page opens in Zirbe's Web View, never the browser. Files Zirbe saves on Windows are marked as coming from the internet.
+The list can be filtered to text messages, and many smaller fixes are included.
 """
