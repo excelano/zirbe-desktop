@@ -4,14 +4,9 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.28.0"
+version = "0.28.1"
 
 [locales."en-us"]
 whats-new = """
-Zirbe now helps you tell real mail from fakes.
-A sender is shown by address until you accept the name it gives or have it in your address book. Mail that imitates a brand, hides characters, writes another address into its name, pretends to answer a message you never sent, or comes from a look-alike domain is marked with a warning that says why.
-The list shows senders you know, with everyone else one click away under Unknown. People and Sites, in Settings, keeps your known senders, favorites, trusted sites and blocked senders.
-Links show the site they really go to, and clicking one opens a panel that names the site and warns about tricks before anything opens. QR codes in pictures become links you can check the same way.
-Attachments are judged by what they really are. A program, script or installer never opens from Zirbe, whoever sent it. A document with macros, an archive or an attached email opens after a warning. An attached web page opens in Zirbe's Web View, never the browser. Files Zirbe saves on Windows are marked as coming from the internet.
-The list can be filtered to text messages, and many smaller fixes are included.
+Zirbe now keeps your settings, its copy of your mail and the files you open in its own app storage, so uninstalling Zirbe removes all of them. The first start after the update moves anything an earlier version kept elsewhere.
 """
