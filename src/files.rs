@@ -146,14 +146,30 @@ pub fn open(name: String, bytes: Vec<u8>) -> Reply {
 
 fn write_and_open(name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = private("attachments")?.join(written_name(name));
-    fs::write(&path, bytes)
-        .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
+    write_marked(&path, bytes)?;
     #[cfg(target_os = "linux")]
     let opened = crate::activation::open(&path);
     #[cfg(not(target_os = "linux"))]
     let opened = open::that_detached(&path);
     opened.map_err(|error| error.to_string())
 }
+
+fn write_marked(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    fs::write(path, bytes)
+        .map_err(|error| format!("{} could not be written: {error}", path.display()))?;
+    mark_from_internet(path);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn mark_from_internet(path: &Path) {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let _ = fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+#[cfg(not(windows))]
+fn mark_from_internet(_path: &Path) {}
 
 pub fn save(name: String, bytes: Vec<u8>) -> Reply {
     let (sender, receiver) = mpsc::channel();
@@ -163,8 +179,7 @@ pub fn save(name: String, bytes: Vec<u8>) -> Reply {
             .save_file();
         let result = match chosen {
             None => Ok(()),
-            Some(path) => fs::write(&path, &bytes)
-                .map_err(|error| format!("{} could not be written: {error}", path.display())),
+            Some(path) => write_marked(&path, &bytes),
         };
         let _ = sender.send(result);
     });
@@ -220,7 +235,45 @@ pub fn size(files: &[Outgoing]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_name, read_dropped, sweep, written_name};
+    use super::{file_name, mark_from_internet, read_dropped, sweep, write_marked, written_name};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("zirbe-mark-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        folder
+    }
+
+    #[test]
+    fn a_written_file_holds_its_bytes() {
+        let folder = scratch("bytes");
+        let path = folder.join("report.pdf");
+        write_marked(&path, b"data").expect("written");
+        assert_eq!(std::fs::read(&path).expect("read"), b"data");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn marking_a_file_off_windows_changes_nothing() {
+        let folder = scratch("noop");
+        let path = folder.join("report.pdf");
+        mark_from_internet(&path);
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_dir(&folder).expect("dir").count(), 0);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_written_file_carries_the_mark_of_the_web() {
+        let folder = scratch("zone");
+        let path = folder.join("report.pdf");
+        write_marked(&path, b"data").expect("written");
+        let stream = std::fs::read_to_string(format!("{}:Zone.Identifier", path.display()))
+            .expect("the zone stream");
+        assert!(stream.contains("ZoneId=3"));
+        let _ = std::fs::remove_dir_all(folder);
+    }
 
     #[test]
     fn keeps_a_name_inside_its_folder() {
