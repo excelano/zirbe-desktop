@@ -611,16 +611,19 @@ impl Renderer {
             .step_by(TILE as usize)
             .map(|top| {
                 let tall = TILE.min(height - top);
+                document.set_viewport_scroll(blitz_dom::Point {
+                    x: 0.0,
+                    y: f64::from(top) / f64::from(scale),
+                });
                 let pixels = render_to_buffer::<VelloCpuImageRenderer, _>(
-                    |scene| {
-                        blitz_paint::paint_scene(scene, document, scale as f64, width, tall, 0, top)
-                    },
+                    |scene| blitz_paint::paint_scene(scene, document, scale as f64, width, tall, 0, 0),
                     width,
                     tall,
                 );
                 ColorImage::from_rgba_premultiplied([width as usize, tall as usize], &pixels)
             })
             .collect();
+        document.set_viewport_scroll(blitz_dom::Point { x: 0.0, y: 0.0 });
         let reached = content_width(document);
         let natural = if !self.grown && reached > width as f32 / scale + 1.0 {
             self.grown = true;
@@ -1857,6 +1860,17 @@ mod tests {
             .flat_map(|tile| tile.pixels)
             .collect();
         (renderer, pixels)
+    }
+
+    #[test]
+    fn a_page_taller_than_a_tile_paints_below_it() {
+        let (_, pixels) = drawn(
+            "<div style=\"height:3000px\"></div><div style=\"height:200px;background:#ff0000\"></div>",
+        );
+        let red = egui::Color32::from_rgb(255, 0, 0);
+        let row = |y: usize| &pixels[y * 800..(y + 1) * 800];
+        assert!(row(3100).iter().all(|pixel| *pixel == red));
+        assert!(row(2900).iter().all(|pixel| *pixel != red));
     }
 
     fn host_width(renderer: &Renderer) -> f64 {
@@ -3584,3 +3598,4 @@ mod tests {
         );
     }
 }
+
