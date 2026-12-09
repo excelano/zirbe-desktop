@@ -77,6 +77,25 @@ fn running(_pid: u32) -> bool {
     true
 }
 
+fn file_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '\0') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = clean.trim().trim_start_matches('.');
+    if clean.is_empty() {
+        "attachment".into()
+    } else {
+        clean.into()
+    }
+}
+
 /// Writes a file to Zirbe's private folder and opens it in its default app,
 /// on a thread of its own, since asking for the launch can take most of a
 /// second.
@@ -141,7 +160,7 @@ pub fn pick() -> Receiver<Vec<Outgoing>> {
 
 fn read(path: &Path) -> Option<Outgoing> {
     Some(Outgoing {
-        name: zirbe_store::disk_name(&path.file_name()?.to_string_lossy()),
+        name: file_name(&path.file_name()?.to_string_lossy()),
         bytes: fs::read(path).ok()?,
     })
 }
@@ -164,7 +183,7 @@ pub fn read_dropped(
             .unwrap_or_default();
         files.extend(dropped.iter().filter_map(|file| {
             Some(Outgoing {
-                name: zirbe_store::disk_name(&file.path().file_name()?.to_string_lossy()),
+                name: file_name(&file.path().file_name()?.to_string_lossy()),
                 bytes: file.bytes().ok()?,
             })
         }));
@@ -181,7 +200,7 @@ pub fn size(files: &[Outgoing]) -> usize {
 mod tests {
     #[cfg(not(windows))]
     use super::mark_from_internet;
-    use super::{read_dropped, sweep, write_marked};
+    use super::{file_name, read_dropped, sweep, write_marked};
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let folder = std::env::temp_dir().join(format!("zirbe-mark-{}-{name}", std::process::id()));
@@ -219,6 +238,20 @@ mod tests {
             .expect("the zone stream");
         assert!(stream.contains("ZoneId=3"));
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_picked_file_keeps_its_own_name() {
+        for name in [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}.jpg",
+            "Meeting 10:30.pdf",
+            "CON.txt",
+            "Grüße.pdf",
+        ] {
+            assert_eq!(file_name(name), name);
+        }
+        assert_eq!(file_name("../../.bashrc"), "_.._.bashrc");
+        assert_eq!(file_name("..."), "attachment");
     }
 
     #[test]
