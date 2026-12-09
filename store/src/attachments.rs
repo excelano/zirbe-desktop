@@ -6,6 +6,16 @@ use crate::warnings::{code_point, is_format};
 pub const MOST_ENTRIES: usize = 10_000;
 pub const LONGEST_NAME: usize = 1_024;
 pub const LONGEST_FILE_NAME: usize = 255;
+pub const EMPTY_NAME: &str = "attachment";
+pub const RESERVED: &str = ":<>\"|?*/\\";
+pub const DEVICES: &[&str] = &["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+pub const NUMBERED_DEVICES: &[&str] = &["COM", "LPT"];
+pub const DEVICE_NUMBERS: &[&str] = &[
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u{B9}", "\u{B2}", "\u{B3}",
+];
+pub const PROGRAM_INSIDE: &str = "This archive holds a program: {entry}.";
+pub const HIDDEN_TYPE: &str = "The name hides its real type.";
+pub const HIDDEN_EXTENSION: &str = "The name hides its real type: it ends in .{extension}.";
 pub const ZIP_STARTS: &[&[u8]] = &[b"PK\x03\x04", b"PK\x05\x06"];
 pub const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 pub const DESKTOP_ENTRY: &[u8] = b"[Desktop Entry]";
@@ -402,7 +412,7 @@ pub struct Verdict {
 impl Verdict {
     pub fn text(&self) -> String {
         match &self.inside {
-            Some(entry) => format!("This archive holds a program: {}.", shown_name(entry)),
+            Some(entry) => PROGRAM_INSIDE.replace("{entry}", &shown_name(entry)),
             None => self.reason.text().to_string(),
         }
     }
@@ -741,7 +751,7 @@ pub fn disk_name(name: &str) -> String {
         .trim_end_matches(trailing)
         .chars()
         .map(|c| {
-            if c.is_control() || ":<>\"|?*/\\".contains(c) {
+            if c.is_control() || RESERVED.contains(c) {
                 '_'
             } else {
                 c
@@ -750,7 +760,7 @@ pub fn disk_name(name: &str) -> String {
         .collect();
     let clean = mapped.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     if clean.is_empty() {
-        return "attachment".into();
+        return EMPTY_NAME.into();
     }
     let mut written = clean.to_string();
     loop {
@@ -765,19 +775,12 @@ pub fn disk_name(name: &str) -> String {
 fn device(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default().trim_end();
     let device = stem.to_ascii_uppercase();
-    let numbered = ["COM", "LPT"].iter().any(|prefix| {
-        device.strip_prefix(prefix).is_some_and(|number| {
-            matches!(
-                number,
-                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        })
+    let numbered = NUMBERED_DEVICES.iter().any(|prefix| {
+        device
+            .strip_prefix(prefix)
+            .is_some_and(|number| DEVICE_NUMBERS.contains(&number))
     });
-    numbered
-        || matches!(
-            device.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        )
+    numbered || DEVICES.contains(&device.as_str())
 }
 
 fn fitted(name: &str) -> String {
@@ -837,11 +840,8 @@ pub fn shown_name(name: &str) -> String {
 
 pub fn hidden_type(name: &str) -> Option<String> {
     misleading(name).then(|| match real_extension(name) {
-        Some(extension) => format!(
-            "The name hides its real type: it ends in .{}.",
-            shown_name(&extension)
-        ),
-        None => "The name hides its real type.".to_string(),
+        Some(extension) => HIDDEN_EXTENSION.replace("{extension}", &shown_name(&extension)),
+        None => HIDDEN_TYPE.to_string(),
     })
 }
 

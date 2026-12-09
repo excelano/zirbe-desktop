@@ -17,12 +17,14 @@ use unicode_security::{MixedScript, skeleton};
 use url::form_urlencoded::byte_serialize;
 use zirbe_store::parity::{
     ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, BYTE_ORDER_MARK, COMMAND_EXTENSIONS, COMPOUND_FILE,
-    CONTENT_TYPES, DESKTOP_ENTRY, EMAIL_EXTENSIONS, EMAIL_TYPES, END_SEARCH, FORMAT, FORWARD,
-    FREE_MAIL, Folded, HTML_STARTS, LONGEST_NAME, List, MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES,
-    ODF_MACRO_FOLDERS, PROGRAM_EXTENSIONS, PROGRAM_TYPES, REPLY, SAFE_LINKS, SHORTEST_EDITED,
-    SIGNATURES, TRACKING_PARAMETERS, TRUSTED_EXTENSIONS, UNWRAPPED_LEVELS, VBA_PROJECT,
-    WEB_EXTENSIONS, WEB_TYPES, WORDPRESS_FOLDERS, ZIP_STARTS, brand_names, host_of, invisible,
-    is_public_suffix, is_reply, list_title, mixed_script, one_edit,
+    CONTENT_TYPES, DESKTOP_ENTRY, DEVICE_NUMBERS, DEVICES, EMAIL_EXTENSIONS, EMAIL_TYPES,
+    EMPTY_NAME, END_SEARCH, FORMAT, FORWARD, FREE_MAIL, Folded, HIDDEN_EXTENSION, HIDDEN_TYPE,
+    HTML_STARTS, LONGEST_FILE_NAME, LONGEST_NAME, List, MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES,
+    NUMBERED_DEVICES, ODF_MACRO_FOLDERS, PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, REPLY,
+    RESERVED, SAFE_LINKS, SHORTEST_EDITED, SIGNATURES, TRACKING_PARAMETERS, TRUSTED_EXTENSIONS,
+    UNWRAPPED_LEVELS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, WORDPRESS_FOLDERS, ZIP_STARTS,
+    brand_names, host_of, invisible, is_public_suffix, is_reply, list_title, mixed_script,
+    one_edit,
 };
 use zirbe_store::{
     Account, BRANDS, Broad, CLICK_TRACKERS, Group, Judge, Link, LinkWarning, Message, Reason,
@@ -193,6 +195,15 @@ fn rule_tables() -> String {
         lines("forwardPrefixes", owned(FORWARD)),
         constant("attachmentMostEntries", MOST_ENTRIES),
         constant("attachmentLongestName", LONGEST_NAME),
+        constant("attachmentLongestFileName", LONGEST_FILE_NAME),
+        string("attachmentEmptyName", EMPTY_NAME),
+        string("attachmentReserved", RESERVED),
+        lines("attachmentDevices", owned(DEVICES)),
+        lines("attachmentNumberedDevices", owned(NUMBERED_DEVICES)),
+        lines("attachmentDeviceNumbers", owned(DEVICE_NUMBERS)),
+        string("attachmentProgramInside", PROGRAM_INSIDE),
+        string("attachmentHiddenType", HIDDEN_TYPE),
+        string("attachmentHiddenExtension", HIDDEN_EXTENSION),
         constant("attachmentEndSearch", END_SEARCH),
         string("attachmentCompoundFile", &hex_bytes(COMPOUND_FILE)),
         lines("attachmentSignatures", signature_lines()),
@@ -337,6 +348,7 @@ fn unicode_tables() -> String {
     let mut compatibility = Vec::new();
     let mut combining: Vec<(u32, u32, String)> = Vec::new();
     let mut lowercase = Vec::new();
+    let mut extension_fold = Vec::new();
     let mut ignorable_in_case: Vec<(u32, u32, String)> = Vec::new();
     let mut cased: Vec<(u32, u32, String)> = Vec::new();
     for c in (0..=0x10FFFF).filter_map(char::from_u32) {
@@ -378,6 +390,10 @@ fn unicode_tables() -> String {
         if lower != [c] {
             lowercase.push(format!("{code:04X} {}", hex(&lower)));
         }
+        let fold: Vec<char> = c.to_uppercase().flat_map(char::to_lowercase).collect();
+        if fold != lower {
+            extension_fold.push(format!("{code:04X} {}", hex(&fold)));
+        }
         let classes = case_classes(c);
         if classes.ignorable {
             extend(&mut ignorable_in_case, code, String::new());
@@ -401,6 +417,7 @@ fn unicode_tables() -> String {
             lines("combiningClasses", ranges(combining)),
             lines("compositions", compositions),
             lines("lowercase", lowercase),
+            lines("extensionFold", extension_fold),
             lines("caseIgnorable", ranges(ignorable_in_case)),
             lines("cased", ranges(cased)),
         ],
@@ -3636,6 +3653,11 @@ fn attachment_name_inputs() -> Vec<(String, String)> {
             ("b.p\u{131}f", ""),
             ("invoice.vb\u{17F}", ""),
             ("photo.j\u{E9}pg", ""),
+            ("a.cla\u{1DF95}", ""),
+            ("a.\u{17F}h", ""),
+            ("a.\u{131}ns", ""),
+            ("a.\u{212A}sh", ""),
+            ("a.\u{DF}", ""),
             ("invoice.pdf.exe", ""),
             ("photo.JPG.scr", ""),
             ("notes.txt.js", ""),
