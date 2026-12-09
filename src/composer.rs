@@ -5,7 +5,9 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use eframe::egui::{self, Frame, Margin, RichText, TextEdit, Ui};
-use zirbe_store::{Account, Draft, MailSource, Message, Original, Outgoing, Person, Reply};
+use zirbe_store::{
+    Account, Draft, MailSource, Message, Original, Outgoing, Person, Reply, shown_name,
+};
 
 use crate::files;
 use crate::held::Held;
@@ -413,7 +415,7 @@ impl Composer {
             }
             for (index, file) in self.attachments.iter().enumerate() {
                 if ui
-                    .button(format!("{} ✕", file.name))
+                    .button(removable(&file.name))
                     .on_hover_text("Remove")
                     .clicked()
                 {
@@ -434,5 +436,21 @@ impl Composer {
                 .color(palette.failure),
             );
         }
+    }
+}
+
+fn removable(name: &str) -> String {
+    format!("{} ✕", shown_name(name))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_attached_file_s_hidden_characters_are_written_out() {
+        assert_eq!(
+            super::removable("invoice\u{202E}fdp.exe"),
+            "invoice<U+202E>fdp.exe ✕"
+        );
+        assert_eq!(super::removable("notes.txt"), "notes.txt ✕");
     }
 }
