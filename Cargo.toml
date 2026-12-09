@@ -59,7 +59,7 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 # the window's icons as empty boxes; these are the fonts egui bundles for them.
 egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
 raw-window-handle = "0.6"
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Storage", "Storage_Search", "UI_Notifications", "Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6"
 
 [features]

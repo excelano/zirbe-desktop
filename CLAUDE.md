@@ -124,7 +124,9 @@ icon on macOS in `src/main.rs`, and the Windows manifest `build.rs` embeds.
 window on a second launch and tells a live process from a dead one. On Windows
 egui takes its symbols from the fonts it bundles (`monochrome_emoji_fonts`),
 because Windows' own fonts draw some of the window's icons as empty boxes.
-Transcription and the address book are Linux only. Paths come from `dirs`.
+Transcription and the address book are Linux only. Paths come from `dirs`, except
+inside the MSIX package, where `src/paths.rs` takes them from the package's own
+storage so uninstalling removes them.
 
 The Windows build runs on winwork: `stylo`'s build script needs Python there,
 and `aws-lc-rs` compiles C, so a cross-target `cargo check` from Linux needs

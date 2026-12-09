@@ -75,6 +75,7 @@ fn main() -> eframe::Result {
     let instance = if demo {
         None
     } else {
+        paths::move_into_package();
         let Some(instance) = instance::claim(&paths::cache_dir()) else {
             return Ok(());
         };

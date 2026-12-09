@@ -11,17 +11,11 @@ use zirbe_store::{Outgoing, Reply};
 
 pub const LARGE: usize = 25 * 1024 * 1024;
 
-fn folder() -> PathBuf {
-    dirs::runtime_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join(crate::APP_ID)
-}
-
 pub fn private(kind: &str) -> Result<PathBuf, String> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let directory = folder()
+    let directory = crate::paths::work_dir()
         .join(kind)
         .join(format!("{}-{stamp}", std::process::id()));
     let mut builder = fs::DirBuilder::new();
@@ -37,7 +31,14 @@ pub fn private(kind: &str) -> Result<PathBuf, String> {
 /// Removes the working folders that earlier runs of Zirbe left behind,
 /// leaving those of another Zirbe still running.
 pub fn clear() {
-    sweep(&folder(), std::process::id(), running);
+    sweep(&crate::paths::work_dir(), std::process::id(), running);
+    if let Some(former) = crate::paths::former_work_dir() {
+        sweep(&former, std::process::id(), running);
+        for kind in fs::read_dir(&former).into_iter().flatten().flatten() {
+            let _ = fs::remove_dir(kind.path());
+        }
+        let _ = fs::remove_dir(&former);
+    }
 }
 
 /// Removes the folders under `root`'s kinds that belong to a process other

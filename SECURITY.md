@@ -64,8 +64,12 @@ attachment the user opens is written to a private folder under
 `$XDG_RUNTIME_DIR/zirbe`, which Zirbe empties each time it starts and the
 system clears at logout. A recording being encoded or transcribed, and a video
 whose first frame is being drawn, sit in the same folder until the work is
-done. On Windows the same files sit in `%APPDATA%\zirbe`,
-`%LOCALAPPDATA%\zirbe` and `%TEMP%\zirbe`.
+done. On Windows the same files sit in the package's own storage,
+`%LOCALAPPDATA%\Packages\Excelano.Zirbe_nbxmgv0sk86m4`: the settings in
+`LocalCache\Roaming\zirbe`, the synced mail in `LocalCache\Local\zirbe` and
+the private folder in `TempState\zirbe`. Windows removes that storage when
+Zirbe is uninstalled; a password stays in Credential Manager until its account
+is signed out in Zirbe.
 
 ## Verifying releases
 
