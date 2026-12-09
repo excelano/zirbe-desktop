@@ -1,3 +1,10 @@
+zirbe (0.28.1) unstable; urgency=medium
+
+  * Keep settings, cache and opened files in the package's own storage so uninstalling removes them
+  * The extension fold, device names and file-name limits reach zirbe-ios
+
+ -- David M. Anderson <david.anderson@excelano.com>  Wed, 09 Dec 2026 17:13:16 -0600
+
 zirbe (0.28.0) unstable; urgency=medium
 
   * A ZIP entry named only by an extension is judged by it, written names fit 255 bytes, and files mail programs block say so
