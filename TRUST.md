@@ -343,9 +343,8 @@ in a browser. Its links are judged, marked and opened as the
 links of a message drawn as HTML are, with the page's message standing for it,
 so the warnings and the vouching of that message's sender apply. Its pictures
 from the network load only after Show Images. On iPhone and iPad a saved web
-archive (`.mht` or `.mhtml`)
-does not open, and its chip says it opens only in Zirbe for
-desktop.
+archive (`.mht` or `.mhtml`) does not open, and its chip says it opens only in
+Zirbe for desktop.
 
 A risky file can run something or hides what it holds. Its chip is marked ⚠,
 and it opens only after a panel names the risk, such as "This document can run
