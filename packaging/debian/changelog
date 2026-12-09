@@ -1,3 +1,51 @@
+zirbe (0.28.0) unstable; urgency=medium
+
+  * A ZIP entry named only by an extension is judged by it, written names fit 255 bytes, and files mail programs block say so
+  * A file picked or dropped into the composer keeps its own name
+  * The composer shows an attached file's hidden characters written out
+  * A compressed SVG is removed before a page's links are marked, and image/jpg passes the SVG data check
+  * A file is written under the name Zirbe judged, and attachment checks cover more of what Outlook blocks
+  * A name that hides its real type says so, and the list shows attachment names as the bubble does
+  * Files Zirbe writes on Windows carry the Mark of the Web
+  * An inline SVG is checked as the SVG reader will parse it, so markup hidden in its text can't smuggle a compressed image
+  * A nested SVG image is allowed only as a real PNG, JPEG, GIF or WebP, judged by the parsers the SVG reader uses
+  * Preparing a page never panics or slows on crafted data: addresses, and SVGs with embedded fonts are drawn
+  * Every inline picture of a message is shown once, and only repeats count against the page budget
+  * A message's image references are found in linear time, and no compressed SVG reaches the SVG reader
+  * An attachment page is built off the window's thread within a size budget, and a compressed SVG is never inflated
+  * An HTML attachment opens in Email View, never the browser
+  * A raised attachment is remembered per account, and a written name holds no Windows stream or reserved character
+  * Programs never open from Zirbe, and risky files open after a warning
+  * The reason list and Latin-1 names are pinned, and vbaProject.bin is found under either separator
+  * Every input of the attachment rule reaches zirbe-ios with a case
+  * Attachment tables and cases for zirbe-ios
+  * Keep each attachment's MIME type
+  * Extensions fold as Windows compares them, and renamed ZIPs and Office files are judged by their contents
+  * An archive's own reason is named when it can't be checked
+  * Sort attachments into programs, web pages, risky files and ordinary files
+  * An invitation whose calendar part did not download is fetched again, not shown without its card
+  * A reply to a long list keeps its recipients to two rows, with every one a click away
+  * A message the server answers without its later text keeps its first part, so its folder keeps syncing
+  * A large message whose later text did not arrive is fetched again
+  * Only Apple Mail's text after an inline picture joins the bubble, as on iOS
+  * Text written after an inline picture shows in the bubble, in large messages too
+  * A list's posting address is compared with people's addresses trimmed, as zirbe-ios does
+  * A message's own fonts and style sheets do not load, only its embedded images
+  * A flex or grid container cannot hide, shrink or move the written address or host
+  * The address and host keep their case, width and direction whatever the message sets
+  * A link cannot move, space or cover where it goes
+  * A link's decoration, or a float around the address or host, cannot hide where the link goes
+  * The address a link is written as, and the host after a link, resist positioning, zoom and a transparent text fill
+  * A link written as its address cannot hide the address it shows
+  * An address written in place of a link's text resists the sender's styling, as the host after a link does
+  * The claimed-list cases test what they claim, and contacts count by the trust rules' address comparison
+  * A list can no longer claim as its address someone who writes to you or whom you know
+  * Reply-all decides which addresses are yours by the trust rules' comparison, as on iOS
+  * An entry saved with a leading @ can be removed from Favorites and Known senders
+  * A favorite or known sender with doubled @ signs is checked as the entry that would be stored
+
+ -- David M. Anderson <david.anderson@excelano.com>  Tue, 08 Dec 2026 23:18:08 -0600
+
 zirbe (0.27.0) unstable; urgency=medium
 
   * A copy of your own message never names a list, so a forged copy cannot pull your private mail into one
