@@ -551,12 +551,12 @@ impl Renderer {
                     ..DocumentConfig::default()
                 };
                 let mut document = HtmlDocument::from_html(&self.html, config);
-                defuse_compressed(&mut document);
                 if !self.images {
                     label_blocked_images(&mut document);
                 }
                 add_qr_links(&mut document, &provider, &mut seen);
                 let marked = mark_links(&mut document, &self.marks);
+                drop_compressed_svgs(&mut document);
                 (document, marked)
             };
             let (mut probe, marked) = parse(HashSet::new());
@@ -572,6 +572,7 @@ impl Renderer {
             } else {
                 let (mut document, marked) = parse(allowed);
                 add_cells(&mut document, &cells);
+                drop_compressed_svgs(&mut document);
                 document.resolve(0.0);
                 (document, marked)
             };
@@ -1483,7 +1484,7 @@ fn inflates(bytes: &[u8]) -> bool {
 }
 
 fn harmless(href: &str) -> bool {
-    let Ok(url) = data_url::DataUrl::process(href) else {
+    let Ok(url) = ::data_url::DataUrl::process(href) else {
         return !href
             .bytes()
             .filter(|byte| *byte > b' ')
@@ -1504,10 +1505,6 @@ fn harmless(href: &str) -> bool {
     decoded && kind.type_ == "image" && picture(&start) == Some(kind.subtype.as_str())
 }
 
-fn harmless_inline(href: &str) -> bool {
-    harmless(href) && harmless(&href.replace(['\t', '\n', '\r'], " "))
-}
-
 fn picture(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
@@ -1522,31 +1519,28 @@ fn picture(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn defuse_compressed(document: &mut BaseDocument) {
-    let mut found: Vec<(NodeId, QualName)> = Vec::new();
-    let mut unvisited = vec![(document.root_node().id, false)];
-    while let Some((id, in_svg)) = unvisited.pop() {
+fn drop_compressed_svgs(document: &mut BaseDocument) {
+    let mut refused = Vec::new();
+    let mut unvisited = vec![document.root_node().id];
+    while let Some(id) = unvisited.pop() {
         let Some(node) = document.get_node(id) else {
             continue;
         };
-        let element = node.data.downcast_element();
-        let in_svg = in_svg || element.is_some_and(|element| &*element.name.local == "svg");
-        if in_svg && let Some(element) = element {
-            found.extend(
-                element
-                    .attrs()
-                    .iter()
-                    .filter(|attribute| {
-                        &*attribute.name.local == "href" && !harmless_inline(&attribute.value)
-                    })
-                    .map(|attribute| (id, attribute.name.clone())),
-            );
+        let svg = node
+            .data
+            .downcast_element()
+            .is_some_and(|element| &*element.name.local == "svg");
+        if svg {
+            if inflates(node.svg_source().as_bytes()) {
+                refused.push(id);
+            }
+        } else {
+            unvisited.extend(&node.children);
         }
-        unvisited.extend(node.children.iter().map(|&child| (child, in_svg)));
     }
     let mut mutator = document.mutate();
-    for (id, name) in found {
-        mutator.set_attribute(id, name, "data:,");
+    for id in refused {
+        mutator.remove_and_drop_node(id);
     }
 }
 
@@ -3251,27 +3245,20 @@ mod tests {
         base64::Engine::encode(&super::STANDARD, bytes)
     }
 
-    fn prepared(html: &str) -> (Vec<String>, Vec<String>) {
+    fn prepared(html: &str) -> Vec<String> {
         let (wake, _keep) = mpsc::channel();
         let mut renderer = Renderer::new(html.into(), false, Marks::default(), wake, answers());
         let document = renderer.document(800, 1.0, false);
-        let elements: Vec<_> = document
+        document
             .tree()
             .iter()
-            .filter_map(|(_, node)| Some((node, node.data.downcast_element()?)))
-            .collect();
-        let hrefs = elements
-            .iter()
-            .flat_map(|(_, element)| element.attrs().iter())
-            .filter(|attribute| &*attribute.name.local == "href")
-            .map(|attribute| attribute.value.to_string())
-            .collect();
-        let sources = elements
-            .iter()
-            .filter(|(_, element)| &*element.name.local == "svg")
-            .map(|(node, _)| node.svg_source())
-            .collect();
-        (hrefs, sources)
+            .filter(|(_, node)| {
+                node.data
+                    .downcast_element()
+                    .is_some_and(|element| &*element.name.local == "svg")
+            })
+            .map(|(_, node)| node.svg_source())
+            .collect()
     }
 
     fn nested_gzip() -> Vec<(String, String)> {
@@ -3327,22 +3314,50 @@ mod tests {
 
     #[test]
     fn no_compressed_svg_in_the_html_reaches_the_svg_reader() {
+        let gzip = encoded(GZIP);
+        let unread = |html: &str, payload: &str| {
+            for source in prepared(html) {
+                assert!(!source.contains(payload), "{html}\n{source}");
+                assert!(!super::inflates(source.as_bytes()), "{html}\n{source}");
+            }
+        };
         for (href, payload) in nested_gzip() {
             for attribute in ["href", "xlink:href", "q:href"] {
                 for image in images(attribute, &href) {
-                    let html = format!("<p>{SVG_OPEN}{image}</svg></p>");
-                    let (hrefs, sources) = prepared(&html);
-                    assert!(hrefs.iter().all(|href| href == "data:,"), "{html}");
-                    assert!(
-                        sources.iter().all(|source| !source.contains(&payload)),
-                        "{html}"
-                    );
+                    unread(&format!("<p>{SVG_OPEN}{image}</svg></p>"), &payload);
                 }
             }
         }
-        for kept in [real_png(), "#shape".to_string()] {
-            let html = format!("<p>{SVG_OPEN}<image href=\"{kept}\"/></svg></p>");
-            assert_eq!(prepared(&html).0, [kept]);
+        let image = format!(
+            "<image xmlns=\"http://www.w3.org/2000/svg\" id=\"b\" href=\"data:image/svg+xml;base64,{gzip}\" width=\"10\" height=\"10\"/>"
+        );
+        for hidden in ["style", "xmp", "noembed", "noframes", "iframe"] {
+            for point in ["desc", "title", "foreignObject"] {
+                unread(
+                    &format!(
+                        "{SVG_OPEN}<{point}><{hidden}>{image}</{hidden}></{point}><use href=\"#b\" width=\"10\" height=\"10\"/></svg>"
+                    ),
+                    &gzip,
+                );
+            }
+        }
+        unread(
+            &format!(
+                "{SVG_OPEN}<desc><plaintext></plaintext></desc><image href=\"data:image/svg+xml;base64,{gzip}\"/><desc><plaintext>"
+            ),
+            &gzip,
+        );
+        for kept in [
+            format!(
+                "<image href=\"{}\" width=\"10\" height=\"10\"/>",
+                real_png()
+            ),
+            "<path d=\"M0 0L10 10\" stroke=\"red\"/><image href=\"#shape\"/>".to_string(),
+        ] {
+            let html = format!("<p>{SVG_OPEN}{kept}</svg></p>");
+            let sources = prepared(&html);
+            assert_eq!(sources.len(), 1, "{html}");
+            assert!(!super::inflates(sources[0].as_bytes()), "{}", sources[0]);
         }
     }
 
@@ -3415,12 +3430,39 @@ mod tests {
         }
         let unparsed = format!("{SVG_OPEN}{}</svg>", "&#".repeat(size / 2));
         within("&#", &|| assert!(super::inflates(unparsed.as_bytes())));
-        for (what, value) in [
-            ("&", format!("data:,{}", "&".repeat(size))),
-            ("data:", format!("data:,{}", "data:".repeat(size / 5))),
-            ("tabs", format!("{}data:,", "\t".repeat(size))),
-        ] {
-            within(what, &|| assert!(!super::harmless_inline(&value)));
+        let dropping = |inner: &dyn Fn(usize) -> String, size: usize| {
+            let mut document = HtmlDocument::from_html(
+                &format!("{SVG_OPEN}{}</svg>", inner(size)),
+                DocumentConfig::default(),
+            );
+            let started = Instant::now();
+            super::drop_compressed_svgs(&mut document);
+            let took = started.elapsed();
+            assert!(!document.tree().iter().any(|(_, node)| {
+                node.data
+                    .downcast_element()
+                    .is_some_and(|element| &*element.name.local == "svg")
+            }));
+            took
+        };
+        let inline: [(&str, &dyn Fn(usize) -> String); 3] = [
+            ("&", &|size| {
+                format!("<image href=\"data:,{}\"/>", "&".repeat(size))
+            }),
+            ("<image", &|size| {
+                format!("<desc><style>{}</style></desc>", "<image ".repeat(size / 7))
+            }),
+            ("tabs", &|size| {
+                format!("<image href=\"{}data:,\"/>", "\t".repeat(size))
+            }),
+        ];
+        for (what, inner) in inline {
+            let quarter = dropping(inner, size / 4);
+            let whole = dropping(inner, size);
+            assert!(
+                whole < quarter * 8 + Duration::from_millis(100),
+                "{what}: a quarter took {quarter:?}, the whole {whole:?}"
+            );
         }
     }
 

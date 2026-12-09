@@ -185,10 +185,11 @@ unless the user chose Show Images; then it fetches the message's or attached
 page's `<img>` sources and nothing more, and keeps a response only if it is an
 image. Neither it nor the page hands Blitz's SVG reader anything that leads
 to gzip, which that reader inflates without limit: no gzip image, no SVG that
-declares an entity or that its XML parser cannot read, and no SVG, served or
-inline in the page, whose `href` is a `data:` URL other than a PNG, JPEG, GIF
-or WebP whose bytes are that picture, judged by the `roxmltree` and `data-url`
-crates the reader itself uses. Plain IMAP or SMTP without TLS is never offered.
+declares an entity or that its XML parser cannot read, and no SVG whose `href`
+is a `data:` URL other than a PNG, JPEG, GIF or WebP whose bytes are that
+picture, judged by the `roxmltree` and `data-url` crates the reader itself
+uses. An inline `<svg>` is judged on the source Blitz will hand the reader, and
+removed from the page when it fails. Plain IMAP or SMTP without TLS is never offered.
 ffmpeg (a recommended package) and whisper.cpp (a suggested one) run on files
 in Zirbe's private runtime folder, and Zirbe never downloads a speech model.
 Server discovery is the offline table in `store/src/presets.rs`, never a
