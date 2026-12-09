@@ -5,6 +5,7 @@ use crate::warnings::{code_point, is_format};
 
 pub const MOST_ENTRIES: usize = 10_000;
 pub const LONGEST_NAME: usize = 1_024;
+pub const LONGEST_FILE_NAME: usize = 255;
 pub const ZIP_STARTS: &[&[u8]] = &[b"PK\x03\x04", b"PK\x05\x06"];
 pub const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
 pub const DESKTOP_ENTRY: &[u8] = b"[Desktop Entry]";
@@ -112,9 +113,7 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("msh2", Reason::Script),
     ("msh2xml", Reason::Script),
     ("mshxml", Reason::Script),
-    ("pcd", Reason::Script),
     ("pl", Reason::Script),
-    ("plg", Reason::Script),
     ("ps1", Reason::Script),
     ("ps1xml", Reason::Script),
     ("ps2", Reason::Script),
@@ -138,7 +137,6 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("shb", Reason::Script),
     ("shortcut", Reason::Script),
     ("shs", Reason::Script),
-    ("tmp", Reason::Script),
     ("tool", Reason::Script),
     ("vb", Reason::Script),
     ("vbe", Reason::Script),
@@ -202,10 +200,13 @@ pub const PROGRAM_EXTENSIONS: &[(&str, Reason)] = &[
     ("ops", Reason::Profile),
     ("prf", Reason::Profile),
     ("pssc", Reason::Profile),
-    ("pst", Reason::Profile),
     ("reg", Reason::Profile),
     ("theme", Reason::Profile),
     ("udl", Reason::Profile),
+    ("pcd", Reason::Blocked),
+    ("plg", Reason::Blocked),
+    ("pst", Reason::Blocked),
+    ("tmp", Reason::Blocked),
 ];
 
 pub const WEB_EXTENSIONS: &[&str] = &[
@@ -339,6 +340,7 @@ pub enum Reason {
     Installer,
     DiskImage,
     Profile,
+    Blocked,
     WebPage,
     Macros,
     Commands,
@@ -361,6 +363,9 @@ impl Reason {
             Reason::Installer => "This is an installer that adds programs to a device.",
             Reason::DiskImage => "This is a disk image, which can hold programs.",
             Reason::Profile => "This file can change a device's settings.",
+            Reason::Blocked => {
+                "Mail programs block this kind of file because it can be used to run code."
+            }
             Reason::WebPage => "This is a web page.",
             Reason::Macros => "This document can run macros.",
             Reason::Commands => "This document can run commands or open other files.",
@@ -422,19 +427,8 @@ impl From<Reason> for Verdict {
 }
 
 pub fn by_name(name: &str, mime: &str) -> Verdict {
-    let by_extension = real_extension(name).map_or(Reason::Ordinary, |extension| {
-        looked_up(
-            &extension,
-            PROGRAM_EXTENSIONS,
-            &[
-                (WEB_EXTENSIONS, Reason::WebPage),
-                (MACRO_EXTENSIONS, Reason::Macros),
-                (COMMAND_EXTENSIONS, Reason::Commands),
-                (ARCHIVE_EXTENSIONS, Reason::Archive),
-                (EMAIL_EXTENSIONS, Reason::Email),
-            ],
-        )
-    });
+    let by_extension =
+        real_extension(name).map_or(Reason::Ordinary, |extension| extension_reason(&extension));
     let essence = mime
         .split(';')
         .next()
@@ -451,6 +445,33 @@ pub fn by_name(name: &str, mime: &str) -> Verdict {
         ],
     );
     Verdict::from(by_extension).raised(by_type.into())
+}
+
+fn extension_reason(extension: &str) -> Reason {
+    looked_up(
+        extension,
+        PROGRAM_EXTENSIONS,
+        &[
+            (WEB_EXTENSIONS, Reason::WebPage),
+            (MACRO_EXTENSIONS, Reason::Macros),
+            (COMMAND_EXTENSIONS, Reason::Commands),
+            (ARCHIVE_EXTENSIONS, Reason::Archive),
+            (EMAIL_EXTENSIONS, Reason::Email),
+        ],
+    )
+}
+
+/// An entry is judged as its name is written and as an unzip tool keeps it,
+/// leading dots and all, since `.exe` alone still runs.
+fn entry_verdict(name: &str) -> Verdict {
+    let kept: String = name.chars().filter(|&c| !is_format(c)).collect();
+    let unzipped = kept
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .rsplit_once('.')
+        .map_or(Reason::Ordinary, |(_, extension)| {
+            extension_reason(&folded(extension))
+        });
+    by_name(name, "").raised(unzipped.into())
 }
 
 fn looked_up(key: &str, programs: &[(&str, Reason)], others: &[(&[&str], Reason)]) -> Reason {
@@ -570,7 +591,7 @@ fn by_listing(bytes: &[u8]) -> Verdict {
         .iter()
         .flat_map(Entry::names)
         .fold(kind.into(), |found: Verdict, name| {
-            let inner = by_name(name, "");
+            let inner = entry_verdict(name);
             if inner.group == Group::Risky {
                 found.raised(inner)
             } else {
@@ -583,7 +604,7 @@ fn program_inside(entry: &str) -> Option<(&str, Reason)> {
     let mut end = 0;
     for part in entry.split(['/', '\\']) {
         end += part.len();
-        let verdict = by_name(part, "");
+        let verdict = entry_verdict(part);
         if verdict.group == Group::Program {
             return Some((&entry[..end], verdict.reason));
         }
@@ -731,25 +752,65 @@ pub fn disk_name(name: &str) -> String {
     if clean.is_empty() {
         return "attachment".into();
     }
-    let stem = clean.split('.').next().unwrap_or_default().trim_end();
+    let mut written = clean.to_string();
+    loop {
+        written = fitted(&written);
+        if !device(&written) {
+            return written;
+        }
+        written.insert(0, '_');
+    }
+}
+
+fn device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
     let device = stem.to_ascii_uppercase();
     let numbered = ["COM", "LPT"].iter().any(|prefix| {
         device.strip_prefix(prefix).is_some_and(|number| {
             matches!(
                 number,
-                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
             )
         })
     });
-    if numbered
+    numbered
         || matches!(
             device.as_str(),
             "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
         )
-    {
-        format!("_{clean}")
+}
+
+fn fitted(name: &str) -> String {
+    let units = |text: &str| (text.len(), text.encode_utf16().count());
+    let (bytes, wide) = units(name);
+    if bytes <= LONGEST_FILE_NAME && wide <= LONGEST_FILE_NAME {
+        return name.to_string();
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension))
+            if !stem.is_empty()
+                && extension.len() < LONGEST_FILE_NAME - 4
+                && extension.encode_utf16().count() < LONGEST_FILE_NAME - 2 =>
+        {
+            (stem, &name[stem.len()..])
+        }
+        _ => (name, ""),
+    };
+    let (mut bytes, mut wide) = units(extension);
+    let kept = stem
+        .chars()
+        .take_while(|c| {
+            bytes += c.len_utf8();
+            wide += c.len_utf16();
+            bytes <= LONGEST_FILE_NAME && wide <= LONGEST_FILE_NAME
+        })
+        .count();
+    let cut: String = stem.chars().take(kept).collect();
+    if extension.is_empty() {
+        cut.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+            .to_string()
     } else {
-        clean.to_string()
+        cut + extension
     }
 }
 
@@ -1047,11 +1108,29 @@ mod tests {
         ".exe",
         "notes.\t\u{202E}",
         "letter.pdf",
+        "COM0",
+        "lpt0.txt",
     ];
+
+    fn long_names() -> Vec<String> {
+        vec![
+            format!("{}.exe.pdf", "A".repeat(251)),
+            format!("{}.exe", "\u{1F600}".repeat(100)),
+            format!("{}.pdf", "\u{65E5}".repeat(120)),
+            format!("{}.exe", "a".repeat(300)),
+            format!("x.{}", "b".repeat(300)),
+            format!("{}. . .", "c".repeat(300)),
+        ]
+    }
 
     #[test]
     fn the_name_judged_is_the_name_written() {
-        for &name in WRITTEN_NAME_CASES {
+        let long = long_names();
+        for name in WRITTEN_NAME_CASES
+            .iter()
+            .copied()
+            .chain(long.iter().map(String::as_str))
+        {
             let written = disk_name(name);
             assert_eq!(disk_name(&written), written, "{name:?}");
             for mime in ["", "application/pdf", "application/x-msdownload"] {
@@ -1100,7 +1179,55 @@ mod tests {
     }
 
     #[test]
+    fn the_name_on_disk_fits_every_file_system() {
+        for name in long_names() {
+            let written = disk_name(&name);
+            assert!(written.len() <= 255, "{written:?}");
+            assert!(written.encode_utf16().count() <= 255, "{written:?}");
+        }
+        let written = disk_name(&format!("{}.exe.pdf", "A".repeat(251)));
+        assert!(written.ends_with(".pdf"), "{written:?}");
+        assert!(written.starts_with("AAAA"), "{written:?}");
+        assert!(disk_name(&format!("{}.exe", "\u{1F600}".repeat(100))).ends_with(".exe"));
+    }
+
+    #[test]
+    fn a_zip_entry_named_only_by_its_extension_is_judged_by_it() {
+        for entry in [".exe", "docs/.lnk", ".hta", "docs\\.EXE"] {
+            assert_eq!(
+                listed("photos.zip", &[entry]).group,
+                Group::Program,
+                "{entry}"
+            );
+        }
+        assert_eq!(
+            sorted(listed(
+                "letter.docx",
+                &["[Content_Types].xml", "word/.docm"]
+            )),
+            (Group::Risky, Reason::Macros)
+        );
+    }
+
+    #[test]
+    fn files_mail_programs_block_are_programs() {
+        for name in ["a.pst", "a.tmp", "a.pcd", "a.plg"] {
+            assert_eq!(
+                sorted(by_name(name, "")),
+                (Group::Program, Reason::Blocked),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            sorted(by_name("a.ops", "")),
+            (Group::Program, Reason::Profile)
+        );
+    }
+
+    #[test]
     fn the_name_on_disk_is_never_a_windows_device() {
+        assert_eq!(disk_name("COM0"), "_COM0");
+        assert_eq!(disk_name("lpt0.txt"), "_lpt0.txt");
         assert_eq!(disk_name("CON"), "_CON");
         assert_eq!(disk_name("nul.txt"), "_nul.txt");
         assert_eq!(disk_name("com1.tar.gz"), "_com1.tar.gz");

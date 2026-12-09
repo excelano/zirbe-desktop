@@ -354,18 +354,18 @@ shared to another app or saved to Files.
 
 An ordinary file opens as any file does.
 
-A file's group is the most dangerous of what its name, its MIME type, and,
-once the file is downloaded, its first bytes and its ZIP listing say it is,
-ranked program, web page, risky, ordinary. The extensions and MIME types of
-each group are the tables in `store/src/attachments.rs`. Programs include
-scripts, shortcuts, launchers, installers, disk images and files that change a
-device's settings. Web pages are HTML, saved web archives (`.mht`) and SVG.
-Risky files are documents that can run macros (the macro-enabled Office
-formats, the legacy binary Office formats and flat OpenDocument files),
-documents that can run commands or open other files (OneNote, web queries and
-SYLK), archives, and attached emails, whether named `.eml`, `.emlx` or `.msg` or
-sent as a `message/rfc822` part, whose warning says Zirbe can't check what is
-inside them.
+A file's group is the most dangerous of what its name, its MIME type, and, once
+the file is downloaded, its first bytes and its ZIP listing say it is, ranked
+program, web page, risky, ordinary. The extensions and MIME types of each group
+are the tables in `store/src/attachments.rs`. Programs include scripts,
+shortcuts, launchers, installers, disk images, files that change a device's
+settings, and other files mail programs block because they can be used to run
+code. Web pages are HTML, saved web archives (`.mht`) and SVG. Risky files are
+documents that can run macros (the macro-enabled Office formats, the legacy
+binary Office formats and flat OpenDocument files), documents that can run
+commands or open other files (OneNote, web queries and SYLK), archives, and
+attached emails, whether named `.eml`, `.emlx` or `.msg` or sent as a
+`message/rfc822` part, whose warning says Zirbe can't check what is inside them.
 
 A name is judged by its real extension: the part after the last dot of the
 name Zirbe writes to disk, described below, ignoring case. So
@@ -378,16 +378,18 @@ Mach-O), a script (`#!`), a Windows shortcut or a desktop launcher
 (`[Desktop Entry]`) is a program, and one that begins with HTML markup (the
 starts shared-mime-info knows HTML by, such as `<!doctype html`, `<html`,
 `<div`, `<p` and `<!--`, after any byte order mark and white space, ignoring
-case) is a web page, whatever its name says. A Microsoft compound file, the container of the
-legacy Office formats and of Outlook's `.msg`, is at least risky, as a document
-that can run macros. A file that begins with a ZIP signature, or ends with a
-ZIP's directory, is judged by its listing as well.
+case) is a web page, whatever its name says. A Microsoft compound file, the
+container of the legacy Office formats and of Outlook's `.msg`, is at least
+risky, as a document that can run macros. A file that begins with a ZIP
+signature, or ends with a ZIP's directory, is judged by its listing as well.
 
 The listing is read from the ZIP's central directory alone. Nothing is
 decompressed or unpacked. An entry's name is read as UTF-8 when the ZIP flags it
 so, and as Latin-1 otherwise. An entry with an Info-ZIP Unicode Path field has
 that name judged as well, and whichever of its two names is more dangerous
-counts. When any entry's name, or the name of a folder in its path, sorts as a
+counts. An entry's name is judged both as Zirbe would write it and with its
+leading dots kept, as an unzip tool keeps them, so an entry named `.exe` is a
+program. When any entry's name, or the name of a folder in its path, sorts as a
 program, the whole file is a program and its panel names that entry. Otherwise
 an encrypted entry makes the file risky, with a warning that nothing inside it
 can be checked. A file holding `[Content_Types].xml` is Office Open XML: risky
@@ -417,8 +419,10 @@ the name it judges: its invisible and direction characters are removed, its
 trailing dots and white space of any kind trimmed, `/ \ : < > " | ? *` and
 control characters replaced with `_`, and its leading dots and white space
 trimmed, so a file manager shows its real extension. A name whose part before
-its first dot is a Windows device name, such as `CON`, `NUL`, `COM1` or `LPT1`,
-gets a leading `_`, and a name with nothing left is written `attachment`.
+its first dot is a Windows device name, such as `CON`, `NUL`, `COM0` or `LPT1`,
+gets a leading `_`, and a name with nothing left is written `attachment`. A
+name longer than 255 bytes of UTF-8 or 255 UTF-16 units loses the end of the
+part before its last dot, so its extension stays.
 
 A name hides its real type when it holds invisible or direction characters or
 ends in dots or white space, when its extension is not plain ASCII, when two or

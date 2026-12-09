@@ -137,8 +137,10 @@ fn string(name: &str, value: &str) -> String {
 fn lines(name: &str, lines: impl IntoIterator<Item = String>) -> String {
     let mut text = format!("    static let {name} = \"\"\"\n");
     for line in lines {
+        let kept = line.trim_end_matches(' ');
         text += "    ";
-        text += &escaped(&line);
+        text += &escaped(kept);
+        text += &"\\u{20}".repeat(line.len() - kept.len());
         text += "\n";
     }
     text += "    \"\"\"\n";
@@ -252,6 +254,7 @@ reasons!(
     Installer,
     DiskImage,
     Profile,
+    Blocked,
     WebPage,
     Macros,
     Commands,
@@ -3656,6 +3659,10 @@ fn attachment_name_inputs() -> Vec<(String, String)> {
             ("LPT\u{b9}.pdf", ""),
             ("Aux .doc", ""),
             ("CONIN$", ""),
+            ("COM0", ""),
+            ("lpt0.txt", ""),
+            ("a.pst", ""),
+            ("a.ops", ""),
             ("...", ""),
             (" . ", ""),
             ("\u{202E}", ""),
@@ -3692,6 +3699,14 @@ fn attachment_name_inputs() -> Vec<(String, String)> {
         ]
         .map(|(name, mime)| named(name, mime)),
     );
+    for name in [
+        format!("{}.exe.pdf", "A".repeat(251)),
+        format!("{}.exe", "\u{1F600}".repeat(100)),
+        format!("{}.pdf", "\u{65E5}".repeat(120)),
+        format!("x.{}", "b".repeat(300)),
+    ] {
+        inputs.push(named(&name, ""));
+    }
     inputs
 }
 
@@ -4277,6 +4292,18 @@ fn attachment_byte_inputs() -> Vec<(String, String, String, Vec<u8>)> {
         bytes[at + 3] = 0xE9;
         bytes
     });
+    add(
+        "entry named only by a program's extension",
+        "photos.zip",
+        "",
+        listed(&[".exe"]),
+    );
+    add(
+        "entry in a folder named only by a shortcut's extension",
+        "photos.zip",
+        "",
+        listed(&["docs/.lnk"]),
+    );
     add(
         "entry named with a hidden character",
         "photos.zip",
