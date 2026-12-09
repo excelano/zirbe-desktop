@@ -3188,6 +3188,9 @@ impl App {
                             .size(13.0)
                             .color(palette.text),
                     );
+                    if let Some(hidden) = file_panel::hidden_type(name) {
+                        ui.label(RichText::new(hidden).size(12.5).color(palette.warning));
+                    }
                 } else if !files.is_empty() {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -3200,7 +3203,7 @@ impl App {
                                 &palette,
                             ));
                             if let Some(chosen) =
-                                bubbles::attachment_choice(&chip, index, &verdict)
+                                bubbles::attachment_choice(&chip, name, index, &verdict)
                             {
                                 choice = Some(chosen);
                             }

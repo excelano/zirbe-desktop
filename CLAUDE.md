@@ -36,9 +36,10 @@ local part or first domain label mixes alphabets), `brands.rs` (the brands and
 their domains that the brand and look-alike warnings check), `links.rs` (where a
 link leads after unwrapping, whether its site is approved, and the link
 warnings), `attachments.rs` (an attachment's group, program, web page, risky or
-ordinary, from its name, MIME type, first bytes and ZIP listing, and the name it
-is shown and written under), `search.rs` (word-start matching that ignores case
-and accents), `invite.rs` (the text/calendar reader behind invitation cards),
+ordinary, from its name, MIME type, first bytes and ZIP listing, the name it is
+shown under, and the hidden characters a written name drops), `search.rs`
+(word-start matching that ignores case and accents), `invite.rs` (the
+text/calendar reader behind invitation cards),
 `kinds.rs` (the kinds a message is, from its parts and headers, that
 notification rules match), `thread.rs` (the conversation rules, as connected
 components over the threading headers, and a list's title, its sender's domain

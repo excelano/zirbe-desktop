@@ -102,7 +102,7 @@ fn written_name(name: &str) -> String {
         .trim_end_matches(trailing)
         .chars()
         .map(|c| {
-            if c.is_ascii_control() || ":<>\"|?*".contains(c) {
+            if c.is_control() || ":<>\"|?*".contains(c) {
                 '_'
             } else {
                 c
@@ -334,6 +334,7 @@ mod tests {
             );
         }
         assert_eq!(written_name("x.exe:foo.pdf"), "x.exe_foo.pdf");
+        assert_eq!(written_name("next\u{85}line.txt"), "next_line.txt");
     }
 
     #[test]

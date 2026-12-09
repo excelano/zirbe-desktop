@@ -609,12 +609,12 @@ impl Demo {
                 vec![freight.clone()],
                 vec![
                     Line {
-                        attachments: &["setup.exe", "invoice.pdf.exe", "photos.zip"],
+                        attachments: &["setup.exe", "invoice.pdf.exe", "scan.pdf", "photos.zip"],
                         seen: false,
                         ..line(
                             freight.clone(),
                             at(0, 10, 4),
-                            "Here is the installer for the new tracking app, the invoice, and the photos from the depot.",
+                            "Here is the installer for the new tracking app, the invoice, the scanned delivery note, and the photos from the depot.",
                         )
                     },
                     Line {
@@ -1034,6 +1034,7 @@ const ATTACHMENT_TYPES: &[(&str, &str)] = &[
     ("menu.pdf", "application/pdf"),
     ("photos.zip", "application/zip"),
     ("ridge-loop.gpx", "application/gpx+xml"),
+    ("scan.pdf", "application/pdf"),
     ("setup.exe", "application/x-msdownload"),
     ("statement.html", "text/html"),
     (QR_ATTACHMENT, "image/png"),
@@ -1048,7 +1049,7 @@ fn attachment_type(name: &str) -> &'static str {
 
 fn sample_file(name: &str) -> Option<Vec<u8>> {
     Some(match name {
-        "setup.exe" | "invoice.pdf.exe" => PROGRAM.to_vec(),
+        "setup.exe" | "invoice.pdf.exe" | "scan.pdf" => PROGRAM.to_vec(),
         "photos.zip" => zip(&[
             ("depot/loading-bay.jpg", b"\xFF\xD8\xFF\xE0 a sample photo"),
             ("depot/forklift.jpg", b"\xFF\xD8\xFF\xE0 a sample photo"),
@@ -1409,6 +1410,7 @@ mod tests {
                     Group::Program,
                     None
                 ),
+                ("scan.pdf".into(), Group::Ordinary, Group::Program, None),
                 (
                     "photos.zip".into(),
                     Group::Risky,

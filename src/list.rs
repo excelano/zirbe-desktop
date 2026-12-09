@@ -148,7 +148,10 @@ fn snippet(conversation: &Conversation, account: Option<&Account>) -> String {
     } else if text.is_empty() && !transcript.is_empty() {
         transcript.to_string()
     } else if text.is_empty() && !files.is_empty() {
-        let names: Vec<&str> = files.into_iter().map(|(_, name)| name.as_str()).collect();
+        let names: Vec<String> = files
+            .into_iter()
+            .map(|(_, name)| zirbe_store::shown_name(name))
+            .collect();
         format!("Attachment: {}", names.join(", "))
     } else {
         text
@@ -394,6 +397,19 @@ mod tests {
             warnings,
             ..meeting_message("ana@example.com", Invite::default())
         }
+    }
+
+    #[test]
+    fn an_attachment_s_name_in_the_preview_shows_its_hidden_characters() {
+        let message = Message {
+            attachments: vec!["invoice\u{202E}fdp.exe".into()],
+            ..meeting_message("ana@example.com", Invite::default())
+        };
+        let message = Message {
+            invite: None,
+            ..message
+        };
+        assert_eq!(preview(message), "Attachment: invoice<U+202E>fdp.exe");
     }
 
     #[test]

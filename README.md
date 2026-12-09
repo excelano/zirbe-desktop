@@ -98,18 +98,18 @@ person who wrote the message. The quoted history that most mailers append
 is folded away, leaving each bubble with what that message said, and a Show
 quoted text link under the bubble brings it back.
 
-A program, a script, an installer, or an archive holding one is marked in red on
-its chip and never opens from Zirbe: clicking it says what the file is and
-offers only Save As. An HTML attachment opens in Web View with its links
-checked, not in your browser. A document that can run macros, an archive Zirbe
-can't see into, or an attached email is marked in amber and opens after a
-warning that says why. A file is judged by its bytes and the list of files in it
-as well as by its name, so a program renamed `invoice.pdf` still does not open,
-and no sender is trusted enough to change that. Invisible characters in a file's
-name are shown written out and left out of the name it is saved under, so its
-real extension shows. On Windows, every file Zirbe opens or saves is marked as
-coming from the internet, so Office opens it in Protected View.
-[TRUST.md](TRUST.md#attachments) states the rules.
+A program, a script or an installer is marked in red on its chip, and so is an
+archive once Zirbe finds one inside, and none of them opens from Zirbe: clicking
+one says what the file is and offers only Save As. An HTML attachment opens in
+Web View with its links checked, not in your browser. A document that can run
+macros, an archive Zirbe can't see into, or an attached email is marked in amber
+and opens after a warning that says why. A file is judged by its bytes and the
+list of files in it as well as by its name, so a program renamed `invoice.pdf`
+still does not open, and no sender is trusted enough to change that. Invisible
+characters in a file's name are shown written out and left out of the name it is
+saved under, and a name that hides its real type says so. On Windows, every file
+Zirbe opens or saves is marked as coming from the internet, so Office opens it
+in Protected View. [TRUST.md](TRUST.md#attachments) states the rules.
 
 It signs in to any IMAP and SMTP account with a password or an app-specific
 password, and knows the servers of the large providers from the address alone.

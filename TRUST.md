@@ -63,7 +63,7 @@ address, two facts are noted without alarm: where replies go, when the message's
 Reply-To is at another registrable domain than the sender's, and that it is the
 first message from that address Zirbe holds, which is never noted on the user's
 own mail or on a copy in the Drafts folder from one of the account's own
-addresses. Email View, and a message's HTML maximized in the reading pane, show
+addresses. Web View, and a message's HTML maximized in the reading pane, show
 the same address, warnings and notes above the page.
 
 Hovering over a sender's address opens a panel with the name the sender claims,
@@ -80,7 +80,7 @@ when any message from that address has warnings, the panel first lists every
 warning on mail from that address under "This clears:" and adds the sender only
 when the user confirms. On the post that a private reply answers, the panel
 lists that post's warnings, though its banner is hidden there. For a message
-Zirbe has not judged, such as one Email View still shows after it has left its
+Zirbe has not judged, such as one Web View still shows after it has left its
 conversation, the panel shows only the name it claims and the other addresses at
 which the user knows that name. The panel changes nothing until the user clicks,
 and Zirbe never prompts the user to accept a name.
@@ -338,8 +338,8 @@ setup.scr.", and that Zirbe doesn't open programs. On the desktop the panel
 offers Save As; on iPhone and iPad it offers nothing more, and a program is
 neither shared to another app nor saved to Files.
 
-A web page opens in Zirbe's own view of a message's HTML, Email View on the
-desktop, and never in a browser. Its links are judged, marked and opened as the
+A web page opens in Web View, Zirbe's own view of a message's HTML, and never
+in a browser. Its links are judged, marked and opened as the
 links of a message drawn as HTML are, with the page's message standing for it,
 so the warnings and the vouching of that message's sender apply. Its pictures
 from the network load only after Show Images.
@@ -409,11 +409,18 @@ Wherever an attachment's name is shown, its invisible and direction characters,
 and any white space other than a single space between two visible characters,
 are written out as their code points, as an address's hidden characters are.
 The name Zirbe writes to disk, to open a file or as Save As's suggestion, has
-those characters removed, its leading and trailing dots and white space
-trimmed, and `/ \ : < > " | ? *` and control characters replaced with
-`_`, so a file manager shows its real extension. A name whose part before its
-first dot is a Windows device name, such as `CON`, `NUL`, `COM1` or `LPT1`,
+its invisible and direction characters removed, its leading and trailing dots
+and white space trimmed, and `/ \ : < > " | ? *` and control characters replaced
+with `_`, so a file manager shows its real extension. A name whose part before
+its first dot is a Windows device name, such as `CON`, `NUL`, `COM1` or `LPT1`,
 gets a leading `_`, and a name with nothing left is written `attachment`.
+
+A name hides its real type when it holds invisible or direction characters or
+ends in dots or spaces, when its extension is not plain ASCII, when two or more
+white space characters come before its extension, or when a program's name has a
+second extension, as `invoice.pdf.exe` does. Wherever the file's verdict is
+shown, in its panel, its chip's hover text and above it in Web View, such a name
+gets a line naming the extension it really ends in.
 
 On Windows, every file Zirbe writes, to open it or by Save As, gets a
 `Zone.Identifier` stream marking it as from the internet (`ZoneId=3`), so

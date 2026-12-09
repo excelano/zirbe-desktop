@@ -191,7 +191,7 @@ impl WebBubble {
                         look.text,
                         look.palette,
                     ));
-                    if let Some(choice) = bubbles::attachment_choice(&chip, index, &verdict) {
+                    if let Some(choice) = bubbles::attachment_choice(&chip, name, index, &verdict) {
                         self.events.push(Event::Attachment(choice));
                     }
                 }

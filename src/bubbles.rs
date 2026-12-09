@@ -676,13 +676,25 @@ pub fn attachment_button(
     .truncate()
 }
 
-pub fn attachment_choice(chip: &egui::Response, index: usize, verdict: &Verdict) -> Option<Choice> {
+pub fn chip_hint(name: &str, verdict: &Verdict) -> String {
     let hint = match verdict.group {
         Group::Program => format!("{} {}", verdict.text(), file_panel::PROGRAMS),
         Group::Risky => format!("{} Click to open, right-click to save", verdict.text()),
         Group::WebPage | Group::Ordinary => "Click to open, right-click to save".into(),
     };
-    let chip = chip.clone().on_hover_text(hint);
+    match file_panel::hidden_type(name) {
+        Some(hidden) => format!("{hidden} {hint}"),
+        None => hint,
+    }
+}
+
+pub fn attachment_choice(
+    chip: &egui::Response,
+    name: &str,
+    index: usize,
+    verdict: &Verdict,
+) -> Option<Choice> {
+    let chip = chip.clone().on_hover_text(chip_hint(name, verdict));
     file_menu(&chip, index).or(chip.clicked().then_some(Choice::Open(index)))
 }
 
@@ -1240,7 +1252,7 @@ fn thumbnail(
             Color32::WHITE,
         );
     }
-    attachment_choice(&response, index, verdict)
+    attachment_choice(&response, name, index, verdict)
 }
 
 fn chip(link: &str, marks: &Marks) -> Option<(String, bool)> {
@@ -1623,7 +1635,7 @@ fn bubble(
             player(ui, spot, name, index, sound, color)
         } else {
             let chip = ui.put(spot, attachment_button(name, &verdict, color, palette));
-            attachment_choice(&chip, index, &verdict)
+            attachment_choice(&chip, name, index, &verdict)
         };
         if choice.is_some() {
             chosen = choice;
@@ -1639,7 +1651,8 @@ mod tests {
     use zirbe_store::{Alert, Conversation, Invite, Message, Person, Warning};
 
     use super::{
-        Raised, chip, chip_color, chip_label, folds_more, judged_copy, notes, raised_key, verdict,
+        Raised, chip, chip_color, chip_hint, chip_label, folds_more, judged_copy, notes,
+        raised_key, verdict,
     };
     use crate::page::Marks;
     use crate::settings::Settings;
@@ -1844,6 +1857,19 @@ mod tests {
         assert_eq!(chip_label("setup.exe", &program), "⛔ setup.exe");
         assert_eq!(chip_label("plan.docm", &risky), "⚠ plan.docm");
         assert_eq!(chip_label("report.pdf", &ordinary), "📎 report.pdf");
+    }
+
+    #[test]
+    fn a_chip_s_hint_says_when_the_name_hides_its_real_type() {
+        for name in ["invoice.pdf.exe", "report.pdf      .exe"] {
+            let hint = chip_hint(name, &zirbe_store::by_name(name, ""));
+            assert!(
+                hint.starts_with("The name hides its real type: it ends in .exe. "),
+                "{hint}"
+            );
+        }
+        let plain = chip_hint("setup.exe", &zirbe_store::by_name("setup.exe", ""));
+        assert!(!plain.contains("hides"));
     }
 
     #[test]
