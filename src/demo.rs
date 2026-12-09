@@ -176,6 +176,11 @@ fn kinds_of(message: &Message) -> Vec<Kind> {
 fn settle(conversation: &mut Conversation) {
     for message in &mut conversation.messages {
         message.kinds = kinds_of(message);
+        message.attachment_types = message
+            .attachments
+            .iter()
+            .map(|name| attachment_type(name).to_string())
+            .collect();
     }
     let messages = &conversation.messages;
     conversation.unread = messages.iter().filter(|message| !message.seen).count();
@@ -450,6 +455,7 @@ impl Demo {
             "desk@tidewell-parcel.example",
         );
         let statement = person("notices@glenmoor-pay.example", "mail@quillmoor.example");
+        let freight = person("Corin Vale", "corin@vale-freight.example");
         let conversations = vec![
             conversation(
                 "hike",
@@ -596,6 +602,31 @@ impl Demo {
                         "Your November statement is ready to view. Sign in to see your balance and recent activity.",
                     )
                 }],
+            ),
+            conversation(
+                "files",
+                FILES,
+                vec![freight.clone()],
+                vec![
+                    Line {
+                        attachments: &["setup.exe", "invoice.pdf.exe", "photos.zip"],
+                        seen: false,
+                        ..line(
+                            freight.clone(),
+                            at(0, 10, 4),
+                            "Here is the installer for the new tracking app, the invoice, and the photos from the depot.",
+                        )
+                    },
+                    Line {
+                        attachments: &["budget.xlsm", "statement.html", "menu.pdf"],
+                        seen: false,
+                        ..line(
+                            freight.clone(),
+                            at(0, 10, 6),
+                            "And the budget, your account statement and Friday's lunch menu.",
+                        )
+                    },
+                ],
             ),
             archived(conversation(
                 "books",
@@ -929,6 +960,8 @@ impl MailSource for Demo {
             chime()
         } else if name == QR_ATTACHMENT {
             DEMO_QR_PNG.to_vec()
+        } else if let Some(bytes) = sample_file(&name) {
+            bytes
         } else {
             format!("A sample attachment named {name}.\n").into_bytes()
         };
@@ -973,6 +1006,122 @@ const NEWSLETTER: &str = "Trail notes: December";
 const BUTTON_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAcCAIAAAARGi3VAAAAQElEQVR42u3QMQ0AAAgDsPlBCzrw7wAHPLxNqqCpaQ5RIEiQIEGCBAkShCBBggQJEiRIEIIECRIkSJAgQQgS9LPgVyYIBm+ZEAAAAABJRU5ErkJggg==";
 const LINKS: &str = "Spring offers at Lindenmoor";
 const QR_ATTACHMENT: &str = "pre-order-qr.png";
+const FILES: &str = "Files for Friday";
+const PROGRAM: &[u8] = b"MZ\x90\x00\x03\x00\x00\x00This sample stands in for a Windows program.\n";
+const STATEMENT_PAGE: &str = "<!DOCTYPE html><html><body style=\"margin:0;background:#eef1f5;font:16px/1.5 sans-serif;color:#1d2733\">\
+     <div style=\"max-width:420px;margin:48px auto;background:#ffffff;border-radius:8px;padding:32px\">\
+     <h2 style=\"margin:0 0 4px;color:#123c69\">Glenmoor Pay</h2>\
+     <p style=\"margin:0 0 24px;color:#5b6773\">Your November statement is ready.</p>\
+     <p style=\"margin:0 0 4px\">Email address</p>\
+     <div style=\"border:1px solid #c3ccd6;border-radius:4px;height:36px;margin-bottom:16px\"></div>\
+     <p style=\"margin:0 0 4px\">Password</p>\
+     <div style=\"border:1px solid #c3ccd6;border-radius:4px;height:36px;margin-bottom:24px\"></div>\
+     <a href=\"https://glenmoor-pay.account-check.example/signin\" style=\"display:block;background:#123c69;color:#ffffff;\
+     text-align:center;text-decoration:none;padding:12px;border-radius:4px\">Sign in to view your statement</a>\
+     </div></body></html>";
+
+const ATTACHMENT_TYPES: &[(&str, &str)] = &[
+    ("Voice message.wav", "audio/wav"),
+    ("agenda.pdf", "application/pdf"),
+    ("attachment", "text/calendar"),
+    (
+        "budget.xlsm",
+        "application/vnd.ms-excel.sheet.macroEnabled.12",
+    ),
+    ("invite.ics", "text/calendar"),
+    ("invoice-2026-114.pdf", "application/pdf"),
+    ("invoice.pdf.exe", "application/pdf"),
+    ("menu.pdf", "application/pdf"),
+    ("photos.zip", "application/zip"),
+    ("ridge-loop.gpx", "application/gpx+xml"),
+    ("setup.exe", "application/x-msdownload"),
+    ("statement.html", "text/html"),
+    (QR_ATTACHMENT, "image/png"),
+];
+
+fn attachment_type(name: &str) -> &'static str {
+    ATTACHMENT_TYPES
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or("", |(_, mime)| mime)
+}
+
+fn sample_file(name: &str) -> Option<Vec<u8>> {
+    Some(match name {
+        "setup.exe" | "invoice.pdf.exe" => PROGRAM.to_vec(),
+        "photos.zip" => zip(&[
+            ("depot/loading-bay.jpg", b"\xFF\xD8\xFF\xE0 a sample photo"),
+            ("depot/forklift.jpg", b"\xFF\xD8\xFF\xE0 a sample photo"),
+            ("setup.scr", PROGRAM),
+        ]),
+        "budget.xlsm" => zip(&[
+            (
+                "[Content_Types].xml",
+                b"<?xml version=\"1.0\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>",
+            ),
+            ("xl/workbook.xml", b"<workbook/>"),
+            ("xl/vbaProject.bin", b"a sample macro project"),
+        ]),
+        "statement.html" => STATEMENT_PAGE.as_bytes().to_vec(),
+        _ => return None,
+    })
+}
+
+fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    const VERSION: u16 = 20;
+    const FIRST_DAY: u16 = 0x21;
+    let mut bytes = Vec::new();
+    let mut directory = Vec::new();
+    for (name, data) in entries {
+        let offset = bytes.len() as u32;
+        let fields = |record: &mut Vec<u8>| {
+            record.extend_from_slice(&0u16.to_le_bytes());
+            record.extend_from_slice(&0u16.to_le_bytes());
+            record.extend_from_slice(&0u16.to_le_bytes());
+            record.extend_from_slice(&FIRST_DAY.to_le_bytes());
+            record.extend_from_slice(&crc32(data).to_le_bytes());
+            record.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            record.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            record.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            record.extend_from_slice(&0u16.to_le_bytes());
+        };
+        bytes.extend_from_slice(b"PK\x03\x04");
+        bytes.extend_from_slice(&VERSION.to_le_bytes());
+        fields(&mut bytes);
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(data);
+        directory.extend_from_slice(b"PK\x01\x02");
+        directory.extend_from_slice(&VERSION.to_le_bytes());
+        directory.extend_from_slice(&VERSION.to_le_bytes());
+        fields(&mut directory);
+        directory.extend_from_slice(&[0; 10]);
+        directory.extend_from_slice(&offset.to_le_bytes());
+        directory.extend_from_slice(name.as_bytes());
+    }
+    let start = bytes.len() as u32;
+    let count = entries.len() as u16;
+    bytes.extend_from_slice(&directory);
+    bytes.extend_from_slice(b"PK\x05\x06");
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&count.to_le_bytes());
+    bytes.extend_from_slice(&count.to_le_bytes());
+    bytes.extend_from_slice(&(directory.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&start.to_le_bytes());
+    bytes.extend_from_slice(&0u16.to_le_bytes());
+    bytes
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            if crc & 1 == 0 {
+                crc >> 1
+            } else {
+                (crc >> 1) ^ 0xEDB8_8320
+            }
+        })
+    })
+}
 
 pub(crate) const DEMO_QR_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -1120,7 +1269,7 @@ fn chime() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use zirbe_store::Warning;
+    use zirbe_store::{Group, Warning};
 
     use super::*;
     use crate::filter::Filter;
@@ -1219,6 +1368,63 @@ mod tests {
         let decoded = image::load_from_memory_with_format(DEMO_QR_PNG, image::ImageFormat::Png)
             .expect("the QR PNG decodes");
         assert!(decoded.width() > 100 && decoded.width() == decoded.height());
+    }
+
+    #[test]
+    fn the_demo_files_sort_into_each_group_by_their_bytes() {
+        let demo = Demo::new();
+        let conversations = demo.conversations();
+        let files = conversations
+            .iter()
+            .find(|conversation| conversation.title == FILES)
+            .expect("the files sample");
+        let sorted: Vec<(String, Group, Group, Option<String>)> = files
+            .messages
+            .iter()
+            .flat_map(|message| (0..message.attachments.len()).map(move |index| (message, index)))
+            .map(|(message, index)| {
+                let name = message.attachments[index].clone();
+                let mime = message.attachment_type(index);
+                let bytes = demo
+                    .attachment(ME, message, index)
+                    .recv()
+                    .unwrap()
+                    .expect("the sample's bytes");
+                let found = zirbe_store::by_bytes(&name, mime, &bytes);
+                (
+                    name.clone(),
+                    zirbe_store::by_name(&name, mime).group,
+                    found.group,
+                    found.inside,
+                )
+            })
+            .collect();
+        assert_eq!(
+            sorted,
+            [
+                ("setup.exe".into(), Group::Program, Group::Program, None),
+                (
+                    "invoice.pdf.exe".into(),
+                    Group::Program,
+                    Group::Program,
+                    None
+                ),
+                (
+                    "photos.zip".into(),
+                    Group::Risky,
+                    Group::Program,
+                    Some("setup.scr".into())
+                ),
+                ("budget.xlsm".into(), Group::Risky, Group::Risky, None),
+                (
+                    "statement.html".into(),
+                    Group::WebPage,
+                    Group::WebPage,
+                    None
+                ),
+                ("menu.pdf".into(), Group::Ordinary, Group::Ordinary, None),
+            ]
+        );
     }
 
     #[test]

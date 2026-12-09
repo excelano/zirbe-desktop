@@ -324,6 +324,102 @@ applies, Approve Site and Open is not offered, Open Once reads Open Anyway, and
 it and Open Without Tracking stand apart after Cancel, which holds the keyboard
 focus.
 
+## Attachments
+
+Each attachment is sorted into one of four groups: programs, web pages, risky
+files and ordinary files. The group alone decides what Zirbe does with the
+file. Who sent it plays no part, so a known sender, a favorite or an approved
+site never makes a file easier to open.
+
+A program never opens from Zirbe. Its chip is red and marked ⛔, and clicking
+it, or choosing Open or Save As from its menu, opens a panel that says what the
+file is, such as "This is a Windows program." or "This archive holds a program:
+setup.scr.", and that Zirbe doesn't open programs. On the desktop the panel
+offers Save As; on iPhone and iPad it offers nothing more, and a program is
+neither shared to another app nor saved to Files.
+
+A web page opens in Zirbe's own view of a message's HTML, Email View on the
+desktop, and never in a browser. Its links are judged, marked and opened as the
+links of a message drawn as HTML are, with the page's message standing for it,
+so the warnings and the vouching of that message's sender apply. Its pictures
+from the network load only after Show Images.
+
+A risky file can run something or hides what it holds. Its chip is marked ⚠,
+and it opens only after a panel names the risk, such as "This document can run
+macros." or "Zirbe can't check what's inside this archive.", with Open and
+Cancel, Cancel holding the keyboard focus. Save As on the desktop saves it
+without the panel. On iPhone and iPad, QuickLook previews a risky file without
+the panel, since QuickLook runs nothing, and the panel comes before the file is
+shared to another app or saved to Files.
+
+An ordinary file opens as any file does.
+
+A file's group is the most dangerous of what its name, its MIME type, and,
+once the file is downloaded, its first bytes and its ZIP listing say it is,
+ranked program, web page, risky, ordinary. The extensions and MIME types of
+each group are the tables in `store/src/attachments.rs`. Programs include
+scripts, shortcuts, launchers, installers, disk images and files that change a
+device's settings. Web pages are HTML, saved web archives (`.mht`) and SVG.
+Risky files are documents that can run macros (the macro-enabled Office
+formats, the legacy binary Office formats and flat OpenDocument files),
+documents that can run commands or open other files (OneNote, web queries and
+SYLK), archives, and attached emails, whether named `.eml`, `.emlx` or `.msg` or
+sent as a `message/rfc822` part, whose warning says Zirbe can't check what is
+inside them.
+
+A name is judged by its real extension: the part after its last dot once
+invisible and direction characters are removed and trailing dots and spaces are
+trimmed, ignoring case. So `report.pdf.exe.` and `invoice<U+202E>fdp.exe` are
+judged as `.exe`. A MIME type is judged without its parameters, ignoring case.
+
+A file whose bytes begin as a Windows, Linux or Mac program (`MZ`, ELF or
+Mach-O), a script (`#!`), a Windows shortcut or a desktop launcher
+(`[Desktop Entry]`) is a program, and one that begins as an HTML document
+(`<!doctype html` or `<html`, after any byte order mark and white space,
+ignoring case) is a web page, whatever its name says. A Microsoft compound
+file, the container of the legacy Office formats and of Outlook's `.msg`, is at
+least risky, as a document that can run macros. A file that begins with a ZIP
+signature, or ends with a ZIP's directory, is judged by its listing as well.
+
+The listing is read from the ZIP's central directory alone. Nothing is
+decompressed or unpacked. An entry's name is read as UTF-8 when the ZIP flags
+it so, and as Latin-1 otherwise. When any entry's name, or the name of a folder
+in its path, sorts as a program, the whole file is a program and its panel
+names that entry. Otherwise an encrypted entry makes the file risky, with a
+warning that nothing inside it can be checked. A file holding
+`[Content_Types].xml` is Office Open XML: risky as a macro document when an
+entry in any folder is named `vbaProject.bin`, and ordinary otherwise. A file
+holding a `mimetype` entry is OpenDocument: risky as a macro document when it
+has entries under `Basic/` or `Scripts/`, and ordinary otherwise. Any other
+ZIP, a Slipcase included, is a risky archive whatever its name, so renaming a
+ZIP never makes it ordinary. An entry whose name sorts as risky, such as an
+archive, a macro document or an attached email, makes the file risky. A ZIP
+that cannot be listed is risky, with a warning that Zirbe can't read its list
+of files: one that is truncated or damaged, split across disks, or holds more
+than 10,000 entries or an entry name longer than 1,024 bytes. RAR, 7z and
+other archive formats are not read. Their names and types make them risky.
+
+Before a file is downloaded, its chip shows the group its name and MIME type
+give. When it is downloaded to open or save, its bytes can raise the group and
+never lower it, and the open or save follows the raised group: a "PDF" whose
+bytes are a program does not open, and its chip shows it as a program for the
+rest of the session.
+
+Wherever an attachment's name is shown, its invisible and direction characters,
+and any white space other than a single space between two visible characters,
+are written out as their code points, as an address's hidden characters are.
+The name Zirbe writes to disk, to open a file or as Save As's suggestion, has
+those characters removed, its leading and trailing dots and white space
+trimmed, and `/ \ : < > " | ? *` and control characters replaced with
+`_`, so a file manager shows its real extension. A name whose part before its
+first dot is a Windows device name, such as `CON`, `NUL`, `COM1` or `LPT1`,
+gets a leading `_`, and a name with nothing left is written `attachment`.
+
+On Windows, every file Zirbe writes, to open it or by Save As, gets a
+`Zone.Identifier` stream marking it as from the internet (`ZoneId=3`), so
+Office opens it in Protected View and SmartScreen checks a program before it
+runs. When the stream cannot be written, the file still opens or saves.
+
 ## How trust is granted
 
 Trust is granted only by the user's deliberate acts: adding a known sender,

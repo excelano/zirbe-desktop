@@ -235,7 +235,9 @@ pub fn size(files: &[Outgoing]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_name, mark_from_internet, read_dropped, sweep, write_marked, written_name};
+    #[cfg(not(windows))]
+    use super::mark_from_internet;
+    use super::{file_name, read_dropped, sweep, write_marked, written_name};
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let folder = std::env::temp_dir().join(format!("zirbe-mark-{}-{name}", std::process::id()));

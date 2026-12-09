@@ -35,65 +35,67 @@ never wrote in, a domain that imitates one the user knows, and an address whose
 local part or first domain label mixes alphabets), `brands.rs` (the brands and
 their domains that the brand and look-alike warnings check), `links.rs` (where a
 link leads after unwrapping, whether its site is approved, and the link
-warnings), `search.rs` (word-start matching that ignores case and accents),
-`invite.rs` (the text/calendar reader behind invitation cards), `kinds.rs` (the
-kinds a message is, from its parts and headers, that notification rules match),
-`thread.rs` (the conversation rules, as connected components over the threading
-headers, and a list's title, its sender's domain when the list names itself
-after a brand its sender is not), `compose.rs` (reply recipients and the
-outgoing message), `secrets.rs` (keyring-core), `cache.rs`, and `server.rs`,
-the `Server` and `Session` traits every IMAP, SMTP and keyring call of the
-worker goes through, with `Live` as the real implementation. Its tests in
-`store/src/tests/` drive a `Store` through `MailSource` the way the window
-does: `worker.rs` against `fake.rs`, an in-memory server that logs each command
-it receives and can be told to fail one, and `live.rs`, ignored by default,
-against a real test account, seeding and removing its own tagged messages. Its
-worker thread runs tokio, syncs on a timer, and publishes snapshots the window
-reads without waiting. Every sync lists each account's folders and fetches
-INBOX and Sent; another folder is fetched only while it is the one open, and
-stays cached after. Besides the two-minute timer, a task per account holds
-INBOX in IMAP IDLE in 25-second rounds and asks for that account's sync when
-the server reports a change or the message count moves; new unread mail from
-others found by a sync is queued for the window as arrivals, only after the
-snapshot holding those messages is published, so an arrival's conversation is
-always in the list the window reads. Downloads of a message from the server (an
-email for Web View or a web bubble, an attachment, the quoted text) run on
-their own task beside the sync, one at a time per account, and the emails built
-from them are kept in memory for the session. The window asks for the newest
-designed email of the first five conversations it lists ahead of time, unless
-HTML opens as text; those downloads take a lane of their own per account, so
-they never hold up one the user asked for. Each account keeps one connection
-for downloads, checked with NOOP before it is used again and closed after three
-idle minutes; a download that finds it busy opens its own and closes it after.
-A sent message's raw text stays in the cache until its copy is seen in the Sent
-folder, and every sync retries saving it there. The app crate is the window:
-`app.rs` lays it out, `list.rs` draws the conversation rows, `filter.rs` the
-list's filter and its Known and Unknown views, `bubbles.rs` the messages, the
-address each came from with its warnings, and their attachment chips,
+warnings), `attachments.rs` (an attachment's group, program, web page, risky or
+ordinary, from its name, MIME type, first bytes and ZIP listing, and the name it
+is shown and written under), `search.rs` (word-start matching that ignores case
+and accents), `invite.rs` (the text/calendar reader behind invitation cards),
+`kinds.rs` (the kinds a message is, from its parts and headers, that
+notification rules match), `thread.rs` (the conversation rules, as connected
+components over the threading headers, and a list's title, its sender's domain
+when the list names itself after a brand its sender is not), `compose.rs` (reply
+recipients and the outgoing message), `secrets.rs` (keyring-core), `cache.rs`,
+and `server.rs`, the `Server` and `Session` traits every IMAP, SMTP and keyring
+call of the worker goes through, with `Live` as the real implementation. Its
+tests in `store/src/tests/` drive a `Store` through `MailSource` the way the
+window does: `worker.rs` against `fake.rs`, an in-memory server that logs each
+command it receives and can be told to fail one, and `live.rs`, ignored by
+default, against a real test account, seeding and removing its own tagged
+messages. Its worker thread runs tokio, syncs on a timer, and publishes
+snapshots the window reads without waiting. Every sync lists each account's
+folders and fetches INBOX and Sent; another folder is fetched only while it is
+the one open, and stays cached after. Besides the two-minute timer, a task per
+account holds INBOX in IMAP IDLE in 25-second rounds and asks for that account's
+sync when the server reports a change or the message count moves; new unread
+mail from others found by a sync is queued for the window as arrivals, only
+after the snapshot holding those messages is published, so an arrival's
+conversation is always in the list the window reads. Downloads of a message from
+the server (an email for Web View or a web bubble, an attachment, the quoted
+text) run on their own task beside the sync, one at a time per account, and the
+emails built from them are kept in memory for the session. The window asks for
+the newest designed email of the first five conversations it lists ahead of
+time, unless HTML opens as text; those downloads take a lane of their own per
+account, so they never hold up one the user asked for. Each account keeps one
+connection for downloads, checked with NOOP before it is used again and closed
+after three idle minutes; a download that finds it busy opens its own and closes
+it after. A sent message's raw text stays in the cache until its copy is seen in
+the Sent folder, and every sync retries saving it there. The app crate is the
+window: `app.rs` lays it out, `list.rs` draws the conversation rows, `filter.rs`
+the list's filter and its Known and Unknown views, `bubbles.rs` the messages,
+the address each came from with its warnings, and their attachment chips,
 `sender_panel.rs` the panel hovering over that address opens (the name the
 sender gives, the message's warnings, Accept Name, and Add to Known senders
 with its confirmation listing every warning on mail from that address),
 `web_bubble.rs` the newest HTML message drawn inside its bubble, `files.rs`
-opening, saving, picking and dropping files, `composer.rs` the
-new-conversation, forward and draft pane, `people.rs` recipient suggestions
-drawn from the synced mail, `people_and_sites.rs` the People and Sites window
-(known senders, favorites, approved sites, blocked senders), and `contacts.rs`
-the desktop address book (Evolution Data Server over the session bus: names and
-addresses for suggestions, photos for avatars from the card or a local file and
-never a URL, checked each minute and reread when a book's revision changes),
-`trust.rs` the view of the conversation list every window read goes through,
-naming each person by the name the user accepted, else the address book's, else
-none so the address shows, deciding each message's warnings and first-message
-note, which conversations are known, the warnings on mail from each address
-and domain, the site a known sender vouches for, and the domains link
-look-alikes are compared against, rebuilt when the synced list, the settings or
-the address book change, `notify.rs` new-mail notifications and the unread
-count, `instance.rs` the one Zirbe per profile (a lock in the cache folder; a
-second launch raises the running window, over the session bus on Linux, and
-exits), `signin.rs` the account form, `audio.rs` the audio player in a bubble
-(rodio), `media.rs` which attachments are audio or video and a video's first
-frame through ffmpeg, `voice.rs` recording a voice message and preparing it to
-send, `transcribe.rs` running whisper-cli under the calling contract in
+opening, saving, picking and dropping files (the name a file is written under),
+`composer.rs` the new-conversation, forward and draft pane, `people.rs`
+recipient suggestions drawn from the synced mail, `people_and_sites.rs` the
+People and Sites window (known senders, favorites, approved sites, blocked
+senders), and `contacts.rs` the desktop address book (Evolution Data Server over
+the session bus: names and addresses for suggestions, photos for avatars from
+the card or a local file and never a URL, checked each minute and reread when a
+book's revision changes), `trust.rs` the view of the conversation list every
+window read goes through, naming each person by the name the user accepted, else
+the address book's, else none so the address shows, deciding each message's
+warnings and first-message note, which conversations are known, the warnings on
+mail from each address and domain, the site a known sender vouches for, and the
+domains link look-alikes are compared against, rebuilt when the synced list, the
+settings or the address book change, `notify.rs` new-mail notifications and the
+unread count, `instance.rs` the one Zirbe per profile (a lock in the cache
+folder; a second launch raises the running window, over the session bus on
+Linux, and exits), `signin.rs` the account form, `audio.rs` the audio player in
+a bubble (rodio), `media.rs` which attachments are audio or video and a video's
+first frame through ffmpeg, `voice.rs` recording a voice message and preparing
+it to send, `transcribe.rs` running whisper-cli under the calling contract in
 excelano/whisper.cpp-model-small's README, `demo.rs` the sample conversations
 behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,
 `link_panel.rs` the panel every link that does not open at once opens (its
@@ -115,13 +117,13 @@ desktop's light or dark setting and clock format in `src/system.rs` (the XDG
 portal on Linux, the registry on Windows), notifications and the unread count
 in `src/notify.rs` (the session bus on Linux, WinRT toasts and the taskbar
 badge on Windows, which work only inside the MSIX package, whose identity they
-need), the empty window icon on macOS in `src/main.rs`, and the Windows
-manifest `build.rs` embeds. `src/win32.rs` is the one module that allows unsafe
-code: it raises the running window on a second launch and tells a live process
-from a dead one. On Windows egui takes its symbols from the fonts it bundles
-(`monochrome_emoji_fonts`), because Windows' own fonts draw some of the window's
-icons as empty boxes. Transcription and the address book are Linux only. Paths
-come from `dirs`.
+need), the Mark of the Web on files written in `src/files.rs`, the empty window
+icon on macOS in `src/main.rs`, and the Windows manifest `build.rs` embeds.
+`src/win32.rs` is the one module that allows unsafe code: it raises the running
+window on a second launch and tells a live process from a dead one. On Windows
+egui takes its symbols from the fonts it bundles (`monochrome_emoji_fonts`),
+because Windows' own fonts draw some of the window's icons as empty boxes.
+Transcription and the address book are Linux only. Paths come from `dirs`.
 
 The Windows build runs on winwork: `stylo`'s build script needs Python there,
 and `aws-lc-rs` compiles C, so a cross-target `cargo check` from Linux needs
@@ -160,17 +162,17 @@ them with the newest sent messages, and prints how often each sender warning
 fires in the inbox and in spam, with examples. The `parity` example writes what
 zirbe-ios checks its trust rules against: `tables` writes `Tables.swift`,
 `UnicodeData.swift` and `IDNAData.swift` (the brand, free mail, shared host,
-click tracker and other rule tables, the Unicode skeleton, script, letter,
-space, normalization and lowercase data the rules use, and the UTS 46 mapping,
-bidirectional classes, joining types and marks the idna crate turns hosts into
-ASCII with) into a directory, and `vectors` writes a JSON file of inputs with
-the answers this crate's rules give them, one case to a line. Neither names a
-commit, so the output changes only when a table or case does. The example
-reaches items this crate keeps internal through the hidden `zirbe_store::parity`
-module. After a change to any table or rule, rerun both and bring the output to
-zirbe-ios before its next build. Point `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` at
-a scratch directory to run against a live account without touching the real
-profile.
+click tracker, attachment and other rule tables, the Unicode skeleton, script,
+letter, space, normalization and lowercase data the rules use, and the UTS 46
+mapping, bidirectional classes, joining types and marks the idna crate turns
+hosts into ASCII with) into a directory, and `vectors` writes a JSON file of
+inputs with the answers this crate's rules give them, one case to a line.
+Neither names a commit, so the output changes only when a table or case does.
+The example reaches items this crate keeps internal through the hidden
+`zirbe_store::parity` module. After a change to any table or rule, rerun both
+and bring the output to zirbe-ios before its next build. Point `XDG_CONFIG_HOME`
+and `XDG_CACHE_HOME` at a scratch directory to run against a live account
+without touching the real profile.
 
 ## Rules
 
@@ -189,9 +191,10 @@ declares an entity or that its XML parser cannot read, and no SVG whose `href`
 is a `data:` URL other than a PNG, JPEG, GIF or WebP whose bytes are that
 picture, judged by the `roxmltree` and `data-url` crates the reader itself
 uses. An inline `<svg>` is judged on the source Blitz will hand the reader, and
-removed from the page when it fails. Plain IMAP or SMTP without TLS is never offered.
-ffmpeg (a recommended package) and whisper.cpp (a suggested one) run on files
-in Zirbe's private runtime folder, and Zirbe never downloads a speech model.
+removed from the page when it fails. Plain IMAP or SMTP without TLS is never
+offered. ffmpeg (a recommended package) and whisper.cpp (a suggested one) run on
+files in Zirbe's private runtime folder, and Zirbe never downloads a speech
+model.
 Server discovery is the offline table in `store/src/presets.rs`, never a
 network lookup, because autoconfig and SRV lookups leak the address to a third
 party. Don't commit, push or publish unless David asks.
