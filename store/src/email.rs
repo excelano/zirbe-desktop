@@ -50,19 +50,22 @@ impl Kept {
     }
 }
 
-/// An attached web page as Email View draws it: a saved web archive as a
+/// An attached web page as Web View draws it: a saved web archive as a
 /// message, a picture as one image, and other HTML in its declared charset.
 pub fn attachment_page(name: &str, bytes: &[u8]) -> String {
-    let name = name.to_ascii_lowercase();
-    if name.ends_with(".mht") || name.ends_with(".mhtml") {
-        if let Some(page) = document(bytes) {
-            return page;
+    match crate::real_extension(name).as_deref() {
+        Some("mht" | "mhtml") => {
+            if let Some(page) = document(bytes) {
+                return page;
+            }
         }
-    } else if name.ends_with(".svg") {
-        return format!(
-            "<img src=\"data:image/svg+xml;base64,{}\">",
-            STANDARD.encode(bytes)
-        );
+        Some("svg" | "svgz") => {
+            return format!(
+                "<img src=\"data:image/svg+xml;base64,{}\">",
+                STANDARD.encode(bytes)
+            );
+        }
+        _ => {}
     }
     match declared_charset(bytes).and_then(|charset| charset_decoder(charset.as_bytes())) {
         Some(decode) => decode(bytes),
@@ -491,20 +494,27 @@ mod tests {
     #[test]
     fn an_svg_attachment_is_one_picture() {
         let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script><rect width=\"9\" height=\"9\"/></svg>";
-        let page = attachment_page("logo.svg", svg);
-        assert_eq!(
-            page,
-            format!(
-                "<img src=\"data:image/svg+xml;base64,{}\">",
-                base64::Engine::encode(&super::STANDARD, svg)
-            )
-        );
+        for name in ["logo.svg", "logo.SVG. ", "logo.svg\u{A0}"] {
+            let page = attachment_page(name, svg);
+            assert_eq!(
+                page,
+                format!(
+                    "<img src=\"data:image/svg+xml;base64,{}\">",
+                    base64::Engine::encode(&super::STANDARD, svg)
+                )
+            );
+        }
     }
 
     #[test]
     fn a_saved_web_archive_paints_its_inline_images() {
         let raw = b"From: <Saved by Blink>\r\nSubject: Statement\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\nContent-Location: https://bank.example/statement\r\n\r\n<p><img src=\"cid:logo@host\"><img src=\"https://bank.example/seal.png\"><a href=\"https://bank.example/statement\">Here</a></p>\r\n--x\r\nContent-Type: image/png\r\nContent-ID: <logo@host>\r\nContent-Transfer-Encoding: base64\r\n\r\naGk=\r\n--x\r\nContent-Type: image/gif\r\nContent-Location: https://bank.example/seal.png\r\nContent-Transfer-Encoding: base64\r\n\r\nR0lGODlh\r\n--x--\r\n";
-        for name in ["statement.mht", "Statement.MHTML"] {
+        for name in [
+            "statement.mht",
+            "Statement.MHTML",
+            "statement.mht\t",
+            "statement\u{202E}thm.mht",
+        ] {
             let page = attachment_page(name, raw);
             assert!(
                 page.contains("src=\"data:image/png;base64,aGk=\""),

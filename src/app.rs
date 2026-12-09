@@ -3188,7 +3188,7 @@ impl App {
                             .size(13.0)
                             .color(palette.text),
                     );
-                    if let Some(hidden) = file_panel::hidden_type(name) {
+                    if let Some(hidden) = zirbe_store::hidden_type(name) {
                         ui.label(RichText::new(hidden).size(12.5).color(palette.warning));
                     }
                 } else if !files.is_empty() {
@@ -6320,7 +6320,7 @@ mod tests {
         assert_eq!(downloading(&app), ["open"]);
         app.fetching.clear();
         arriving(&mut app, &message, Group::WebPage, b"<p>Pay here</p>");
-        let reading = app.reading.as_mut().expect("the page in Email View");
+        let reading = app.reading.as_mut().expect("the page in Web View");
         assert_eq!(reading.message, message);
         assert_eq!(reading.attachment.as_deref(), Some("invoice.html"));
         assert!(!reading.images);

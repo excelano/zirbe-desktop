@@ -20,16 +20,16 @@ use zirbe_store::parity::{
     CONTENT_TYPES, DESKTOP_ENTRY, EMAIL_EXTENSIONS, EMAIL_TYPES, END_SEARCH, FORMAT, FORWARD,
     FREE_MAIL, Folded, HTML_STARTS, LONGEST_NAME, List, MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES,
     ODF_MACRO_FOLDERS, PROGRAM_EXTENSIONS, PROGRAM_TYPES, REPLY, SAFE_LINKS, SHORTEST_EDITED,
-    SIGNATURES, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES,
-    WORDPRESS_FOLDERS, ZIP_STARTS, brand_names, host_of, invisible, is_public_suffix, is_reply,
-    list_title, mixed_script, one_edit,
+    SIGNATURES, TRACKING_PARAMETERS, TRUSTED_EXTENSIONS, UNWRAPPED_LEVELS, VBA_PROJECT,
+    WEB_EXTENSIONS, WEB_TYPES, WORDPRESS_FOLDERS, ZIP_STARTS, brand_names, host_of, invisible,
+    is_public_suffix, is_reply, list_title, mixed_script, one_edit,
 };
 use zirbe_store::{
     Account, BRANDS, Broad, CLICK_TRACKERS, Group, Judge, Link, LinkWarning, Message, Reason,
     SHARED_HOSTS, Sites, Targets, Warning, address_domain, brand_named, by_bytes, by_name,
-    destination, disk_name, is_click_tracker, is_shared_host, judge, misleading, name_warnings,
-    names_site, registrable, shown_address, shown_host, shown_name, site_matches, subject_of,
-    thread, too_broad_sender, too_broad_site, visible, warnings,
+    destination, disk_name, hidden_type, is_click_tracker, is_shared_host, judge, misleading,
+    name_warnings, names_site, real_extension, registrable, shown_address, shown_host, shown_name,
+    site_matches, subject_of, thread, too_broad_sender, too_broad_site, visible, warnings,
 };
 
 const ME: &str = "me@example.org";
@@ -221,6 +221,7 @@ fn rule_tables() -> String {
         lines("attachmentCommandExtensions", owned(COMMAND_EXTENSIONS)),
         lines("attachmentArchiveExtensions", owned(ARCHIVE_EXTENSIONS)),
         lines("attachmentEmailExtensions", owned(EMAIL_EXTENSIONS)),
+        lines("attachmentTrustedExtensions", owned(TRUSTED_EXTENSIONS)),
         lines("attachmentProgramTypes", reasoned(PROGRAM_TYPES)),
         lines("attachmentWebTypes", owned(WEB_TYPES)),
         lines("attachmentArchiveTypes", owned(ARCHIVE_TYPES)),
@@ -3633,6 +3634,37 @@ fn attachment_name_inputs() -> Vec<(String, String)> {
             ("invoice.vb\u{17F}", ""),
             ("photo.j\u{E9}pg", ""),
             ("invoice.pdf.exe", ""),
+            ("photo.JPG.scr", ""),
+            ("notes.txt.js", ""),
+            ("jquery.min.js", ""),
+            ("setup.v2.exe", ""),
+            ("run.bat\t", ""),
+            ("invoice.js\u{A0}", ""),
+            ("x.vbs\n", ""),
+            ("y.hta\u{2028}", ""),
+            ("z.cmd\u{3000}", ""),
+            ("w.ps1\u{85}", ""),
+            ("v.exe\r\n. \t", ""),
+            ("x.exe:foo.pdf", ""),
+            ("report.pdf:x.exe", ""),
+            ("a<b>c\"d|e?f*g.scr", ""),
+            ("line\u{1}feed\u{1f}.js", ""),
+            ("photo\u{202E}gpj.scr", ""),
+            ("CON", ""),
+            ("nul.txt", ""),
+            ("com1.tar.gz", ""),
+            ("LPT\u{b9}.pdf", ""),
+            ("Aux .doc", ""),
+            ("CONIN$", ""),
+            ("...", ""),
+            (" . ", ""),
+            ("\u{202E}", ""),
+            ("report.pdf.exe. . ", ""),
+            ("../setup.exe", ""),
+            ("..\\..\\evil.bat", ""),
+            ("notes.\t\u{202E}", ""),
+            ("logo.svgz", ""),
+            ("page.xht", ""),
             ("invoice.pdf      .exe", ""),
             ("invoice.pdf   .exe", ""),
             ("invoice.pdf.txt", ""),
@@ -3676,6 +3708,8 @@ fn attachments_by_name() -> Value {
                 "misleading": misleading(name),
                 "text": verdict.text(),
                 "disk_name": disk_name(name),
+                "real_extension": real_extension(name),
+                "hidden_type": hidden_type(name),
                 "shown_name": shown_name(name),
             })
         })
@@ -3721,6 +3755,41 @@ fn directory_record(name: &str, flags: u16, offset: u32) -> Vec<u8> {
 
 fn zip(entries: &[(&str, u16)]) -> Vec<u8> {
     zip_after(b"", entries)
+}
+
+fn unicode_path(version: u8, name: &str) -> Vec<u8> {
+    let mut field = vec![0x75, 0x70];
+    field.extend_from_slice(&(5 + name.len() as u16).to_le_bytes());
+    field.push(version);
+    field.extend_from_slice(&[0; 4]);
+    field.extend_from_slice(name.as_bytes());
+    field
+}
+
+fn with_extras(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut directory = Vec::new();
+    for (name, extra) in entries {
+        let offset = bytes.len() as u32;
+        bytes.extend_from_slice(b"PK\x03\x04\x14\x00\x00\x00");
+        bytes.extend_from_slice(&[0; 18]);
+        bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(name.as_bytes());
+        let mut record = directory_record(name, 0, offset);
+        let at = record.len() - name.len() - 16;
+        record[at..at + 2].copy_from_slice(&(extra.len() as u16).to_le_bytes());
+        record.extend_from_slice(extra);
+        directory.extend_from_slice(&record);
+    }
+    let start = bytes.len() as u32;
+    bytes.extend_from_slice(&directory);
+    bytes.extend_from_slice(&end_record(
+        entries.len() as u16,
+        directory.len() as u32,
+        start,
+    ));
+    bytes
 }
 
 fn listed(names: &[&str]) -> Vec<u8> {
@@ -3894,6 +3963,17 @@ fn attachment_byte_inputs() -> Vec<(String, String, String, Vec<u8>)> {
             b"\xEF\xBB\xBF<html>".to_vec(),
         ),
         ("html cut short", b"<htm".to_vec()),
+        ("div", b"<div onclick=x>Invoice</div>".to_vec()),
+        ("title in upper case", b"<TITLE>Invoice</TITLE>".to_vec()),
+        (
+            "script after a byte order mark",
+            b"\xEF\xBB\xBF \r\n<script>x()</script>".to_vec(),
+        ),
+        ("link", b"<a href=x>here</a>".to_vec()),
+        ("paragraph", b"<p>Hello".to_vec()),
+        ("comment", b"<!-- saved page -->".to_vec()),
+        ("abbr is not a link", b"<abbr>".to_vec()),
+        ("xml declaration", b"<?xml version=\"1.0\"?>".to_vec()),
         ("PDF", b"%PDF-1.7\n".to_vec()),
         ("OLE", b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1\x00".to_vec()),
         ("OLE prefix only", ole_prefixed.clone()),
@@ -4076,6 +4156,64 @@ fn attachment_byte_inputs() -> Vec<(String, String, String, Vec<u8>)> {
         "letter.odt",
         "",
         listed(&["MIMETYPE", "Basic/a.xml"]),
+    );
+    add(
+        "odt with Basic under a backslash",
+        "letter.odt",
+        "",
+        listed(&["mimetype", "Basic\\Standard\\Module1.xml"]),
+    );
+    add(
+        "odt with Scripts under a backslash",
+        "letter.odt",
+        "",
+        listed(&["mimetype", "Scripts\\python\\parcel.xml"]),
+    );
+    add(
+        "unicode path naming a program",
+        "photos.zip",
+        "",
+        with_extras(&[("photo.jpg", &unicode_path(1, "docs/photo.exe"))]),
+    );
+    add(
+        "unicode path after another extra field",
+        "photos.zip",
+        "",
+        with_extras(&[(
+            "photo.jpg",
+            &[
+                &[0x0A, 0x00, 0x02, 0x00, 0x00, 0x00][..],
+                &unicode_path(1, "photo.exe"),
+            ]
+            .concat(),
+        )]),
+    );
+    add(
+        "unicode path naming macros",
+        "letter.docx",
+        "",
+        with_extras(&[
+            ("[Content_Types].xml", &[]),
+            ("word/document.xml", &unicode_path(1, "word/vbaProject.bin")),
+        ]),
+    );
+    add(
+        "unicode path of another version",
+        "photos.zip",
+        "",
+        with_extras(&[("photo.jpg", &unicode_path(2, "photo.exe"))]),
+    );
+    add(
+        "unicode path cut short",
+        "photos.zip",
+        "",
+        with_extras(&[("photo.jpg", &unicode_path(1, "photo.exe")[..12])]),
+    );
+    add(
+        "unicode path over the name limit",
+        "photos.zip",
+        "",
+        with_extras(&[("photo.jpg", &unicode_path(1, &"a".repeat(LONGEST_NAME + 1)))]),
     );
     for (label, flags) in [
         ("entry name with a soft hyphen read as Latin-1", 0),

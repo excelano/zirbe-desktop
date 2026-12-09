@@ -2,21 +2,11 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use eframe::egui::{RichText, Ui};
-use zirbe_store::{Group, Verdict, misleading, real_extension, shown_name};
+use zirbe_store::{Group, Verdict, hidden_type, shown_name};
 
 use crate::palette::Palette;
 
 pub const PROGRAMS: &str = "Zirbe doesn't open programs.";
-
-pub fn hidden_type(name: &str) -> Option<String> {
-    misleading(name).then(|| match real_extension(name) {
-        Some(extension) => format!(
-            "The name hides its real type: it ends in .{}.",
-            shown_name(&extension)
-        ),
-        None => "The name hides its real type.".to_string(),
-    })
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -77,27 +67,4 @@ pub fn show(
         }
     });
     act
-}
-
-#[cfg(test)]
-mod tests {
-    use super::hidden_type;
-
-    #[test]
-    fn a_name_that_hides_its_real_type_says_so() {
-        assert_eq!(
-            hidden_type("invoice.pdf.exe").as_deref(),
-            Some("The name hides its real type: it ends in .exe.")
-        );
-        assert_eq!(
-            hidden_type("report.pdf      .exe").as_deref(),
-            Some("The name hides its real type: it ends in .exe.")
-        );
-        assert_eq!(
-            hidden_type("invoice\u{202E}fdp.exe").as_deref(),
-            Some("The name hides its real type: it ends in .exe.")
-        );
-        assert_eq!(hidden_type("setup.exe"), None);
-        assert_eq!(hidden_type("report.final.pdf"), None);
-    }
 }

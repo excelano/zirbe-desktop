@@ -172,7 +172,8 @@ use chrono::Utc;
 use tokio::sync::mpsc;
 
 pub use attachments::{
-    Group, Reason, Verdict, by_bytes, by_name, disk_name, misleading, real_extension, shown_name,
+    Group, Reason, Verdict, by_bytes, by_name, disk_name, hidden_type, misleading, real_extension,
+    shown_name,
 };
 pub use brands::{BRANDS, Brand};
 pub use broad::{
@@ -204,8 +205,8 @@ pub mod parity {
         ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, BYTE_ORDER_MARK, COMMAND_EXTENSIONS, COMPOUND_FILE,
         CONTENT_TYPES, DESKTOP_ENTRY, EMAIL_EXTENSIONS, EMAIL_TYPES, END_SEARCH, HTML_STARTS,
         LONGEST_NAME, MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES, ODF_MACRO_FOLDERS,
-        PROGRAM_EXTENSIONS, PROGRAM_TYPES, SIGNATURES, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES,
-        ZIP_STARTS,
+        PROGRAM_EXTENSIONS, PROGRAM_TYPES, SIGNATURES, TRUSTED_EXTENSIONS, VBA_PROJECT,
+        WEB_EXTENSIONS, WEB_TYPES, ZIP_STARTS,
     };
     pub use crate::broad::FREE_MAIL;
     pub use crate::host::{host_of, is_public_suffix};

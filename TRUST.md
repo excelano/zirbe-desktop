@@ -367,37 +367,41 @@ SYLK), archives, and attached emails, whether named `.eml`, `.emlx` or `.msg` or
 sent as a `message/rfc822` part, whose warning says Zirbe can't check what is
 inside them.
 
-A name is judged by its real extension: the part after its last dot once
-invisible and direction characters are removed and trailing dots and spaces are
-trimmed, ignoring case. So `report.pdf.exe.` and `invoice<U+202E>fdp.exe` are
-judged as `.exe`. A MIME type is judged without its parameters, ignoring case.
+A name is judged by its real extension: the part after the last dot of the
+name Zirbe writes to disk, described below, ignoring case. So
+`report.pdf.exe.` and `invoice<U+202E>fdp.exe` are judged as `.exe`, and
+`run.bat` followed by a tab as `.bat`. A MIME type is judged without its
+parameters, ignoring case.
 
 A file whose bytes begin as a Windows, Linux or Mac program (`MZ`, ELF or
 Mach-O), a script (`#!`), a Windows shortcut or a desktop launcher
-(`[Desktop Entry]`) is a program, and one that begins as an HTML document
-(`<!doctype html` or `<html`, after any byte order mark and white space,
-ignoring case) is a web page, whatever its name says. A Microsoft compound
-file, the container of the legacy Office formats and of Outlook's `.msg`, is at
-least risky, as a document that can run macros. A file that begins with a ZIP
-signature, or ends with a ZIP's directory, is judged by its listing as well.
+(`[Desktop Entry]`) is a program, and one that begins with HTML markup (the
+starts shared-mime-info knows HTML by, such as `<!doctype html`, `<html`,
+`<div`, `<p` and `<!--`, after any byte order mark and white space, ignoring
+case) is a web page, whatever its name says. A Microsoft compound file, the container of the
+legacy Office formats and of Outlook's `.msg`, is at least risky, as a document
+that can run macros. A file that begins with a ZIP signature, or ends with a
+ZIP's directory, is judged by its listing as well.
 
 The listing is read from the ZIP's central directory alone. Nothing is
-decompressed or unpacked. An entry's name is read as UTF-8 when the ZIP flags
-it so, and as Latin-1 otherwise. When any entry's name, or the name of a folder
-in its path, sorts as a program, the whole file is a program and its panel
-names that entry. Otherwise an encrypted entry makes the file risky, with a
-warning that nothing inside it can be checked. A file holding
-`[Content_Types].xml` is Office Open XML: risky as a macro document when an
-entry in any folder is named `vbaProject.bin`, and ordinary otherwise. A file
-holding a `mimetype` entry is OpenDocument: risky as a macro document when it
-has entries under `Basic/` or `Scripts/`, and ordinary otherwise. Any other
-ZIP, a Slipcase included, is a risky archive whatever its name, so renaming a
-ZIP never makes it ordinary. An entry whose name sorts as risky, such as an
-archive, a macro document or an attached email, makes the file risky. A ZIP
-that cannot be listed is risky, with a warning that Zirbe can't read its list
-of files: one that is truncated or damaged, split across disks, or holds more
-than 10,000 entries or an entry name longer than 1,024 bytes. RAR, 7z and
-other archive formats are not read. Their names and types make them risky.
+decompressed or unpacked. An entry's name is read as UTF-8 when the ZIP flags it
+so, and as Latin-1 otherwise. An entry with an Info-ZIP Unicode Path field has
+that name judged as well, and whichever of its two names is more dangerous
+counts. When any entry's name, or the name of a folder in its path, sorts as a
+program, the whole file is a program and its panel names that entry. Otherwise
+an encrypted entry makes the file risky, with a warning that nothing inside it
+can be checked. A file holding `[Content_Types].xml` is Office Open XML: risky
+as a macro document when an entry in any folder is named `vbaProject.bin`, and
+ordinary otherwise. A file holding a `mimetype` entry is OpenDocument: risky as
+a macro document when it has entries under a `Basic` or `Scripts` folder at its
+top, written with either separator, and ordinary otherwise. Any other ZIP, a
+Slipcase included, is a risky archive whatever its name, so renaming a ZIP never
+makes it ordinary. An entry whose name sorts as risky, such as an archive, a
+macro document or an attached email, makes the file risky. A ZIP that cannot be
+listed is risky, with a warning that Zirbe can't read its list of files: one
+that is truncated or damaged, split across disks, or holds more than 10,000
+entries or an entry name longer than 1,024 bytes. RAR, 7z and other archive
+formats are not read. Their names and types make them risky.
 
 Before a file is downloaded, its chip shows the group its name and MIME type
 give. When it is downloaded to open or save, its bytes can raise the group and
@@ -408,19 +412,22 @@ rest of the session.
 Wherever an attachment's name is shown, its invisible and direction characters,
 and any white space other than a single space between two visible characters,
 are written out as their code points, as an address's hidden characters are.
-The name Zirbe writes to disk, to open a file or as Save As's suggestion, has
-its invisible and direction characters removed, its leading and trailing dots
-and white space trimmed, and `/ \ : < > " | ? *` and control characters replaced
-with `_`, so a file manager shows its real extension. A name whose part before
+The name Zirbe writes to disk, to open a file or as Save As's suggestion, is
+the name it judges: its invisible and direction characters are removed, its
+trailing dots and white space of any kind trimmed, `/ \ : < > " | ? *` and
+control characters replaced with `_`, and its leading dots and white space
+trimmed, so a file manager shows its real extension. A name whose part before
 its first dot is a Windows device name, such as `CON`, `NUL`, `COM1` or `LPT1`,
 gets a leading `_`, and a name with nothing left is written `attachment`.
 
 A name hides its real type when it holds invisible or direction characters or
-ends in dots or spaces, when its extension is not plain ASCII, when two or more
-white space characters come before its extension, or when a program's name has a
-second extension, as `invoice.pdf.exe` does. Wherever the file's verdict is
-shown, in its panel, its chip's hover text and above it in Web View, such a name
-gets a line naming the extension it really ends in.
+ends in dots or white space, when its extension is not plain ASCII, when two or
+more white space characters come before its extension, or when a program's name
+has a second extension a person would trust, such as a document's, a picture's
+or an archive's, as `invoice.pdf.exe` does and `jquery.min.js` does not.
+Wherever the file's verdict is shown, in its panel, its chip's hover text and
+above it in Web View, such a name gets a line naming the extension it really
+ends in.
 
 On Windows, every file Zirbe writes, to open it or by Save As, gets a
 `Zone.Identifier` stream marking it as from the internet (`ZoneId=3`), so

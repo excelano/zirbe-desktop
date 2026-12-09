@@ -37,7 +37,7 @@ their domains that the brand and look-alike warnings check), `links.rs` (where a
 link leads after unwrapping, whether its site is approved, and the link
 warnings), `attachments.rs` (an attachment's group, program, web page, risky or
 ordinary, from its name, MIME type, first bytes and ZIP listing, the name it is
-shown under, and the hidden characters a written name drops), `search.rs`
+shown under, and the name it is judged and written under), `search.rs`
 (word-start matching that ignores case and accents), `invite.rs` (the
 text/calendar reader behind invitation cards),
 `kinds.rs` (the kinds a message is, from its parts and headers, that
@@ -77,8 +77,7 @@ the address each came from with its warnings, and their attachment chips,
 sender gives, the message's warnings, Accept Name, and Add to Known senders
 with its confirmation listing every warning on mail from that address),
 `web_bubble.rs` the newest HTML message drawn inside its bubble, `files.rs`
-opening, saving, picking and dropping files (the name a file is written under),
-`composer.rs` the new-conversation, forward and draft pane, `people.rs`
+opening, saving, picking and dropping files, `composer.rs` the new-conversation, forward and draft pane, `people.rs`
 recipient suggestions drawn from the synced mail, `people_and_sites.rs` the
 People and Sites window (known senders, favorites, approved sites, blocked
 senders), and `contacts.rs` the desktop address book (Evolution Data Server over
@@ -103,7 +102,7 @@ behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,
 true host, the facts and warnings about it, Approve Site and the ways to open
 it), `file_panel.rs` the panel a program's or risky attachment's chip opens
 (what the file is, with Save As or Open), `qr.rs` the web addresses read
-offline from the QR codes in a picture, and `page.rs` the Email View: Blitz
+offline from the QR codes in a picture, and `page.rs` the Web View: Blitz
 (`blitz-html`, pinned to an exact beta) lays out and paints a message's HTML on
 its own thread into tiles the reading pane draws, after adding a link after
 each image holding a QR code and marking each link that does not open at once,
@@ -192,7 +191,8 @@ declares an entity or that its XML parser cannot read, and no SVG whose `href`
 is a `data:` URL other than a PNG, JPEG, GIF or WebP whose bytes are that
 picture, judged by the `roxmltree` and `data-url` crates the reader itself
 uses. An inline `<svg>` is judged on the source Blitz will hand the reader, and
-removed from the page when it fails. Plain IMAP or SMTP without TLS is never
+removed from the page when it fails, before the page's links are marked or its
+pictures read for QR codes. Plain IMAP or SMTP without TLS is never
 offered. ffmpeg (a recommended package) and whisper.cpp (a suggested one) run on
 files in Zirbe's private runtime folder, and Zirbe never downloads a speech
 model.

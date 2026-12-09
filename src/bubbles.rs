@@ -682,7 +682,7 @@ pub fn chip_hint(name: &str, verdict: &Verdict) -> String {
         Group::Risky => format!("{} Click to open, right-click to save", verdict.text()),
         Group::WebPage | Group::Ordinary => "Click to open, right-click to save".into(),
     };
-    match file_panel::hidden_type(name) {
+    match zirbe_store::hidden_type(name) {
         Some(hidden) => format!("{hidden} {hint}"),
         None => hint,
     }
