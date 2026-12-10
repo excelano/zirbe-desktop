@@ -1,3 +1,10 @@
+zirbe (0.29.1) unstable; urgency=medium
+
+  * Always Show Images does not offer your own address or its domain
+  * An image site loads a picture only when every source of it is on an image site
+
+ -- David M. Anderson <david.anderson@excelano.com>  Thu, 10 Dec 2026 13:56:53 -0600
+
 zirbe (0.29.0) unstable; urgency=medium
 
   * A settings file with both image keys keeps its lists
