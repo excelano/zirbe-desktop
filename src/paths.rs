@@ -86,7 +86,9 @@ fn move_entries(from: &Path, to: &Path) {
         return;
     }
     if !to.exists()
-        && to.parent().is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
+        && to
+            .parent()
+            .is_some_and(|parent| std::fs::create_dir_all(parent).is_ok())
         && std::fs::rename(from, to).is_ok()
     {
         return;
@@ -126,8 +128,14 @@ mod tests {
         move_entries(&from, &to);
 
         assert_eq!(fs::read_to_string(to.join("account.json")).unwrap(), "old");
-        assert_eq!(fs::read_to_string(to.join("attachments").join("a.pdf")).unwrap(), "pdf");
-        assert_eq!(fs::read_to_string(to.join("instance.lock")).unwrap(), "new lock");
+        assert_eq!(
+            fs::read_to_string(to.join("attachments").join("a.pdf")).unwrap(),
+            "pdf"
+        );
+        assert_eq!(
+            fs::read_to_string(to.join("instance.lock")).unwrap(),
+            "new lock"
+        );
         assert!(!from.join("account.json").exists());
         assert!(from.join("instance.lock").exists());
         fs::remove_dir_all(&root).unwrap();

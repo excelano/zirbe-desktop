@@ -616,7 +616,9 @@ impl Renderer {
                     y: f64::from(top) / f64::from(scale),
                 });
                 let pixels = render_to_buffer::<VelloCpuImageRenderer, _>(
-                    |scene| blitz_paint::paint_scene(scene, document, scale as f64, width, tall, 0, 0),
+                    |scene| {
+                        blitz_paint::paint_scene(scene, document, scale as f64, width, tall, 0, 0)
+                    },
                     width,
                     tall,
                 );
@@ -3598,4 +3600,3 @@ mod tests {
         );
     }
 }
-
