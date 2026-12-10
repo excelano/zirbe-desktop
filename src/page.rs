@@ -242,7 +242,7 @@ impl Sizing {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct ImagePolicy {
     pub all: bool,
     pub sites: Vec<String>,

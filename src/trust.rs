@@ -1016,6 +1016,19 @@ mod tests {
     }
 
     #[test]
+    fn an_image_sender_whose_message_is_warned_is_not_known_for_images() {
+        let mut settings = images(ImagesFrom::KnownSenders);
+        settings.add_image_sender("shop.example").unwrap();
+        let mut trust = Trust::new(&settings, &[]);
+        let judged = judge(&from("news@shop.example"), &mut trust, &accounts());
+        let warned = Message {
+            warnings: vec![Warning::Invisible],
+            ..judged[0].messages[0].clone()
+        };
+        assert!(!image_policy(&settings, &warned, &trust, "me@example.com", false).all);
+    }
+
+    #[test]
     fn a_sender_the_user_only_replied_to_is_not_known_for_images() {
         let mut answered = conversation(reply_from("ana@vendor.example", "Re: Quote", 3));
         answered

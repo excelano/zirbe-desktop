@@ -45,7 +45,7 @@ use crate::system::Clock;
 use crate::transcribe;
 use crate::trust::{self, Trust};
 use crate::voice;
-use crate::web_bubble::{self, Allow, Shown, WebBubble};
+use crate::web_bubble::{self, Allow, Pressed, Shown, WebBubble};
 
 const SEARCH: &str = "conversation search";
 
@@ -186,6 +186,7 @@ struct Reading {
     message: Message,
     attachment: Option<String>,
     images: ImagePolicy,
+    pressed: Pressed,
     marks: Marks,
     shown: Shown,
 }
@@ -716,9 +717,61 @@ impl App {
         Arc::clone(&self.judged().trust)
     }
 
-    fn image_policy(&mut self, account: &str, message: &Message, shown: bool) -> ImagePolicy {
+    fn image_policy(&mut self, account: &str, message: &Message, pressed: Pressed) -> ImagePolicy {
         let trust = self.trust();
-        trust::image_policy(&self.settings, message, &trust, account, shown)
+        let policy = trust::image_policy(
+            &self.settings,
+            message,
+            &trust,
+            account,
+            pressed == Pressed::Show,
+        );
+        if pressed == Pressed::Hide {
+            ImagePolicy {
+                all: false,
+                sites: Vec::new(),
+                ..policy
+            }
+        } else {
+            policy
+        }
+    }
+
+    fn refresh_web(&mut self, conversation: &Conversation, ctx: &egui::Context) {
+        let Some((account, message, pressed)) = self.web.as_ref().map(|web| {
+            let web = web.borrow();
+            (web.account.clone(), web.message.clone(), web.pressed)
+        }) else {
+            return;
+        };
+        let trust = self.trust();
+        let marks = self.marks_for(conversation, &message, &trust);
+        let images = self.image_policy(&account, judged_message(conversation, &message), pressed);
+        if let Some(web) = &self.web {
+            web.borrow_mut().refresh(images, marks, ctx);
+        }
+    }
+
+    fn refresh_reading(&mut self, conversation: &Conversation, ctx: &egui::Context) {
+        let Some((account, message, pressed)) = self.reading.as_ref().map(|reading| {
+            (
+                reading.account.clone(),
+                reading.message.clone(),
+                reading.pressed,
+            )
+        }) else {
+            return;
+        };
+        let trust = self.trust();
+        let marks = self.marks_for(conversation, &message, &trust);
+        let images = self.image_policy(&account, judged_message(conversation, &message), pressed);
+        if let Some(reading) = &mut self.reading {
+            reading.shown.refresh(
+                (&mut reading.images, images),
+                (&mut reading.marks, marks),
+                ctx,
+            );
+        }
     }
 
     fn act_on_sender(&mut self, act: Act) {
@@ -2837,15 +2890,13 @@ impl App {
                 && self.reading.is_none()
                 && let Some(message) = opens_in_web_view(&conversation)
             {
-                self.open_reading(&conversation, message.clone(), false);
+                self.open_reading(&conversation, message.clone(), Pressed::Neither);
             }
         }
         self.place_web_bubble(&conversation);
+        self.refresh_web(&conversation, ui.ctx());
         if let Some(web) = &self.web {
-            let marks = self.marks_for(&conversation, &web.borrow().message, &trust);
-            let mut web = web.borrow_mut();
-            web.mark(marks, ui.ctx());
-            web.poll(ui.ctx());
+            web.borrow_mut().poll(ui.ctx());
         }
         let beside = self.reading.is_some() && ui.available_width() >= WEB_VIEW_BESIDE;
         if beside {
@@ -3086,19 +3137,10 @@ impl App {
         let palette = self.palette;
         let account = self.account(&conversation.account);
         let sender_trust = self.trust();
-        let Some(marks) = self
-            .reading
-            .as_ref()
-            .map(|reading| self.marks_for(conversation, &reading.message, &sender_trust))
-        else {
-            return;
-        };
+        self.refresh_reading(conversation, ui.ctx());
         let Some(reading) = &mut self.reading else {
             return;
         };
-        reading
-            .shown
-            .remark(&reading.images, &mut reading.marks, marks, ui.ctx());
         reading
             .shown
             .poll(&reading.images, &reading.marks, ui.ctx());
@@ -3107,17 +3149,15 @@ impl App {
         let mut clicked = None;
         let mut allow = None;
         let mut act = None;
-        let sender = reading
-            .message
-            .from
-            .as_ref()
-            .filter(|_| reading.attachment.is_none())
-            .map(|from| from.address.as_str());
+        let message = reading
+            .attachment
+            .is_none()
+            .then_some(judged_message(conversation, &reading.message));
         let (hosts, trackers) = match &reading.shown {
             Shown::Ready { page, .. } => (page.image_hosts(), page.trackers()),
             _ => (Vec::new(), 0),
         };
-        let offers = web_bubble::image_offers(&self.settings, sender, &hosts);
+        let offers = web_bubble::image_offers(&self.settings, message, &hosts);
         let mut choice = None;
         Frame::new()
             .inner_margin(Margin::symmetric(16, 8))
@@ -3138,10 +3178,10 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (label, hint) = match (reading.images.all, &reading.attachment) {
                             (true, None) => {
-                                ("👁 Hide Images", "Stop loading pictures from the sender's servers")
+                                ("👁 Hide Images", "Stop loading the pictures in this email")
                             }
                             (true, Some(_)) => {
-                                ("👁 Hide Images", "Stop loading pictures from the page's servers")
+                                ("👁 Hide Images", "Stop loading the pictures on this page")
                             }
                             (false, None) => (
                                 "👁 Show Images",
@@ -3160,7 +3200,7 @@ impl App {
                             control("Always Show Images"),
                             &offers,
                         );
-                        web_bubble::trackers_left_out(ui, trackers, palette.secondary);
+                        web_bubble::trackers_left_out(ui, trackers, &palette);
                     });
                 });
                 act = bubbles::email_sender(
@@ -3246,18 +3286,13 @@ impl App {
             }
         }
         if toggle {
-            reading.images.all = !reading.images.all;
+            reading.pressed = Pressed::toggled(&reading.images);
         }
         if let Some(allow) = &allow
             && allow_images(&mut self.settings, allow).is_ok()
         {
             self.settings.save();
-            web_bubble::widen(&mut reading.images, allow, &self.settings);
-        }
-        if toggle || allow.is_some() {
-            reading
-                .shown
-                .redraw(&reading.images, &reading.marks, ui.ctx());
+            reading.pressed = reading.pressed.allowed(allow);
         }
         let focused = ui
             .ctx()
@@ -3311,7 +3346,7 @@ impl App {
             return;
         }
         self.web = wanted.map(|message| {
-            let images = self.image_policy(&conversation.account, message, false);
+            let images = self.image_policy(&conversation.account, message, Pressed::Neither);
             let reply = self.source.mail().email(&conversation.account, message);
             let mut web = WebBubble::new(conversation, message.clone(), images, reply);
             web.scrolled = self.find.is_some();
@@ -3338,28 +3373,36 @@ impl App {
     }
 
     fn open_web(&mut self, conversation: &Conversation, message: Message, shown: bool) {
+        let pressed = if shown {
+            Pressed::Show
+        } else {
+            Pressed::Neither
+        };
         if self.settings.html_opens != HtmlOpens::Bubble {
-            self.open_reading(conversation, message, shown);
+            self.open_reading(conversation, message, pressed);
             return;
         }
-        let images = self.image_policy(
-            &conversation.account,
-            judged_message(conversation, &message),
-            shown,
-        );
         if let Some(web) = &self.web {
             let mut web = web.borrow_mut();
             if web.conversation == conversation.key
                 && bubbles::key_of(&web.message) == bubbles::key_of(&message)
-                && web.images.all == images.all
             {
+                if shown {
+                    web.pressed = Pressed::Show;
+                }
                 web.as_text = false;
                 web.chosen = true;
                 return;
             }
         }
+        let images = self.image_policy(
+            &conversation.account,
+            judged_message(conversation, &message),
+            pressed,
+        );
         let reply = self.source.mail().email(&conversation.account, &message);
         let mut web = WebBubble::new(conversation, message, images, reply);
+        web.pressed = pressed;
         web.chosen = true;
         self.web = Some(std::cell::RefCell::new(web));
     }
@@ -3385,11 +3428,21 @@ impl App {
             return;
         };
         match event {
-            web_bubble::Event::ToggleImages => web.borrow_mut().toggle_images(ctx),
+            web_bubble::Event::ToggleImages => {
+                {
+                    let mut web = web.borrow_mut();
+                    web.pressed = Pressed::toggled(&web.images);
+                }
+                self.refresh_web(conversation, ctx);
+            }
             web_bubble::Event::Allow(allow) => {
                 if allow_images(&mut self.settings, &allow).is_ok() {
                     self.settings.save();
-                    web.borrow_mut().allowed(&allow, &self.settings, ctx);
+                    {
+                        let mut web = web.borrow_mut();
+                        web.pressed = web.pressed.allowed(&allow);
+                    }
+                    self.refresh_web(conversation, ctx);
                 }
             }
             web_bubble::Event::Maximize => web.borrow_mut().maximized = true,
@@ -3422,11 +3475,11 @@ impl App {
         }
     }
 
-    fn open_reading(&mut self, conversation: &Conversation, message: Message, shown: bool) {
+    fn open_reading(&mut self, conversation: &Conversation, message: Message, pressed: Pressed) {
         let images = self.image_policy(
             &conversation.account,
             judged_message(conversation, &message),
-            shown,
+            pressed,
         );
         self.reading = Some(Reading {
             conversation: conversation.key.clone(),
@@ -3435,6 +3488,7 @@ impl App {
             message,
             attachment: None,
             images,
+            pressed,
             marks: Marks::default(),
         });
     }
@@ -3515,13 +3569,14 @@ impl App {
     fn open_web_page(&mut self, attached: Attached, bytes: Vec<u8>) {
         let name = attached.name.clone();
         let page = built(move || zirbe_store::attachment_page(&name, &bytes));
-        let images = self.image_policy(&attached.account, &attached.message, false);
+        let images = self.image_policy(&attached.account, &attached.message, Pressed::Neither);
         self.reading = Some(Reading {
             conversation: attached.conversation,
             account: attached.account,
             message: attached.message,
             attachment: Some(attached.name),
             images,
+            pressed: Pressed::Neither,
             marks: Marks::default(),
             shown: Shown::Loading(page),
         });
@@ -4729,7 +4784,7 @@ mod tests {
     use crate::settings::{HtmlOpens, Settings, Who};
     use crate::system::Clock;
     use crate::trust::Trust;
-    use crate::web_bubble::{Shown, WebBubble};
+    use crate::web_bubble::{Pressed, Shown, WebBubble};
     use std::cell::RefCell;
     use std::rc::Rc;
     use zirbe_store::Group;
@@ -5381,6 +5436,41 @@ mod tests {
         let web = app.web.as_ref().expect("a web bubble").borrow();
         assert_eq!(web.images.all, !before);
         assert!(web.maximized);
+    }
+
+    #[test]
+    fn an_open_web_bubble_follows_its_image_policy_and_hiding_loads_nothing() {
+        let (mut app, ctx) = maximized_app();
+        app.settings.images = crate::settings::ImagesFrom::Never;
+        pane_frame(&mut app, &ctx);
+        let images = |app: &App| {
+            app.web
+                .as_ref()
+                .expect("a web bubble")
+                .borrow()
+                .images
+                .clone()
+        };
+        assert!(!images(&app).all);
+        assert!(images(&app).sites.is_empty());
+        app.settings.add_image_site("cdn.shop.example").unwrap();
+        pane_frame(&mut app, &ctx);
+        assert_eq!(images(&app).sites, ["shop.example"]);
+        app.settings.images = crate::settings::ImagesFrom::Always;
+        pane_frame(&mut app, &ctx);
+        assert!(images(&app).all);
+        let conversation = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|found| Some(&found.key) == app.selected.as_ref())
+            .cloned()
+            .expect("the open conversation");
+        app.web_event(&conversation, crate::web_bubble::Event::ToggleImages, &ctx);
+        pane_frame(&mut app, &ctx);
+        assert!(!images(&app).all);
+        assert!(images(&app).sites.is_empty());
     }
 
     fn recording(app: &mut App) -> Rc<RefCell<Vec<String>>> {
@@ -6049,6 +6139,7 @@ mod tests {
             message,
             attachment: None,
             images: ImagePolicy::default(),
+            pressed: Pressed::Neither,
             marks: Marks::default(),
             shown: Shown::Ready {
                 html: "<p>Hello</p>".into(),
@@ -6538,8 +6629,7 @@ mod tests {
         assert_eq!(served.load(Ordering::SeqCst), 0);
         {
             let reading = app.reading.as_mut().expect("the page");
-            reading.images.all = true;
-            reading.shown.redraw(&reading.images, &reading.marks, &ctx);
+            reading.pressed = Pressed::Show;
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while served.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {

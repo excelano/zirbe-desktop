@@ -27,7 +27,7 @@ pub enum Tracker {
     Recipient,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recipient {
     lowercase: Vec<String>,
     as_written: Vec<String>,

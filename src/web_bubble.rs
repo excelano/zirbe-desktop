@@ -47,16 +47,42 @@ impl Shown {
         }
     }
 
-    pub fn remark(
+    pub fn refresh(
         &mut self,
-        images: &ImagePolicy,
-        held: &mut Marks,
-        marks: Marks,
+        (held_images, images): (&mut ImagePolicy, ImagePolicy),
+        (held_marks, marks): (&mut Marks, Marks),
         ctx: &egui::Context,
     ) {
-        if marks != *held {
-            *held = marks;
-            self.redraw(images, held, ctx);
+        if images != *held_images || marks != *held_marks {
+            *held_images = images;
+            *held_marks = marks;
+            self.redraw(held_images, held_marks, ctx);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pressed {
+    #[default]
+    Neither,
+    Show,
+    Hide,
+}
+
+impl Pressed {
+    pub fn toggled(images: &ImagePolicy) -> Pressed {
+        if images.all {
+            Pressed::Hide
+        } else {
+            Pressed::Show
+        }
+    }
+
+    pub fn allowed(self, allow: &Allow) -> Pressed {
+        match (allow, self) {
+            (Allow::Sender(_), _) => Pressed::Show,
+            (Allow::Site(_), Pressed::Hide) => Pressed::Neither,
+            (Allow::Site(_), pressed) => pressed,
         }
     }
 }
@@ -77,6 +103,7 @@ pub struct WebBubble {
     pub account: String,
     pub message: Message,
     pub images: ImagePolicy,
+    pub pressed: Pressed,
     pub marks: Marks,
     pub shown: Shown,
     pub maximized: bool,
@@ -107,6 +134,7 @@ impl WebBubble {
             account: conversation.account.clone(),
             message,
             images,
+            pressed: Pressed::Neither,
             marks: Marks::default(),
             shown: Shown::Loading(reply),
             maximized: false,
@@ -121,18 +149,9 @@ impl WebBubble {
         self.shown.poll(&self.images, &self.marks, ctx);
     }
 
-    pub fn toggle_images(&mut self, ctx: &egui::Context) {
-        self.images.all = !self.images.all;
-        self.shown.redraw(&self.images, &self.marks, ctx);
-    }
-
-    pub fn allowed(&mut self, allow: &Allow, settings: &Settings, ctx: &egui::Context) {
-        widen(&mut self.images, allow, settings);
-        self.shown.redraw(&self.images, &self.marks, ctx);
-    }
-
-    pub fn mark(&mut self, marks: Marks, ctx: &egui::Context) {
-        self.shown.remark(&self.images, &mut self.marks, marks, ctx);
+    pub fn refresh(&mut self, images: ImagePolicy, marks: Marks, ctx: &egui::Context) {
+        self.shown
+            .refresh((&mut self.images, images), (&mut self.marks, marks), ctx);
     }
 
     pub fn width(&self, room: f32) -> f32 {
@@ -158,7 +177,7 @@ impl WebBubble {
                 self.events.push(Event::ChatView);
             }
             let (label, hint) = if self.images.all {
-                ("👁 Hide Images", "Stop loading pictures from the sender's servers")
+                ("👁 Hide Images", "Stop loading the pictures in this email")
             } else {
                 (
                     "👁 Show Images",
@@ -168,22 +187,17 @@ impl WebBubble {
             if ui.add(control(label)).on_hover_text(hint).clicked() {
                 self.events.push(Event::ToggleImages);
             }
-            let sender = self
-                .message
-                .from
-                .as_ref()
-                .filter(|_| !look.mine)
-                .map(|from| from.address.as_str());
             let hosts = match &self.shown {
                 Shown::Ready { page, .. } => page.image_hosts(),
                 _ => Vec::new(),
             };
-            let offers = image_offers(look.settings, sender, &hosts);
+            let message = (!look.mine).then_some(&self.message);
+            let offers = image_offers(look.settings, message, &hosts);
             if let Some(allow) = allow_menu(ui, control("Always Show Images"), &offers) {
                 self.events.push(Event::Allow(allow));
             }
             if let Shown::Ready { page, .. } = &self.shown {
-                trackers_left_out(ui, page.trackers(), look.tone);
+                trackers_left_out(ui, page.trackers(), look.palette);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (label, hint, event) = if maximized {
@@ -270,10 +284,16 @@ impl Allow {
     }
 }
 
-pub fn image_offers(settings: &Settings, sender: Option<&str>, hosts: &[String]) -> Vec<Allow> {
+pub fn image_offers(
+    settings: &Settings,
+    message: Option<&Message>,
+    hosts: &[String],
+) -> Vec<Allow> {
     let mut offers = Vec::new();
-    if let Some(sender) = sender
-        .map(str::to_lowercase)
+    if let Some(sender) = message
+        .filter(|message| message.warnings.is_empty())
+        .and_then(|message| message.from.as_ref())
+        .map(|from| from.address.to_lowercase())
         .filter(|sender| !settings.image_sender(sender))
     {
         let domain = sender
@@ -297,11 +317,6 @@ pub fn image_offers(settings: &Settings, sender: Option<&str>, hosts: &[String])
     offers
 }
 
-pub fn widen(images: &mut ImagePolicy, allow: &Allow, settings: &Settings) {
-    images.sites.clone_from(&settings.image_sites);
-    images.all |= matches!(allow, Allow::Sender(_));
-}
-
 pub fn allow_menu(ui: &mut Ui, button: egui::Button<'_>, offers: &[Allow]) -> Option<Allow> {
     if offers.is_empty() {
         return None;
@@ -318,17 +333,24 @@ pub fn allow_menu(ui: &mut Ui, button: egui::Button<'_>, offers: &[Allow]) -> Op
     chosen
 }
 
-pub fn trackers_left_out(ui: &mut Ui, count: usize, tone: Color32) {
-    if count == 0 {
-        return;
+fn trackers_text(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 tracker left out".into()),
+        count => Some(format!("{count} trackers left out")),
     }
-    let text = if count == 1 {
-        "1 tracker left out".to_string()
-    } else {
-        format!("{count} trackers left out")
-    };
-    ui.label(RichText::new(text).size(13.0).color(tone))
+}
+
+pub fn trackers_left_out(ui: &mut Ui, count: usize, palette: &Palette) {
+    if let Some(text) = trackers_text(count) {
+        ui.label(
+            RichText::new(text)
+                .size(12.0)
+                .italics()
+                .color(palette.secondary),
+        )
         .on_hover_text(TRACKERS_EXPLAINED);
+    }
 }
 
 pub fn draw(
@@ -398,7 +420,7 @@ pub fn draw_maximized(
 
 #[cfg(test)]
 mod tests {
-    use super::{Allow, Look, Shown, WebBubble, draw, image_offers};
+    use super::{Allow, Look, Shown, WebBubble, draw, image_offers, trackers_text};
     use crate::page::{ImagePolicy, Marks, Page};
     use crate::palette::LIGHT;
     use crate::settings::Settings;
@@ -415,6 +437,7 @@ mod tests {
             account: "a".into(),
             message: from("news@example.com"),
             images: ImagePolicy::default(),
+            pressed: super::Pressed::Neither,
             marks: Marks::default(),
             shown: Shown::Ready {
                 page: Box::new(Page::new(
@@ -457,11 +480,11 @@ mod tests {
         let drawn =
             |bubble: &WebBubble| matches!(&bubble.shown, Shown::Ready { page, .. } if page.ready());
         assert!(ready(&mut bubble));
-        bubble.mark(Marks::default(), &ctx);
+        bubble.refresh(ImagePolicy::default(), Marks::default(), &ctx);
         assert!(drawn(&bubble));
         let mut approving = Marks::default();
         approving.sites.approved = vec!["evil.example".into()];
-        bubble.mark(approving.clone(), &ctx);
+        bubble.refresh(ImagePolicy::default(), approving.clone(), &ctx);
         assert!(!drawn(&bubble));
         assert_eq!(bubble.marks, approving);
         assert!(ready(&mut bubble));
@@ -476,6 +499,7 @@ mod tests {
             account: "a".into(),
             message: from("news@example.com"),
             images: ImagePolicy::default(),
+            pressed: super::Pressed::Neither,
             marks: Marks::default(),
             shown: Shown::Ready {
                 page: Box::new(Page::new(
@@ -547,7 +571,7 @@ mod tests {
         let settings = Settings::default();
         let offers = image_offers(
             &settings,
-            Some("News@Shop.example"),
+            Some(&from("News@Shop.example")),
             &hosts(&[
                 "img.shop.example",
                 "cdn.mail.example",
@@ -575,7 +599,7 @@ mod tests {
         settings.add_image_site("mail.example").unwrap();
         let offers = image_offers(
             &settings,
-            Some("friend@gmail.com"),
+            Some(&from("friend@gmail.com")),
             &hosts(&["co.uk", "cdn.mail.example", "img.shop.example"]),
         );
         assert_eq!(
@@ -588,9 +612,32 @@ mod tests {
         settings.add_image_sender("gmail.com").unwrap_err();
         settings.add_image_sender("friend@gmail.com").unwrap();
         assert_eq!(
-            image_offers(&settings, Some("friend@gmail.com"), &[]),
+            image_offers(&settings, Some(&from("friend@gmail.com")), &[]),
             Vec::new()
         );
+    }
+
+    #[test]
+    fn a_warned_message_offers_neither_its_sender_nor_its_domain() {
+        let warned = Message {
+            warnings: vec![zirbe_store::Warning::Invisible],
+            ..from("news@shop.example")
+        };
+        assert_eq!(
+            image_offers(
+                &Settings::default(),
+                Some(&warned),
+                &hosts(&["img.shop.example"])
+            ),
+            vec![Allow::Site("shop.example".into())]
+        );
+    }
+
+    #[test]
+    fn the_count_reads_one_tracker_or_many_and_nothing_for_none() {
+        assert_eq!(trackers_text(0), None);
+        assert_eq!(trackers_text(1).as_deref(), Some("1 tracker left out"));
+        assert_eq!(trackers_text(3).as_deref(), Some("3 trackers left out"));
     }
 
     #[test]
