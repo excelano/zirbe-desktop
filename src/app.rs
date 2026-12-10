@@ -39,7 +39,7 @@ use crate::palette::{self, Palette};
 use crate::people;
 use crate::people_and_sites::{Blocked, PeopleAndSites};
 use crate::sender_panel::Act;
-use crate::settings::{HtmlOpens, Settings, Who};
+use crate::settings::{HtmlOpens, ImagesFrom, Settings, Who};
 use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
 use crate::transcribe;
@@ -3097,7 +3097,7 @@ impl App {
         let mut trust = None;
         let mut act = None;
         let trusted = &self.settings;
-        let trusts = |sender: &str| trusted.trusts(sender);
+        let trusts = |sender: &str| trusted.image_sender(sender);
         let mut choice = None;
         Frame::new()
             .inner_margin(Margin::symmetric(16, 8))
@@ -3145,6 +3145,7 @@ impl App {
                             let domain = sender
                                 .rsplit_once('@')
                                 .map(|(_, domain)| domain.to_string())
+                                .filter(|domain| zirbe_store::too_broad_sender(domain).is_none())
                                 .unwrap_or_default();
                             MenuButton::from_button(control("Always Show Images")).ui(
                                 ui,
@@ -3255,7 +3256,7 @@ impl App {
             }
         }
         if let Some(entry) = trust {
-            self.settings.trust(&entry);
+            let _ = self.settings.add_image_sender(&entry);
             self.settings.save();
             toggle = !reading.images;
         }
@@ -3393,7 +3394,7 @@ impl App {
                 if !web.borrow().images {
                     web.borrow_mut().toggle_images(ctx);
                 }
-                self.settings.trust(&entry);
+                let _ = self.settings.add_image_sender(&entry);
                 self.settings.save();
             }
             web_bubble::Event::Maximize => web.borrow_mut().maximized = true,
@@ -4175,33 +4176,14 @@ impl App {
                                 ui.radio_value(&mut settings.html_opens, choice, choice.label());
                             }
                         });
-                        ui.checkbox(&mut settings.load_images, "Load remote images");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Images");
+                            for choice in ImagesFrom::ALL {
+                                ui.radio_value(&mut settings.images, choice, choice.label());
+                            }
+                        });
                         ui.checkbox(&mut settings.links_as_addresses, "Show links as their addresses")
                             .on_hover_text("Write each link in an email as the site and path it goes to, in place of the sender's words");
-                        if !settings.load_images && !settings.trusted_images.is_empty() {
-                            ui.label(
-                                RichText::new("Images always load from:")
-                                    .size(12.0)
-                                    .color(palette.secondary),
-                            );
-                            let mut untrusted = None;
-                            for (index, trusted) in settings.trusted_images.iter().enumerate() {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(12.0);
-                                    ui.label(trusted);
-                                    if ui
-                                        .small_button("✕")
-                                        .on_hover_text("Stop loading its images without asking")
-                                        .clicked()
-                                    {
-                                        untrusted = Some(index);
-                                    }
-                                });
-                            }
-                            if let Some(index) = untrusted {
-                                settings.trusted_images.remove(index);
-                            }
-                        }
                         ui.checkbox(&mut settings.notify, "New mail notifications");
                         ui.add_enabled_ui(settings.notify, |ui| {
                             self.notify_rules(ui, &mut settings);
@@ -4234,7 +4216,7 @@ impl App {
                         ui.checkbox(&mut settings.show_all_senders, "Show all senders together")
                             .on_hover_text("List conversations from known and unknown senders together, without the choice between Known and Unknown");
                         ui.label(
-                            RichText::new("Zirbe draws the newest designed email, such as a newsletter or a receipt, in its own bubble as the sender laid it out, and other messages as text. A text bubble shows only the plain-text version; Web View opens the message beside the conversation. Loading remote images can let a sender know you opened the message and roughly where you are, so it stays off unless you turn it on.")
+                            RichText::new("Zirbe draws the newest designed email, such as a newsletter or a receipt, in its own bubble as the sender laid it out, and other messages as text. A text bubble shows only the plain-text version; Web View opens the message beside the conversation. Loading remote images can let a sender know you opened the message and roughly where you are, so by default they load only from known senders, image senders and image sites, which People and Sites lists.")
                                 .size(11.0)
                                 .color(palette.secondary),
                         );

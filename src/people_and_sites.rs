@@ -3,10 +3,10 @@
 
 use eframe::egui::{self, Key, RichText, TextEdit, Ui};
 
-use zirbe_store::{Broad, shown_address, too_broad_site};
+use zirbe_store::{Broad, shown_address, shown_host, too_broad_sender, too_broad_site};
 
 use crate::palette::Palette;
-use crate::settings::Settings;
+use crate::settings::{Settings, too_broad_image_site};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blocked {
@@ -49,10 +49,14 @@ pub struct PeopleAndSites {
     new_sender: String,
     new_favorite: String,
     new_site: String,
+    new_image_sender: String,
+    new_image_site: String,
     naming: Option<(usize, String)>,
     sender_note: Option<Note>,
     favorite_note: Option<Note>,
     site_note: Option<Note>,
+    image_sender_note: Option<Note>,
+    image_site_note: Option<Note>,
 }
 
 impl PeopleAndSites {
@@ -97,7 +101,7 @@ impl PeopleAndSites {
         let mut disapproved = None;
         for site in &settings.approved_sites {
             ui.horizontal(|ui| {
-                ui.label(zirbe_store::shown_host(site));
+                ui.label(shown_host(site));
                 if remove_button(ui, "Remove from Approved sites") {
                     disapproved = Some(site.clone());
                 }
@@ -119,6 +123,10 @@ impl PeopleAndSites {
         }
         note_line(ui, palette, self.site_note, UNREADABLE_SITE);
         note(ui, palette, "Sites you trust links to.");
+        section_break(ui);
+        self.image_senders(ui, palette, settings);
+        section_break(ui);
+        self.image_sites(ui, palette, settings);
         section_break(ui);
         heading(ui, palette, "Blocked senders");
         let mut unblocking = None;
@@ -163,6 +171,92 @@ impl PeopleAndSites {
         if added {
             self.new_site.clear();
         }
+    }
+
+    fn add_image_sender(&mut self, settings: &mut Settings) {
+        let listed = settings.has_image_sender(&self.new_image_sender);
+        let refused = settings.add_image_sender(&self.new_image_sender);
+        let added = !listed && settings.has_image_sender(&self.new_image_sender);
+        self.image_sender_note = Note::after_attempt(refused, added, listed);
+        if added {
+            self.new_image_sender.clear();
+        }
+    }
+
+    fn add_image_site(&mut self, settings: &mut Settings) {
+        let listed = settings.has_image_site(&self.new_image_site);
+        let refused = settings.add_image_site(&self.new_image_site);
+        let added = !listed && settings.has_image_site(&self.new_image_site);
+        self.image_site_note = Note::after_attempt(refused, added, listed);
+        if added {
+            self.new_image_site.clear();
+        }
+    }
+
+    fn image_senders(&mut self, ui: &mut Ui, palette: &Palette, settings: &mut Settings) {
+        heading(ui, palette, "Image senders");
+        let mut removed = None;
+        for sender in &settings.image_senders {
+            ui.horizontal(|ui| {
+                ui.label(shown_address(sender));
+                if remove_button(ui, "Remove from Image senders") {
+                    removed = Some(sender.clone());
+                }
+            });
+            if let Some(broad) = too_broad_sender(sender) {
+                problem(ui, palette, broad.reason());
+            }
+        }
+        if let Some(sender) = removed {
+            settings.remove_image_sender(&sender);
+        }
+        if add_field(
+            ui,
+            &mut self.new_image_sender,
+            &mut self.image_sender_note,
+            "Address or domain",
+        ) {
+            self.add_image_sender(settings);
+        }
+        note_line(ui, palette, self.image_sender_note, UNREADABLE_ADDRESS);
+        note(
+            ui,
+            palette,
+            "Senders whose images load without asking, as known senders' do. A domain also covers its subdomains.",
+        );
+    }
+
+    fn image_sites(&mut self, ui: &mut Ui, palette: &Palette, settings: &mut Settings) {
+        heading(ui, palette, "Image sites");
+        let mut removed = None;
+        for site in &settings.image_sites {
+            ui.horizontal(|ui| {
+                ui.label(shown_host(site));
+                if remove_button(ui, "Remove from Image sites") {
+                    removed = Some(site.clone());
+                }
+            });
+            if let Some(broad) = too_broad_image_site(site) {
+                problem(ui, palette, broad.reason());
+            }
+        }
+        if let Some(site) = removed {
+            settings.remove_image_site(&site);
+        }
+        if add_field(
+            ui,
+            &mut self.new_image_site,
+            &mut self.image_site_note,
+            "Site, such as example.com",
+        ) {
+            self.add_image_site(settings);
+        }
+        note_line(ui, palette, self.image_site_note, UNREADABLE_SITE);
+        note(
+            ui,
+            palette,
+            "Sites whose images load in any message. A site covers its subdomains.",
+        );
     }
 
     fn known_senders(&mut self, ui: &mut Ui, palette: &Palette, settings: &mut Settings) {
@@ -399,6 +493,55 @@ mod tests {
         assert_eq!(people.sender_note, None);
         assert_eq!(people.new_sender, "");
         assert_eq!(people.new_site, "");
+    }
+
+    #[test]
+    fn an_image_sender_or_site_is_added_once_and_refused_with_its_reason() {
+        let mut settings = Settings::default();
+        let mut people = PeopleAndSites {
+            new_image_sender: "News@Shop.example".into(),
+            new_image_site: "https://img.news.example.com/a.png".into(),
+            ..Default::default()
+        };
+        people.add_image_sender(&mut settings);
+        people.add_image_site(&mut settings);
+        assert_eq!(people.image_sender_note, None);
+        assert_eq!(people.image_site_note, None);
+        assert_eq!(people.new_image_sender, "");
+        assert_eq!(people.new_image_site, "");
+        assert_eq!(settings.image_senders, ["news@shop.example"]);
+        assert_eq!(settings.image_sites, ["example.com"]);
+
+        people.new_image_sender = "news@shop.example".into();
+        people.new_image_site = "cdn.example.com".into();
+        people.add_image_sender(&mut settings);
+        people.add_image_site(&mut settings);
+        assert_eq!(people.image_sender_note, Some(Note::Listed));
+        assert_eq!(people.image_site_note, Some(Note::Listed));
+
+        people.new_image_sender = "gmail.com".into();
+        people.new_image_site = "amazonaws.com".into();
+        people.add_image_sender(&mut settings);
+        people.add_image_site(&mut settings);
+        assert_eq!(
+            people.image_sender_note,
+            Some(Note::Refused(Broad::FreeMail))
+        );
+        assert_eq!(
+            people.image_site_note,
+            Some(Note::Refused(Broad::SharedHost))
+        );
+        assert_eq!(people.new_image_sender, "gmail.com");
+        assert_eq!(people.new_image_site, "amazonaws.com");
+
+        people.new_image_sender = "not a sender".into();
+        people.new_image_site = "not a site".into();
+        people.add_image_sender(&mut settings);
+        people.add_image_site(&mut settings);
+        assert_eq!(people.image_sender_note, Some(Note::Unreadable));
+        assert_eq!(people.image_site_note, Some(Note::Unreadable));
+        assert_eq!(settings.image_senders.len(), 1);
+        assert_eq!(settings.image_sites.len(), 1);
     }
 
     #[test]

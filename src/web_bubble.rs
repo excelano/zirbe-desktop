@@ -154,6 +154,7 @@ impl WebBubble {
                 let domain = sender
                     .rsplit_once('@')
                     .map(|(_, domain)| domain.to_string())
+                    .filter(|domain| zirbe_store::too_broad_sender(domain).is_none())
                     .unwrap_or_default();
                 MenuButton::from_button(control("Always Show Images")).ui(ui, |ui| {
                     if ui.button(format!("From {sender}")).clicked() {
@@ -243,7 +244,7 @@ fn sender_to_trust(message: &Message, mine: bool, settings: &Settings) -> Option
         .as_ref()
         .filter(|_| !mine)
         .map(|from| from.address.to_lowercase())
-        .filter(|sender| !settings.trusts(sender))
+        .filter(|sender| !settings.image_sender(sender))
 }
 
 pub fn draw(

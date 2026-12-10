@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use zirbe_store::{Alert, Broad, Kind, too_broad_sender, too_broad_site};
+use zirbe_store::{
+    Alert, Broad, Kind, SHARED_HOSTS, registrable, site_matches, too_broad_sender, too_broad_site,
+};
 
 use crate::paths;
 
@@ -48,6 +50,30 @@ impl HtmlOpens {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImagesFrom {
+    Never,
+    #[default]
+    KnownSenders,
+    Always,
+}
+
+impl ImagesFrom {
+    pub const ALL: [ImagesFrom; 3] = [
+        ImagesFrom::Never,
+        ImagesFrom::KnownSenders,
+        ImagesFrom::Always,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ImagesFrom::Never => "Never",
+            ImagesFrom::KnownSenders => "From Known Senders",
+            ImagesFrom::Always => "Always",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownSender {
     pub entry: String,
@@ -59,7 +85,8 @@ pub struct KnownSender {
 pub struct Settings {
     #[serde(alias = "open_html", deserialize_with = "html_opens")]
     pub html_opens: HtmlOpens,
-    pub load_images: bool,
+    #[serde(alias = "load_images", deserialize_with = "images_from")]
+    pub images: ImagesFrom,
     pub links_as_addresses: bool,
     pub notify: bool,
     #[serde(deserialize_with = "known_kinds")]
@@ -69,7 +96,9 @@ pub struct Settings {
     pub approved_sites: Vec<String>,
     pub preview: u8,
     pub show_all_senders: bool,
-    pub trusted_images: Vec<String>,
+    #[serde(rename = "trusted_images")]
+    pub image_senders: Vec<String>,
+    pub image_sites: Vec<String>,
     pub undo_seconds: u8,
     #[serde(skip)]
     pub ephemeral: bool,
@@ -79,7 +108,7 @@ impl Default for Settings {
     fn default() -> Settings {
         Settings {
             html_opens: HtmlOpens::Bubble,
-            load_images: false,
+            images: ImagesFrom::KnownSenders,
             links_as_addresses: false,
             notify: true,
             notify_kinds: BTreeMap::new(),
@@ -88,7 +117,8 @@ impl Default for Settings {
             approved_sites: Vec::new(),
             preview: 2,
             show_all_senders: false,
-            trusted_images: Vec::new(),
+            image_senders: Vec::new(),
+            image_sites: Vec::new(),
             undo_seconds: 0,
             ephemeral: false,
         }
@@ -104,15 +134,65 @@ impl Settings {
     }
 
     pub fn images_for(&self, sender: Option<&str>) -> bool {
-        self.load_images || sender.is_some_and(|sender| self.trusts(sender))
+        self.images == ImagesFrom::Always || sender.is_some_and(|sender| self.image_sender(sender))
     }
 
-    pub fn trusts(&self, sender: &str) -> bool {
-        matches(&self.trusted_images, sender)
+    pub fn image_sender(&self, sender: &str) -> bool {
+        matches(&narrow(&self.image_senders), sender)
     }
 
-    pub fn trust(&mut self, entry: &str) {
-        add(&mut self.trusted_images, entry);
+    pub fn add_image_sender(&mut self, entry: &str) -> Result<(), Broad> {
+        let Some(entry) = readable(entry) else {
+            return Ok(());
+        };
+        if let Some(broad) = too_broad_sender(&entry) {
+            return Err(broad);
+        }
+        add(&mut self.image_senders, &entry);
+        Ok(())
+    }
+
+    pub(crate) fn has_image_sender(&self, entry: &str) -> bool {
+        self.image_senders.contains(&normalized(entry))
+    }
+
+    pub fn remove_image_sender(&mut self, entry: &str) {
+        let stored = stored_form(&self.image_senders, entry);
+        self.image_senders.retain(|sender| *sender != stored);
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn image_site(&self, host: &str) -> bool {
+        self.image_sites
+            .iter()
+            .filter(|entry| too_broad_image_site(entry).is_none())
+            .any(|entry| site_matches(entry, host))
+    }
+
+    pub fn add_image_site(&mut self, entry: &str) -> Result<(), Broad> {
+        let Some(host) = site_host(entry) else {
+            return Ok(());
+        };
+        if let Some(broad) = too_broad_site(&host) {
+            return Err(broad);
+        }
+        let site = registrable(&host).unwrap_or(host);
+        if let Some(broad) = too_broad_image_site(&site) {
+            return Err(broad);
+        }
+        add(&mut self.image_sites, &site);
+        Ok(())
+    }
+
+    pub(crate) fn has_image_site(&self, entry: &str) -> bool {
+        site_host(entry)
+            .map(|host| registrable(&host).unwrap_or(host))
+            .is_some_and(|site| self.image_sites.contains(&site))
+    }
+
+    pub fn remove_image_site(&mut self, entry: &str) {
+        let entry = entry.trim().to_lowercase();
+        self.image_sites.retain(|site| *site != entry);
     }
 
     pub fn is_favorite(&self, sender: &str) -> bool {
@@ -298,6 +378,26 @@ where
     })
 }
 
+pub fn too_broad_image_site(site: &str) -> Option<Broad> {
+    too_broad_site(site).or_else(|| {
+        SHARED_HOSTS
+            .iter()
+            .any(|shared| site_matches(site, shared))
+            .then_some(Broad::SharedHost)
+    })
+}
+
+fn images_from<'de, D>(deserializer: D) -> Result<ImagesFrom, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Bool(true) => ImagesFrom::Always,
+        serde_json::Value::Bool(false) => ImagesFrom::Never,
+        value => serde_json::from_value(value).unwrap_or_default(),
+    })
+}
+
 fn known_kinds<'de, D>(deserializer: D) -> Result<BTreeMap<Kind, Who>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -379,7 +479,7 @@ fn add(entries: &mut Vec<String>, entry: &str) {
 mod tests {
     use zirbe_store::{Alert, Broad, Kind};
 
-    use super::{HtmlOpens, KnownSender, Settings, Who, matches};
+    use super::{HtmlOpens, ImagesFrom, KnownSender, Settings, Who, matches};
 
     #[test]
     fn an_ephemeral_settings_writes_nothing() {
@@ -442,16 +542,117 @@ mod tests {
     }
 
     #[test]
-    fn trusts_a_sender_or_a_domain_and_its_subdomains() {
+    fn an_image_sender_is_an_address_or_a_domain_and_its_subdomains() {
         let mut settings = Settings::default();
-        settings.trust("News@Example.com");
-        settings.trust("shop.example.org");
-        assert!(settings.images_for(Some("news@example.com")));
-        assert!(!settings.images_for(Some("other@example.com")));
-        assert!(settings.images_for(Some("deals@shop.example.org")));
-        assert!(settings.images_for(Some("a@mail.shop.example.org")));
-        assert!(!settings.images_for(Some("a@example.org")));
-        assert!(!settings.images_for(None));
+        settings.add_image_sender("News@Example.com").unwrap();
+        settings.add_image_sender("shop.example.org").unwrap();
+        assert!(settings.image_sender("news@example.com"));
+        assert!(!settings.image_sender("other@example.com"));
+        assert!(settings.image_sender("deals@shop.example.org"));
+        assert!(settings.image_sender("a@mail.shop.example.org"));
+        assert!(!settings.image_sender("a@example.org"));
+    }
+
+    #[test]
+    fn the_old_image_switch_becomes_always_or_never() {
+        let on: Settings = serde_json::from_str(r#"{"load_images":true}"#).unwrap();
+        assert_eq!(on.images, ImagesFrom::Always);
+        let off: Settings = serde_json::from_str(r#"{"load_images":false}"#).unwrap();
+        assert_eq!(off.images, ImagesFrom::Never);
+        let new: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(new.images, ImagesFrom::KnownSenders);
+        assert_eq!(Settings::default().images, ImagesFrom::KnownSenders);
+    }
+
+    #[test]
+    fn the_images_choice_has_its_labels() {
+        assert_eq!(
+            ImagesFrom::ALL.map(ImagesFrom::label),
+            ["Never", "From Known Senders", "Always"]
+        );
+    }
+
+    #[test]
+    fn the_images_choice_is_saved_under_its_own_name() {
+        let settings = Settings {
+            images: ImagesFrom::Never,
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(json.contains(r#""images":"Never""#), "{json}");
+        assert!(!json.contains("load_images"), "{json}");
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_stored_image_sender_too_broad_to_trust_is_kept_and_ignored() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"load_images":false,"trusted_images":["gmail.com","shop.example.org"]}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.image_senders, ["gmail.com", "shop.example.org"]);
+        assert!(!settings.image_sender("a@gmail.com"));
+        assert!(settings.image_sender("a@shop.example.org"));
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(
+            json.contains(r#""trusted_images":["gmail.com","shop.example.org"]"#),
+            "{json}"
+        );
+    }
+
+    #[test]
+    fn an_image_sender_too_broad_to_trust_is_refused() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.add_image_sender("@gmail.com"),
+            Err(Broad::FreeMail)
+        );
+        assert_eq!(settings.add_image_sender("co.uk"), Err(Broad::PublicSuffix));
+        assert!(settings.image_senders.is_empty());
+        assert_eq!(settings.add_image_sender("ana@gmail.com"), Ok(()));
+        assert_eq!(settings.image_senders, ["ana@gmail.com"]);
+        settings.remove_image_sender("ana@gmail.com");
+        assert!(settings.image_senders.is_empty());
+    }
+
+    #[test]
+    fn an_image_site_covers_its_registrable_domain() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.add_image_site("example.com"), Ok(()));
+        assert!(settings.image_site("img.news.example.com"));
+        assert!(settings.image_site("example.com"));
+        assert!(!settings.image_site("example.org"));
+        assert!(!settings.image_site("notexample.com"));
+        assert_eq!(
+            settings.add_image_site("https://cdn.Shop.example.org/a.png"),
+            Ok(())
+        );
+        assert_eq!(settings.image_sites, ["example.com", "example.org"]);
+        settings.remove_image_site("example.org");
+        assert_eq!(settings.image_sites, ["example.com"]);
+    }
+
+    #[test]
+    fn an_image_site_anyone_can_publish_at_is_refused() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.add_image_site("amazonaws.com"),
+            Err(Broad::SharedHost)
+        );
+        assert_eq!(settings.add_image_site("co.uk"), Err(Broad::PublicSuffix));
+        assert_eq!(
+            settings.add_image_site("docs.google.com"),
+            Err(Broad::SharedHost)
+        );
+        assert_eq!(
+            settings.add_image_site("google.com"),
+            Err(Broad::SharedHost)
+        );
+        assert!(settings.image_sites.is_empty());
+        let stored: Settings =
+            serde_json::from_str(r#"{"image_sites":["amazonaws.com","example.com"]}"#).unwrap();
+        assert!(!stored.image_site("bucket.s3.amazonaws.com"));
+        assert!(stored.image_site("img.example.com"));
     }
 
     #[test]
@@ -592,10 +793,10 @@ mod tests {
     fn a_leading_at_sign_names_a_domain() {
         let mut settings = Settings::default();
         settings.favor(" @Family.example").unwrap();
-        settings.trust("@shop.example.org");
+        settings.add_image_sender("@shop.example.org").unwrap();
         assert_eq!(settings.favorites, ["family.example"]);
         assert!(settings.is_favorite("mom@family.example"));
-        assert!(settings.trusts("deals@shop.example.org"));
+        assert!(settings.image_sender("deals@shop.example.org"));
         settings.unfavor("@family.example");
         assert!(settings.favorites.is_empty());
     }
