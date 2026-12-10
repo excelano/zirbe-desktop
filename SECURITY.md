@@ -29,11 +29,12 @@ the images embedded in the message and gives everything else an empty answer.
 When the image policy allows a message's images (Show Images, the Images
 setting, an image sender or an image site), that provider fetches its `<img>`
 sources over HTTPS or HTTP, which lets the sender's servers see the request.
-It never fetches a tracker and judges every hop of a redirect. It requests no
-stylesheet, font, frame or background image, and uses a response only if it is
-an image. Links open in the system browser. A crash or hang on a malformed or
-hostile message, or anything in Web View that reaches the network beyond
-those images, is worth reporting.
+It never fetches an image the tracker rule in TRUST.md catches, such as a
+1-pixel image or one whose address contains yours, and judges every hop of a
+redirect. It requests no stylesheet, font, frame or background image, and uses
+a response only if it is an image. Links open in the system browser. A crash
+or hang on a malformed or hostile message, or anything in Web View that
+reaches the network beyond those images, is worth reporting.
 
 On the session bus, Zirbe reads the address book that GNOME Contacts and
 Evolution keep (Evolution Data Server) for recipient suggestions and sender

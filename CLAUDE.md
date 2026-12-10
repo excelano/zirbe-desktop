@@ -190,9 +190,9 @@ page opens, under its message's sender. The page's `NetProvider` in
 `src/page.rs` answers images embedded in the message or page and nothing else,
 unless the image policy allows the message's images (Show Images, Always, a
 sender known for images, or an image site); then it fetches the message's or
-attached page's `<img>` sources, never a tracker, judging every redirect hop,
-and keeps a response only if it is an
-image. Neither it nor the page hands Blitz's SVG reader anything that leads
+attached page's `<img>` sources, never one `trackers.rs` judges a tracker,
+judging every redirect hop, and keeps a response only if it is an image. Neither
+it nor the page hands Blitz's SVG reader anything that leads
 to gzip, which that reader inflates without limit: no gzip image, no SVG that
 declares an entity or that its XML parser cannot read, and no SVG whose `href`
 is a `data:` URL other than a PNG, JPEG, GIF or WebP whose bytes are that
