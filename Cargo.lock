@@ -7259,7 +7259,7 @@ dependencies = [
 
 [[package]]
 name = "zirbe"
-version = "0.28.1"
+version = "0.28.2"
 dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
@@ -7301,7 +7301,7 @@ dependencies = [
 
 [[package]]
 name = "zirbe-store"
-version = "0.28.1"
+version = "0.28.2"
 dependencies = [
  "apple-native-keyring-store",
  "async-imap",
