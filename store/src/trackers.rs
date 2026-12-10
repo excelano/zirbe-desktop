@@ -12,6 +12,13 @@ use url::{Position, Url};
 
 use crate::broad::listed;
 
+pub const SIZE_PROPERTIES: [&str; 4] = ["width", "height", "max-width", "max-height"];
+pub const HIDDEN_DECLARATIONS: [(&str, &str); 3] = [
+    ("display", "none"),
+    ("visibility", "hidden"),
+    ("opacity", "0"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tracker {
     Size,
@@ -119,27 +126,32 @@ pub fn declared(
         .collect();
     let tiny = [width, height].into_iter().flatten().any(at_most_one_pixel)
         || declarations.iter().any(|(property, value)| {
-            matches!(
-                property.as_str(),
-                "width" | "height" | "max-width" | "max-height"
-            ) && at_most_one_pixel(value)
+            SIZE_PROPERTIES.contains(&property.as_str()) && at_most_one_pixel(value)
         });
     if tiny {
         return Some(Tracker::Size);
     }
     let invisible = hidden
-        || declarations
-            .iter()
-            .any(|(property, value)| match property.as_str() {
-                "display" => value == "none",
-                "visibility" => value == "hidden",
-                "opacity" => {
-                    let number = value.strip_suffix('%').unwrap_or(value).trim();
-                    number.parse::<f32>().is_ok_and(|opacity| opacity == 0.0)
-                }
-                _ => false,
-            });
+        || declarations.iter().any(|(property, value)| {
+            HIDDEN_DECLARATIONS
+                .iter()
+                .any(|(hidden, shown_as)| property == hidden && same_value(value, shown_as))
+        });
     invisible.then_some(Tracker::Hidden)
+}
+
+fn same_value(value: &str, expected: &str) -> bool {
+    let number = |text: &str| {
+        text.strip_suffix('%')
+            .unwrap_or(text)
+            .trim()
+            .parse::<f32>()
+            .ok()
+    };
+    match (number(value), number(expected)) {
+        (Some(value), Some(expected)) => value == expected,
+        _ => value == expected,
+    }
 }
 
 fn at_most_one_pixel(length: &str) -> bool {

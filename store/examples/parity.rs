@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use icu_normalizer::uts46::Uts46MapperBorrowed;
 use icu_properties::props::{BidiClass, GeneralCategory, JoiningType};
 use icu_properties::{CodePointMapData, PropertyNamesShort};
@@ -18,20 +18,22 @@ use url::form_urlencoded::byte_serialize;
 use zirbe_store::parity::{
     ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, BYTE_ORDER_MARK, COMMAND_EXTENSIONS, COMPOUND_FILE,
     CONTENT_TYPES, DESKTOP_ENTRY, DEVICE_NUMBERS, DEVICES, EMAIL_EXTENSIONS, EMAIL_TYPES,
-    EMPTY_NAME, END_SEARCH, FORMAT, FORWARD, FREE_MAIL, Folded, HIDDEN_EXTENSION, HIDDEN_TYPE,
-    HTML_STARTS, LONGEST_FILE_NAME, LONGEST_NAME, List, MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES,
-    NUMBERED_DEVICES, ODF_MACRO_FOLDERS, PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, REPLY,
-    RESERVED, SAFE_LINKS, SHORTEST_EDITED, SIGNATURES, TRACKING_PARAMETERS, TRUSTED_EXTENSIONS,
+    EMPTY_NAME, END_SEARCH, FORMAT, FORWARD, FREE_MAIL, Folded, HIDDEN_DECLARATIONS,
+    HIDDEN_EXTENSION, HIDDEN_TYPE, HTML_STARTS, LONGEST_FILE_NAME, LONGEST_NAME, List,
+    MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES, NUMBERED_DEVICES, ODF_MACRO_FOLDERS,
+    PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, REPLY, RESERVED, SAFE_LINKS,
+    SHORTEST_EDITED, SIGNATURES, SIZE_PROPERTIES, TRACKING_PARAMETERS, TRUSTED_EXTENSIONS,
     UNWRAPPED_LEVELS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, WORDPRESS_FOLDERS, ZIP_STARTS,
     brand_names, host_of, invisible, is_public_suffix, is_reply, list_title, mixed_script,
     one_edit,
 };
 use zirbe_store::{
     Account, BRANDS, Broad, CLICK_TRACKERS, Group, Judge, Link, LinkWarning, Message, Reason,
-    SHARED_HOSTS, Sites, Targets, Warning, address_domain, brand_named, by_bytes, by_name,
-    destination, disk_name, hidden_type, is_click_tracker, is_shared_host, judge, misleading,
-    name_warnings, names_site, real_extension, registrable, shown_address, shown_host, shown_name,
-    site_matches, subject_of, thread, too_broad_sender, too_broad_site, visible, warnings,
+    Recipient, SHARED_HOSTS, Sites, Targets, Tracker, Warning, address_domain, brand_named,
+    by_bytes, by_name, by_url, declared, destination, disk_name, hidden_type, is_click_tracker,
+    is_shared_host, judge, misleading, name_warnings, names_site, real_extension, registrable,
+    shown_address, shown_host, shown_name, site_matches, subject_of, thread, too_broad_sender,
+    too_broad_site, tracker_hosts, visible, warnings,
 };
 
 const ME: &str = "me@example.org";
@@ -183,6 +185,14 @@ fn rule_tables() -> String {
         lines("freeMail", owned(FREE_MAIL)),
         lines("sharedHosts", owned(SHARED_HOSTS)),
         lines("clickTrackers", owned(CLICK_TRACKERS)),
+        lines("trackerHosts", owned(tracker_hosts())),
+        lines("trackerSizeProperties", owned(&SIZE_PROPERTIES)),
+        lines(
+            "trackerHiddenDeclarations",
+            HIDDEN_DECLARATIONS
+                .iter()
+                .map(|(property, value)| format!("{property}|{value}")),
+        ),
         lines("trackingParameters", owned(TRACKING_PARAMETERS)),
         lines("wordpressFolders", owned(WORDPRESS_FOLDERS)),
         lines(
@@ -643,11 +653,260 @@ fn vectors() -> String {
     cases.insert("list_conversations", list_conversations());
     cases.insert("attachments_by_name", attachments_by_name());
     cases.insert("attachments_by_bytes", attachments_by_bytes());
+    cases.insert("trackers_declared", trackers_declared());
+    cases.insert("trackers_by_url", trackers_by_url());
     let fields: Vec<String> = cases
         .iter()
         .map(|(key, value)| format!("{}: {}", compact(&json!(key)), one_case_a_line(value)))
         .collect();
     format!("{{\n{}\n}}\n", fields.join(",\n"))
+}
+
+fn tracker_name(found: Option<Tracker>) -> Value {
+    match found {
+        Some(Tracker::Size) => json!("size"),
+        Some(Tracker::Hidden) => json!("hidden"),
+        Some(Tracker::Host) => json!("host"),
+        Some(Tracker::Recipient) => json!("recipient"),
+        None => Value::Null,
+    }
+}
+
+fn trackers_declared() -> Value {
+    type Declared<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>, bool);
+    let cases: [Declared; 44] = [
+        (Some("1"), Some("1"), None, false),
+        (Some("1"), None, None, false),
+        (None, Some("1"), None, false),
+        (Some("600"), Some("1"), None, false),
+        (Some("1"), Some("600"), None, false),
+        (Some("0"), Some("0"), None, false),
+        (Some("0px"), None, None, false),
+        (Some("1px"), Some("1px"), None, false),
+        (Some(" 1 "), None, None, false),
+        (Some("1PX"), None, None, false),
+        (Some("0.5"), None, None, false),
+        (Some("1.0"), None, None, false),
+        (Some("1.01"), None, None, false),
+        (Some("2"), Some("2"), None, false),
+        (Some("600"), Some("2"), None, false),
+        (Some("100%"), Some("auto"), None, false),
+        (Some("1%"), None, None, false),
+        (Some("1em"), None, None, false),
+        (Some("-1"), None, None, false),
+        (Some(""), Some(""), None, false),
+        (None, None, Some("width:1px;height:1px"), false),
+        (None, None, Some("width: 1px; height:1px"), false),
+        (None, None, Some("WIDTH:0"), false),
+        (None, None, Some("max-width:1px"), false),
+        (None, None, Some("max-height: 0 !important"), false),
+        (None, None, Some("MAX-HEIGHT: 0 !important"), false),
+        (None, None, Some("height: 1px ! important"), false),
+        (None, None, Some("width: 10px; line-height: 1px"), false),
+        (None, None, Some("min-width:1px"), false),
+        (None, None, Some("width"), false),
+        (None, None, Some("display:none"), false),
+        (None, None, Some("display: NONE"), false),
+        (None, None, Some("display:none !  IMPORTANT"), false),
+        (None, None, Some("display:block"), false),
+        (None, None, Some("visibility:hidden"), false),
+        (None, None, Some("visibility:visible"), false),
+        (None, None, Some("opacity:0"), false),
+        (None, None, Some("opacity:0.0"), false),
+        (None, None, Some("opacity: 0%"), false),
+        (None, None, Some("opacity: 0.5"), false),
+        (None, None, Some("color:red; opacity:0"), false),
+        (None, None, None, true),
+        (Some("600"), None, Some("display:none"), false),
+        (Some("1"), None, Some("display:none"), true),
+    ];
+    cases
+        .iter()
+        .map(|(width, height, style, hidden)| {
+            json!({
+                "width": width,
+                "height": height,
+                "style": style,
+                "hidden": hidden,
+                "tracker": tracker_name(declared(*width, *height, *style, *hidden)),
+            })
+        })
+        .collect()
+}
+
+fn trackers_by_url() -> Value {
+    const ADDRESS: &str = "someone@example.com";
+    let md5 = md5_hex(ADDRESS);
+    let sha = sha256_hex(ADDRESS);
+    let standard = STANDARD.encode(ADDRESS);
+    let url_safe = standard.replace('+', "-").replace('/', "_");
+    let shifted = |address: &str, prefix: usize| {
+        let mut bytes = vec![0; prefix];
+        bytes.extend_from_slice(address.as_bytes());
+        let encoded = STANDARD_NO_PAD.encode(&bytes);
+        encoded[(prefix * 8).div_ceil(6)..bytes.len() * 8 / 6].to_string()
+    };
+    const SYMBOLS: &str = "someone>x@example.com";
+    let symbols = shifted(SYMBOLS, 1);
+    assert!(symbols.contains('+'));
+    let host = tracker_hosts()[0];
+    let urls: Vec<(String, Vec<&str>)> = vec![
+        ("https://example.com/logo.png".into(), vec![ADDRESS]),
+        ("https://example.com/logo.png".into(), vec![]),
+        (format!("https://{host}/o.gif"), vec![]),
+        (format!("https://{host}/o.gif"), vec![ADDRESS]),
+        (format!("https://img.{host}/o.gif"), vec![]),
+        (format!("https://{}/o.gif", host.to_uppercase()), vec![]),
+        (format!("https://{host}./o.gif"), vec![]),
+        (format!("http://{host}/o.gif"), vec![]),
+        (format!("https://not{host}/o.gif"), vec![]),
+        (format!("https://{host}.example.com/o.gif"), vec![]),
+        (format!("ftp://{host}/o.gif"), vec![]),
+        (format!("cid:open@{host}"), vec![]),
+        (format!("https://example.com/redirect?to={host}"), vec![]),
+        ("not a url".into(), vec![ADDRESS]),
+        ("mailto:someone@example.com".into(), vec![ADDRESS]),
+        (
+            "ftp://example.com/o?e=someone@example.com".into(),
+            vec![ADDRESS],
+        ),
+        (
+            "https://example.com/o?e=someone@example.com".into(),
+            vec![ADDRESS],
+        ),
+        (
+            "https://example.com/o?e=SOMEONE@Example.com".into(),
+            vec![ADDRESS],
+        ),
+        (
+            "https://example.com/o?e=someone%40example.com".into(),
+            vec![ADDRESS],
+        ),
+        (
+            "https://example.com/o?e=someone%40EXAMPLE.com".into(),
+            vec![ADDRESS],
+        ),
+        (
+            "https://example.com/o?e=someone%2540example.com".into(),
+            vec![ADDRESS],
+        ),
+        (
+            "https://example.com/o/someone@example.com/p.gif".into(),
+            vec![ADDRESS],
+        ),
+        (
+            "https://example.com/o?e=someone@example.com".into(),
+            vec!["SOMEONE@example.com"],
+        ),
+        (
+            "https://example.com/o?e=someone@example.com".into(),
+            vec![" someone@example.com "],
+        ),
+        (
+            "https://example.com/o?e=someone@example.com".into(),
+            vec!["other@example.com", ADDRESS],
+        ),
+        (
+            "https://example.com/o?e=other@example.com".into(),
+            vec![ADDRESS],
+        ),
+        ("https://someone.example.com/x.png".into(), vec![ADDRESS]),
+        ("https://someone@example.com/x.png".into(), vec![ADDRESS]),
+        ("https://example.com/o?e=someone".into(), vec![ADDRESS]),
+        ("https://example.com/hello.png".into(), vec![" ", ""]),
+        (format!("https://example.com/o?m={md5}"), vec![ADDRESS]),
+        (
+            format!("https://example.com/o?m={}", md5.to_uppercase()),
+            vec![ADDRESS],
+        ),
+        (format!("https://example.com/o?m={sha}"), vec![ADDRESS]),
+        (
+            format!("https://example.com/o?m={}", sha.to_uppercase()),
+            vec![ADDRESS],
+        ),
+        (
+            format!("https://example.com/o?m={}", &md5[..30]),
+            vec![ADDRESS],
+        ),
+        (
+            format!("https://example.com/o?m={md5}"),
+            vec!["other@example.com"],
+        ),
+        (
+            format!("https://example.com/o?b={}", standard.trim_end_matches('=')),
+            vec![ADDRESS],
+        ),
+        (format!("https://example.com/o?b={standard}"), vec![ADDRESS]),
+        (
+            format!("https://example.com/o?b={}", standard.to_lowercase()),
+            vec![ADDRESS],
+        ),
+        (format!("https://example.com/o?b={url_safe}"), vec![ADDRESS]),
+        (
+            format!("https://example.com/o?b={}", shifted(ADDRESS, 1)),
+            vec![ADDRESS],
+        ),
+        (
+            format!("https://example.com/o?b={}", shifted(ADDRESS, 2)),
+            vec![ADDRESS],
+        ),
+        (
+            format!("https://example.com/o?b=xx{}yy", shifted(ADDRESS, 2)),
+            vec![ADDRESS],
+        ),
+        (
+            format!(
+                "https://example.com/o?b={}",
+                byte_serialize(standard.as_bytes()).collect::<String>()
+            ),
+            vec![ADDRESS],
+        ),
+        (
+            format!("https://example.com/o?b={}", &standard[..8]),
+            vec![ADDRESS],
+        ),
+        (format!("https://{host}/o?e={ADDRESS}"), vec![ADDRESS]),
+        (format!("https://example.com/o?b={symbols}"), vec![SYMBOLS]),
+        (
+            format!("https://example.com/o?b={}", symbols.replace('+', "-")),
+            vec![SYMBOLS],
+        ),
+        (
+            format!("https://example.com/o?b={}", symbols.replace('+', "%2B")),
+            vec![SYMBOLS],
+        ),
+        (
+            format!("https://example.com/o?b={}", symbols.replace('+', "_")),
+            vec![SYMBOLS],
+        ),
+        (format!("https://example.com/o?b={symbols}"), vec![ADDRESS]),
+    ];
+    urls.iter()
+        .map(|(url, addresses)| {
+            let recipient = Recipient::new(addresses.iter().copied());
+            json!({
+                "url": url,
+                "addresses": addresses,
+                "tracker": tracker_name(by_url(url, &recipient)),
+            })
+        })
+        .collect()
+}
+
+fn md5_hex(text: &str) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(text)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn one_case_a_line(value: &Value) -> String {
@@ -4387,6 +4646,9 @@ mod tests {
             "static let freeMail = \"\"\"",
             "static let sharedHosts = \"\"\"",
             "static let clickTrackers = \"\"\"",
+            "static let trackerHosts = \"\"\"",
+            "static let trackerSizeProperties = \"\"\"",
+            "static let trackerHiddenDeclarations = \"\"\"",
             "static let formatRanges = \"\"\"",
         ] {
             assert!(text.contains(declaration), "{declaration}");
@@ -4660,11 +4922,36 @@ mod tests {
             "subjects",
             "list_titles",
             "list_conversations",
+            "trackers_declared",
+            "trackers_by_url",
         ] {
             assert!(
                 cases[rule].as_array().is_some_and(|all| !all.is_empty()),
                 "{rule}"
             );
+        }
+    }
+
+    #[test]
+    fn the_tracker_cases_reach_each_clause() {
+        let cases: serde_json::Value = serde_json::from_str(&vectors()).unwrap();
+        for (rule, answers) in [
+            ("trackers_declared", ["size", "hidden"].as_slice()),
+            ("trackers_by_url", ["host", "recipient"].as_slice()),
+        ] {
+            let all = cases[rule].as_array().unwrap();
+            assert!(all.len() >= 40, "{rule}");
+            for answer in answers {
+                assert!(
+                    all.iter().any(|case| case["tracker"] == *answer),
+                    "{answer}"
+                );
+            }
+            assert!(all.iter().any(|case| case["tracker"].is_null()), "{rule}");
+        }
+        let tables = &tables()[0].1;
+        for host in tracker_hosts() {
+            assert!(tables.contains(&format!("\n    {host}\n")), "{host}");
         }
     }
 

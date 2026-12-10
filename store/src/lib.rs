@@ -217,6 +217,7 @@ pub mod parity {
     pub use crate::model::List;
     pub use crate::subject::{FORWARD, REPLY, is_reply};
     pub use crate::thread::list_title;
+    pub use crate::trackers::{HIDDEN_DECLARATIONS, SIZE_PROPERTIES};
     pub use crate::warnings::{
         FORMAT, Folded, SHORTEST_EDITED, brand_names, invisible, is_format, mixed_script, one_edit,
     };
