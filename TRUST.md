@@ -228,21 +228,31 @@ shared host under it.
 Show Images loads one message's pictures, and Hide Images stops loading them,
 image sites included. A message with a sender warning offers neither a sender nor
 a domain to add to Image senders or Image sites, and a message from one of the
-account's own addresses or aliases offers neither to add to Image senders.
+account's own addresses or aliases offers neither to add to Image senders. When
+all of a message's pictures load, by Show Images, Always or a sender known for
+images, on iPhone and iPad its CSS backgrounds, `background` attributes, video
+posters and image inputs also load from any host that is not on the tracker list
+and through any address that names none of the account's addresses or aliases;
+the desktop loads none of these.
 
-Trackers are left out under every setting, in Show Images, an image site, a known
-sender, a message drawn in its bubble, Web View, an attached web page and the
-reading of QR codes. An image is a tracker when it is one pixel or less in either
-dimension, by its attributes or by an inline `width`, `height`, `max-width` or
-`max-height`; when it is hidden, by `display:none`, `visibility:hidden`,
-`opacity:0` or the `hidden` attribute; when its host is on Zirbe's own list,
-`store/data/trackers.txt`; or when its address names one of the account's
-addresses or aliases, written plain, percent-encoded, in base64, or as an MD5 or
-SHA-256 hash in hex. Every hop of a redirect is judged the same way, up to five
-hops. When a picture loads only because of an image site, every hop must stay on
-an image site, and on iPhone and iPad a redirect is followed only to a host that
-one of the message's loaded pictures names. A picture embedded in the message
-is not a tracker and is not counted.
+Trackers are left out under every setting, in Show Images, an image site, a
+known sender, a message drawn in its bubble, Web View, an attached web page and
+the reading of QR codes. An image is a tracker when it is one pixel or less in
+either dimension, by its attributes or by an inline `width`, `height`,
+`max-width` or `max-height`; when it is hidden, by `display:none`,
+`visibility:hidden`, `opacity:0` or the `hidden` attribute; when its host is on
+Zirbe's own list, `store/data/trackers.txt`; or when its address names one of
+the account's addresses or aliases, written plain, percent-encoded, in base64,
+or as an MD5 or SHA-256 hash in hex. A `<picture>` is one image, and a tracker
+when any of its `<source>` or `<img>` elements is one by its attributes or
+style. On the desktop every hop of a redirect is judged the same way, up to five
+hops; on iPhone and iPad a hop is checked by content rules against the tracker
+list and every written form of the account's addresses, except a form that
+percent-encodes ordinary characters needlessly. When a picture loads only
+because of an image site, every hop must stay on an image site, and on iPhone
+and iPad a redirect is followed only to a host that one of the message's loaded
+pictures names. A picture embedded in the message is not a tracker and is not
+counted.
 
 The message shows how many trackers were left out. A tracker of normal size on
 the sender's own domain with no address in it is not caught.
