@@ -27,7 +27,7 @@ arrows step through the list; Shift with an arrow, Shift-click and Ctrl-click
 pick several at once, and Ctrl+A or Select All in the ⋯ menu above the list
 picks every conversation shown, which the same menu can also mark read. Filter
 at the foot of the list narrows it to conversations that are unread or read,
-plain text or HTML, from people or from mailing lists, flagged, carrying
+plain text or HTML, from people or from mailing lists, flagged, with
 attachments, or holding voice or video messages, and a conversation with a
 voice or video message shows a microphone or a camera before its preview. Archive makes an Archive folder if the account has none, Delete
 inside Trash removes for good after asking, and Empty Trash or Empty Junk at
@@ -91,7 +91,7 @@ saved to the server's Sent folder, the status line says so and Zirbe keeps
 trying at every check for mail. Mail you sent
 is read from the account's Sent folder and sits on the right, so a thread reads
 the same whichever program you answered it from. A reply goes to everyone in
-the conversation and carries the threading headers, so it stays in the thread
+the conversation and has the threading headers, so it stays in the thread
 for every other mail program too. Mail from a mailing list reads as one conversation
 named for the list, where a reply goes to the list and a reaction only to the
 person who wrote the message. The quoted history that most mailers append
