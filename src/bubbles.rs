@@ -27,7 +27,7 @@ use crate::palette::Palette;
 use crate::sender_panel::{self, Act};
 use crate::settings::Settings;
 use crate::system::Clock;
-use crate::trust::{self, Trust};
+use crate::trust::{self, Trust, known_for_images};
 use crate::web_bubble::{self, Look, Shown, WebBubble};
 
 const GAP_FOR_A_TIME: i64 = 60 * 60;
@@ -129,6 +129,7 @@ struct Style<'a> {
     hearing: Option<&'a str>,
     raised: &'a Raised,
     account: &'a str,
+    trust: &'a Trust,
 }
 
 fn reactions_of(
@@ -194,6 +195,7 @@ pub fn show(
         hearing: view.hearing,
         raised: view.raised,
         account: &conversation.account,
+        trust: view.trust,
     };
     let reactions = reactions_of(conversation, view.pending, &me.address);
     let mut action = None;
@@ -1014,8 +1016,7 @@ fn invitation(
     let mut chosen = None;
     let menu = (
         view.expanded.get(&key_of(message)),
-        view.settings
-            .images_for(message.from.as_ref().map(|from| from.address.as_str())),
+        known_for_images(view.settings, message, view.trust),
     );
     ui.add_space(4.0);
     if is_answer(message) {
@@ -1372,9 +1373,7 @@ fn web_bubble_in(
     } else {
         (palette.received, palette.secondary)
     };
-    let images_by_default = style
-        .settings
-        .images_for(message.from.as_ref().map(|from| from.address.as_str()));
+    let images_by_default = known_for_images(style.settings, message, style.trust);
     let full = ui.available_width();
     let room = (full - 2.0 * EDGE - AVATAR - 8.0 - 2.0 * PADDING.x).max(120.0);
     let mut bubble = web.borrow_mut();
@@ -1454,9 +1453,7 @@ fn bubble(
     folded: bool,
 ) -> (Option<Choice>, Rect) {
     let palette = style.palette;
-    let images_by_default = style
-        .settings
-        .images_for(message.from.as_ref().map(|from| from.address.as_str()));
+    let images_by_default = known_for_images(style.settings, message, style.trust);
     let (fill, color) = if mine {
         (palette.accent, palette.on_accent)
     } else {

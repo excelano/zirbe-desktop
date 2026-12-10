@@ -133,10 +133,6 @@ impl Settings {
         }
     }
 
-    pub fn images_for(&self, sender: Option<&str>) -> bool {
-        self.images == ImagesFrom::Always || sender.is_some_and(|sender| self.image_sender(sender))
-    }
-
     pub fn image_sender(&self, sender: &str) -> bool {
         matches(&narrow(&self.image_senders), sender)
     }
@@ -159,11 +155,6 @@ impl Settings {
     pub fn remove_image_sender(&mut self, entry: &str) {
         let stored = stored_form(&self.image_senders, entry);
         self.image_senders.retain(|sender| *sender != stored);
-    }
-
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub fn image_site(&self, host: &str) -> bool {
-        site_listed(&self.image_sites, host)
     }
 
     pub fn add_image_site(&mut self, entry: &str) -> Result<(), Broad> {
@@ -465,7 +456,7 @@ fn add(entries: &mut Vec<String>, entry: &str) {
 mod tests {
     use zirbe_store::{Alert, Broad, Kind};
 
-    use super::{HtmlOpens, ImagesFrom, KnownSender, Settings, Who, matches};
+    use super::{HtmlOpens, ImagesFrom, KnownSender, Settings, Who, matches, site_listed};
 
     #[test]
     fn an_ephemeral_settings_writes_nothing() {
@@ -605,10 +596,10 @@ mod tests {
     fn an_image_site_covers_its_registrable_domain() {
         let mut settings = Settings::default();
         assert_eq!(settings.add_image_site("example.com"), Ok(()));
-        assert!(settings.image_site("img.news.example.com"));
-        assert!(settings.image_site("example.com"));
-        assert!(!settings.image_site("example.org"));
-        assert!(!settings.image_site("notexample.com"));
+        assert!(site_listed(&settings.image_sites, "img.news.example.com"));
+        assert!(site_listed(&settings.image_sites, "example.com"));
+        assert!(!site_listed(&settings.image_sites, "example.org"));
+        assert!(!site_listed(&settings.image_sites, "notexample.com"));
         assert_eq!(
             settings.add_image_site("https://cdn.Shop.example.org/a.png"),
             Ok(())
@@ -640,12 +631,12 @@ mod tests {
             Ok(())
         );
         assert_eq!(settings.image_sites, ["www.google.com"]);
-        assert!(settings.image_site("www.google.com"));
-        assert!(!settings.image_site("docs.google.com"));
+        assert!(site_listed(&settings.image_sites, "www.google.com"));
+        assert!(!site_listed(&settings.image_sites, "docs.google.com"));
         let stored: Settings =
             serde_json::from_str(r#"{"image_sites":["amazonaws.com","example.com"]}"#).unwrap();
-        assert!(!stored.image_site("bucket.s3.amazonaws.com"));
-        assert!(stored.image_site("img.example.com"));
+        assert!(!site_listed(&stored.image_sites, "bucket.s3.amazonaws.com"));
+        assert!(site_listed(&stored.image_sites, "img.example.com"));
     }
 
     #[test]

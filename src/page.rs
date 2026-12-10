@@ -242,7 +242,7 @@ impl Sizing {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ImagePolicy {
     pub all: bool,
     pub sites: Vec<String>,
@@ -276,6 +276,7 @@ impl Trackers {
 pub struct Page {
     commands: Sender<Command>,
     trackers: Arc<Trackers>,
+    image_hosts: Arc<Mutex<Vec<String>>>,
     replies: Receiver<Reply>,
     tiles: Vec<(TextureHandle, f32)>,
     shown: Option<(u32, f32)>,
@@ -296,10 +297,12 @@ impl Page {
         let (outbox, replies) = mpsc::channel();
         let wake = commands.clone();
         let trackers = Arc::new(Trackers::default());
+        let image_hosts = Arc::default();
         let answers = Answers {
             outbox,
             window,
             trackers: Arc::clone(&trackers),
+            image_hosts: Arc::clone(&image_hosts),
         };
         std::thread::Builder::new()
             .name("web view".into())
@@ -308,6 +311,7 @@ impl Page {
         Page {
             commands,
             trackers,
+            image_hosts,
             replies,
             tiles: Vec::new(),
             shown: None,
@@ -323,9 +327,12 @@ impl Page {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub fn trackers(&self) -> usize {
         self.trackers.count()
+    }
+
+    pub fn image_hosts(&self) -> Vec<String> {
+        self.image_hosts.lock().expect("image hosts lock").clone()
     }
 
     pub fn area(&self) -> Option<&egui::Response> {
@@ -478,6 +485,7 @@ struct Answers {
     outbox: Sender<Reply>,
     window: egui::Context,
     trackers: Arc<Trackers>,
+    image_hosts: Arc<Mutex<Vec<String>>>,
 }
 
 impl Answers {
@@ -606,6 +614,8 @@ impl Renderer {
                     .trackers
                     .elements
                     .store(left_out, Ordering::Relaxed);
+                *self.answers.image_hosts.lock().expect("image hosts lock") =
+                    image_hosts(&document);
                 label_blocked_images(&mut document, &self.images);
                 add_qr_links(&mut document, &provider, &mut seen);
                 let marked = mark_links(&mut document, &self.marks);
@@ -836,6 +846,25 @@ fn image_sources(document: &BaseDocument, policy: &ImagePolicy) -> HashSet<Strin
         .filter(|url| policy.allows(url.as_str()))
         .map(String::from)
         .collect()
+}
+
+fn image_hosts(document: &BaseDocument) -> Vec<String> {
+    let mut found = images(document);
+    found.sort_by_key(|image| image.first().copied());
+    let mut hosts: Vec<String> = Vec::new();
+    for host in found
+        .into_iter()
+        .flatten()
+        .filter_map(|id| document.get_node(id))
+        .filter(|node| !svg_image(node))
+        .flat_map(sources)
+        .filter_map(|source| web_url(&source)?.host_str().map(str::to_string))
+    {
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
 }
 
 fn web_url(source: &str) -> Option<url::Url> {
@@ -3370,6 +3399,7 @@ mod tests {
             outbox: mpsc::channel().0,
             window: egui::Context::default(),
             trackers: Arc::default(),
+            image_hosts: Arc::default(),
         }
     }
 
@@ -3382,6 +3412,7 @@ mod tests {
             outbox,
             window: egui::Context::default(),
             trackers: Arc::default(),
+            image_hosts: Arc::default(),
         };
         std::thread::spawn(move || {
             Renderer::new(
@@ -4039,6 +4070,33 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(page.trackers(), 2);
+    }
+
+    #[test]
+    fn a_page_lists_its_image_hosts_in_order_without_trackers() {
+        let html = "<p><img src=\"https://img.b.test/1.png\">\
+            <img srcset=\"https://cdn.a.test/2.png 1x, https://img.b.test/3.png 2x\">\
+            <img src=\"https://t.test/open.gif\" width=1 height=1>\
+            <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\">\
+            <svg><image href=\"https://s.test/4.png\"/></svg>\
+            <picture><source srcset=\"https://p.test/5.webp\"><img src=\"https://img.b.test/6.png\"></picture></p>";
+        let page = Page::new(
+            html.into(),
+            ImagePolicy::default(),
+            Marks::default(),
+            egui::Context::default(),
+        );
+        assert!(page.image_hosts().is_empty());
+        let _ = page.commands.send(Command::Render {
+            width: 400,
+            scale: 1.0,
+            measure: true,
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while page.image_hosts().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(page.image_hosts(), ["img.b.test", "cdn.a.test", "p.test"]);
     }
 
     #[test]

@@ -3,15 +3,17 @@
 
 use eframe::egui::containers::menu::MenuButton;
 use eframe::egui::{self, Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui};
-use zirbe_store::{Conversation, Message, Reply};
+use zirbe_store::{Conversation, Message, Reply, approvable_site, shown_address, shown_host};
 
 use crate::app::arrived;
 use crate::bubbles::{self, Choice};
 use crate::page::{FLUID, ImagePolicy, Link, Marks, Page, Sizing};
 use crate::palette::Palette;
-use crate::settings::Settings;
+use crate::settings::{Settings, site_listed};
 
 const HEADROOM: f32 = 40.0;
+const SITES_OFFERED: usize = 3;
+const TRACKERS_EXPLAINED: &str = "Images that only report that you opened the message, such as a 1-pixel image or one that carries your address.";
 
 pub enum Shown {
     Loading(Reply<String>),
@@ -20,7 +22,7 @@ pub enum Shown {
 }
 
 impl Shown {
-    pub fn poll(&mut self, images: bool, marks: &Marks, ctx: &egui::Context) {
+    pub fn poll(&mut self, images: &ImagePolicy, marks: &Marks, ctx: &egui::Context) {
         if let Shown::Loading(reply) = self
             && let Some(result) = arrived(reply, ctx)
         {
@@ -28,10 +30,7 @@ impl Shown {
                 Ok(html) => Shown::Ready {
                     page: Box::new(Page::new(
                         html.clone(),
-                        ImagePolicy {
-                            all: images,
-                            ..Default::default()
-                        },
+                        images.clone(),
                         marks.clone(),
                         ctx.clone(),
                     )),
@@ -42,21 +41,19 @@ impl Shown {
         }
     }
 
-    pub fn redraw(&mut self, images: bool, marks: &Marks, ctx: &egui::Context) {
+    pub fn redraw(&mut self, images: &ImagePolicy, marks: &Marks, ctx: &egui::Context) {
         if let Shown::Ready { html, page } = self {
-            **page = Page::new(
-                html.clone(),
-                ImagePolicy {
-                    all: images,
-                    ..Default::default()
-                },
-                marks.clone(),
-                ctx.clone(),
-            );
+            **page = Page::new(html.clone(), images.clone(), marks.clone(), ctx.clone());
         }
     }
 
-    pub fn remark(&mut self, images: bool, held: &mut Marks, marks: Marks, ctx: &egui::Context) {
+    pub fn remark(
+        &mut self,
+        images: &ImagePolicy,
+        held: &mut Marks,
+        marks: Marks,
+        ctx: &egui::Context,
+    ) {
         if marks != *held {
             *held = marks;
             self.redraw(images, held, ctx);
@@ -66,7 +63,7 @@ impl Shown {
 
 pub enum Event {
     ToggleImages,
-    Trust(String),
+    Allow(Allow),
     Maximize,
     Restore,
     ChatView,
@@ -79,7 +76,7 @@ pub struct WebBubble {
     pub conversation: String,
     pub account: String,
     pub message: Message,
-    pub images: bool,
+    pub images: ImagePolicy,
     pub marks: Marks,
     pub shown: Shown,
     pub maximized: bool,
@@ -102,7 +99,7 @@ impl WebBubble {
     pub fn new(
         conversation: &Conversation,
         message: Message,
-        images: bool,
+        images: ImagePolicy,
         reply: Reply<String>,
     ) -> WebBubble {
         WebBubble {
@@ -121,16 +118,21 @@ impl WebBubble {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
-        self.shown.poll(self.images, &self.marks, ctx);
+        self.shown.poll(&self.images, &self.marks, ctx);
     }
 
     pub fn toggle_images(&mut self, ctx: &egui::Context) {
-        self.images = !self.images;
-        self.shown.redraw(self.images, &self.marks, ctx);
+        self.images.all = !self.images.all;
+        self.shown.redraw(&self.images, &self.marks, ctx);
+    }
+
+    pub fn allowed(&mut self, allow: &Allow, settings: &Settings, ctx: &egui::Context) {
+        widen(&mut self.images, allow, settings);
+        self.shown.redraw(&self.images, &self.marks, ctx);
     }
 
     pub fn mark(&mut self, marks: Marks, ctx: &egui::Context) {
-        self.shown.remark(self.images, &mut self.marks, marks, ctx);
+        self.shown.remark(&self.images, &mut self.marks, marks, ctx);
     }
 
     pub fn width(&self, room: f32) -> f32 {
@@ -155,7 +157,7 @@ impl WebBubble {
             {
                 self.events.push(Event::ChatView);
             }
-            let (label, hint) = if self.images {
+            let (label, hint) = if self.images.all {
                 ("👁 Hide Images", "Stop loading pictures from the sender's servers")
             } else {
                 (
@@ -166,24 +168,22 @@ impl WebBubble {
             if ui.add(control(label)).on_hover_text(hint).clicked() {
                 self.events.push(Event::ToggleImages);
             }
-            if let Some(sender) = sender_to_trust(&self.message, look.mine, look.settings) {
-                let domain = sender
-                    .rsplit_once('@')
-                    .map(|(_, domain)| domain.to_string())
-                    .filter(|domain| zirbe_store::too_broad_sender(domain).is_none())
-                    .unwrap_or_default();
-                MenuButton::from_button(control("Always Show Images")).ui(ui, |ui| {
-                    if ui.button(format!("From {sender}")).clicked() {
-                        self.events.push(Event::Trust(sender.clone()));
-                        ui.close();
-                    }
-                    if !domain.is_empty()
-                        && ui.button(format!("From anyone at {domain}")).clicked()
-                    {
-                        self.events.push(Event::Trust(domain.clone()));
-                        ui.close();
-                    }
-                });
+            let sender = self
+                .message
+                .from
+                .as_ref()
+                .filter(|_| !look.mine)
+                .map(|from| from.address.as_str());
+            let hosts = match &self.shown {
+                Shown::Ready { page, .. } => page.image_hosts(),
+                _ => Vec::new(),
+            };
+            let offers = image_offers(look.settings, sender, &hosts);
+            if let Some(allow) = allow_menu(ui, control("Always Show Images"), &offers) {
+                self.events.push(Event::Allow(allow));
+            }
+            if let Shown::Ready { page, .. } = &self.shown {
+                trackers_left_out(ui, page.trackers(), look.tone);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (label, hint, event) = if maximized {
@@ -254,13 +254,81 @@ impl WebBubble {
     }
 }
 
-fn sender_to_trust(message: &Message, mine: bool, settings: &Settings) -> Option<String> {
-    message
-        .from
-        .as_ref()
-        .filter(|_| !mine)
-        .map(|from| from.address.to_lowercase())
+#[derive(Clone, Debug, PartialEq)]
+pub enum Allow {
+    Sender(String),
+    Site(String),
+}
+
+impl Allow {
+    fn label(&self) -> String {
+        match self {
+            Allow::Sender(entry) if entry.contains('@') => format!("From {}", shown_address(entry)),
+            Allow::Sender(domain) => format!("From anyone at {}", shown_address(domain)),
+            Allow::Site(site) => format!("From the site {}", shown_host(site)),
+        }
+    }
+}
+
+pub fn image_offers(settings: &Settings, sender: Option<&str>, hosts: &[String]) -> Vec<Allow> {
+    let mut offers = Vec::new();
+    if let Some(sender) = sender
+        .map(str::to_lowercase)
         .filter(|sender| !settings.image_sender(sender))
+    {
+        let domain = sender
+            .rsplit_once('@')
+            .map(|(_, domain)| domain.to_string())
+            .filter(|domain| zirbe_store::too_broad_sender(domain).is_none());
+        offers.push(Allow::Sender(sender));
+        offers.extend(domain.map(Allow::Sender));
+    }
+    let mut sites: Vec<String> = Vec::new();
+    for site in hosts
+        .iter()
+        .filter(|host| !site_listed(&settings.image_sites, host))
+        .filter_map(|host| approvable_site(host).ok())
+    {
+        if sites.len() < SITES_OFFERED && !sites.contains(&site) {
+            sites.push(site);
+        }
+    }
+    offers.extend(sites.into_iter().map(Allow::Site));
+    offers
+}
+
+pub fn widen(images: &mut ImagePolicy, allow: &Allow, settings: &Settings) {
+    images.sites.clone_from(&settings.image_sites);
+    images.all |= matches!(allow, Allow::Sender(_));
+}
+
+pub fn allow_menu(ui: &mut Ui, button: egui::Button<'_>, offers: &[Allow]) -> Option<Allow> {
+    if offers.is_empty() {
+        return None;
+    }
+    let mut chosen = None;
+    MenuButton::from_button(button).ui(ui, |ui| {
+        for offer in offers {
+            if ui.button(offer.label()).clicked() {
+                chosen = Some(offer.clone());
+                ui.close();
+            }
+        }
+    });
+    chosen
+}
+
+pub fn trackers_left_out(ui: &mut Ui, count: usize, tone: Color32) {
+    if count == 0 {
+        return;
+    }
+    let text = if count == 1 {
+        "1 tracker left out".to_string()
+    } else {
+        format!("{count} trackers left out")
+    };
+    ui.label(RichText::new(text).size(13.0).color(tone))
+        .on_hover_text(TRACKERS_EXPLAINED);
 }
 
 pub fn draw(
@@ -330,7 +398,7 @@ pub fn draw_maximized(
 
 #[cfg(test)]
 mod tests {
-    use super::{Look, Shown, WebBubble, draw, sender_to_trust};
+    use super::{Allow, Look, Shown, WebBubble, draw, image_offers};
     use crate::page::{ImagePolicy, Marks, Page};
     use crate::palette::LIGHT;
     use crate::settings::Settings;
@@ -346,7 +414,7 @@ mod tests {
             conversation: "c".into(),
             account: "a".into(),
             message: from("news@example.com"),
-            images: false,
+            images: ImagePolicy::default(),
             marks: Marks::default(),
             shown: Shown::Ready {
                 page: Box::new(Page::new(
@@ -407,7 +475,7 @@ mod tests {
             conversation: "c".into(),
             account: "a".into(),
             message: from("news@example.com"),
-            images: false,
+            images: ImagePolicy::default(),
             marks: Marks::default(),
             shown: Shown::Ready {
                 page: Box::new(Page::new(
@@ -470,16 +538,66 @@ mod tests {
         }
     }
 
+    fn hosts(hosts: &[&str]) -> Vec<String> {
+        hosts.iter().map(|host| host.to_string()).collect()
+    }
+
     #[test]
-    fn your_own_message_offers_no_trust_for_your_address() {
+    fn the_menu_offers_the_sender_its_domain_and_three_image_sites_in_order() {
         let settings = Settings::default();
-        assert_eq!(
-            sender_to_trust(&from("me@example.org"), true, &settings),
-            None
+        let offers = image_offers(
+            &settings,
+            Some("News@Shop.example"),
+            &hosts(&[
+                "img.shop.example",
+                "cdn.mail.example",
+                "img.shop.example",
+                "a.photos.example",
+                "s3.amazonaws.com",
+                "cdn.fourth.example",
+            ]),
         );
         assert_eq!(
-            sender_to_trust(&from("News@Example.com"), false, &settings),
-            Some("news@example.com".into())
+            offers,
+            vec![
+                Allow::Sender("news@shop.example".into()),
+                Allow::Sender("shop.example".into()),
+                Allow::Site("shop.example".into()),
+                Allow::Site("mail.example".into()),
+                Allow::Site("photos.example".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_menu_leaves_out_refused_and_listed_entries() {
+        let mut settings = Settings::default();
+        settings.add_image_site("mail.example").unwrap();
+        let offers = image_offers(
+            &settings,
+            Some("friend@gmail.com"),
+            &hosts(&["co.uk", "cdn.mail.example", "img.shop.example"]),
+        );
+        assert_eq!(
+            offers,
+            vec![
+                Allow::Sender("friend@gmail.com".into()),
+                Allow::Site("shop.example".into()),
+            ]
+        );
+        settings.add_image_sender("gmail.com").unwrap_err();
+        settings.add_image_sender("friend@gmail.com").unwrap();
+        assert_eq!(
+            image_offers(&settings, Some("friend@gmail.com"), &[]),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn your_own_message_offers_only_its_image_sites() {
+        assert_eq!(
+            image_offers(&Settings::default(), None, &hosts(&["img.shop.example"])),
+            vec![Allow::Site("shop.example".into())]
         );
     }
 }

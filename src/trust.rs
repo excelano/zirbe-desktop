@@ -6,11 +6,12 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use zirbe_store::{
-    Account, Arrival, BRANDS, Conversation, Judge, Message, Person, Sites, Targets, Warning,
-    address_domain, shown_address, warnings,
+    Account, Arrival, BRANDS, Conversation, Judge, Message, Person, Recipient, Sites, Targets,
+    Warning, address_domain, shown_address, warnings,
 };
 
-use crate::settings::{Settings, matches};
+use crate::page::ImagePolicy;
+use crate::settings::{ImagesFrom, Settings, matches};
 
 pub struct Trust {
     known: Vec<String>,
@@ -19,6 +20,7 @@ pub struct Trust {
     approved: Vec<String>,
     warned: HashMap<String, Vec<Warning>>,
     targets: Arc<Targets>,
+    recipients: HashMap<String, Arc<Recipient>>,
 }
 
 impl Trust {
@@ -42,6 +44,7 @@ impl Trust {
             approved: settings.approved_entries().map(str::to_string).collect(),
             warned: HashMap::new(),
             targets: Arc::default(),
+            recipients: HashMap::new(),
         }
     }
 
@@ -82,6 +85,13 @@ impl Trust {
 
     pub fn targets(&self) -> &Arc<Targets> {
         &self.targets
+    }
+
+    fn recipient(&self, account: &str) -> Arc<Recipient> {
+        self.recipients
+            .get(&key(account))
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn build_targets(&self, accounts: &[Account]) -> Targets {
@@ -127,6 +137,35 @@ pub fn sites(settings: &Settings, message: Option<&Message>, trust: &Trust) -> S
     }
 }
 
+pub fn known_for_images(settings: &Settings, message: &Message, trust: &Trust) -> bool {
+    match settings.images {
+        ImagesFrom::Never => false,
+        ImagesFrom::Always => true,
+        ImagesFrom::KnownSenders => {
+            vouched(message, trust).is_some()
+                || (message.warnings.is_empty()
+                    && message
+                        .from
+                        .as_ref()
+                        .is_some_and(|from| settings.image_sender(&from.address)))
+        }
+    }
+}
+
+pub fn image_policy(
+    settings: &Settings,
+    message: &Message,
+    trust: &Trust,
+    account: &str,
+    shown: bool,
+) -> ImagePolicy {
+    ImagePolicy {
+        all: shown || known_for_images(settings, message, trust),
+        sites: settings.image_sites.clone(),
+        recipient: trust.recipient(account),
+    }
+}
+
 pub fn by_user(message: &Message, own: impl Fn(&str) -> bool) -> bool {
     message.in_sent && message.from.as_ref().is_some_and(|from| own(&from.address))
 }
@@ -142,6 +181,16 @@ pub fn judge(
         message.in_drafts && message.from.as_ref().is_some_and(|from| own(&from.address))
     };
     trust.targets = Arc::new(trust.build_targets(accounts));
+    trust.recipients = accounts
+        .iter()
+        .map(|account| {
+            let addresses = std::iter::once(&account.address).chain(&account.aliases);
+            (
+                account.key(),
+                Arc::new(Recipient::new(addresses.map(String::as_str))),
+            )
+        })
+        .collect();
     let known = |address: &str| trust.knows(address);
     let written_to = written_to(conversations, &mine);
     let judge = Judge::new(&known, &own, &mine, &written_to, trust.targets());
@@ -267,8 +316,8 @@ mod tests {
         Account, Alert, Arrival, Attendee, Conversation, Invite, Message, Person, Warning,
     };
 
-    use super::{Trust, judge, sender_of, sites, vouched};
-    use crate::settings::Settings;
+    use super::{Trust, image_policy, judge, sender_of, sites, vouched};
+    use crate::settings::{ImagesFrom, Settings};
 
     fn person(name: Option<&str>, address: &str) -> Person {
         Person {
@@ -899,5 +948,111 @@ mod tests {
         assert!(!sites(&settings, Some(&free), &trust).approves("gmail.com"));
         assert!(sites(&settings, Some(&known), &trust).approves("www.shop.example"));
         assert!(!sites(&settings, None, &trust).approves("www.shop.example"));
+    }
+
+    fn images(images: ImagesFrom) -> Settings {
+        Settings {
+            images,
+            ..Settings::default()
+        }
+    }
+
+    fn shows_all(settings: &Settings, conversations: &[Conversation], shown: bool) -> bool {
+        let mut trust = Trust::new(settings, &[]);
+        let judged = judge(conversations, &mut trust, &accounts());
+        let message = judged[0].messages.first().expect("a message");
+        image_policy(settings, message, &trust, "me@example.com", shown).all
+    }
+
+    fn from(address: &str) -> Vec<Conversation> {
+        vec![conversation(message(
+            person(None, address),
+            vec![person(None, "me@example.com")],
+        ))]
+    }
+
+    #[test]
+    fn always_loads_every_image_and_never_loads_none() {
+        let mail = from("news@shop.example");
+        assert!(shows_all(&images(ImagesFrom::Always), &mail, false));
+        assert!(!shows_all(&images(ImagesFrom::Never), &mail, false));
+    }
+
+    #[test]
+    fn show_images_loads_every_image_under_never() {
+        assert!(shows_all(
+            &images(ImagesFrom::Never),
+            &from("news@shop.example"),
+            true
+        ));
+    }
+
+    #[test]
+    fn a_known_sender_whose_message_is_warned_is_not_known_for_images() {
+        let mut settings = images(ImagesFrom::KnownSenders);
+        settings.know("billing@vendor.example").unwrap();
+        let clean = from("billing@vendor.example");
+        assert!(shows_all(&settings, &clean, false));
+        let mut trust = Trust::new(&settings, &[]);
+        let judged = judge(&clean, &mut trust, &accounts());
+        let warned = Message {
+            warnings: vec![Warning::Invisible],
+            ..judged[0].messages[0].clone()
+        };
+        assert!(!image_policy(&settings, &warned, &trust, "me@example.com", false).all);
+    }
+
+    #[test]
+    fn an_image_sender_without_a_warning_is_known_for_images() {
+        let mut settings = images(ImagesFrom::KnownSenders);
+        settings.add_image_sender("shop.example").unwrap();
+        assert!(shows_all(&settings, &from("news@shop.example"), false));
+        assert!(!shows_all(&settings, &from("news@other.example"), false));
+        assert!(!shows_all(
+            &images(ImagesFrom::Never),
+            &from("news@shop.example"),
+            false
+        ));
+    }
+
+    #[test]
+    fn a_sender_the_user_only_replied_to_is_not_known_for_images() {
+        let mut answered = conversation(reply_from("ana@vendor.example", "Re: Quote", 3));
+        answered
+            .messages
+            .push(sent("ana@vendor.example", "Re: Quote", 2));
+        let settings = images(ImagesFrom::KnownSenders);
+        let mut trust = Trust::new(&settings, &[]);
+        let judged = judge(&[answered], &mut trust, &accounts());
+        assert!(judged[0].known);
+        let theirs = &judged[0].messages[0];
+        assert!(!image_policy(&settings, theirs, &trust, "me@example.com", false).all);
+    }
+
+    #[test]
+    fn the_policy_names_the_account_s_addresses_and_the_image_sites() {
+        let mut settings = images(ImagesFrom::Never);
+        settings.add_image_site("cdn.shop.example").unwrap();
+        let mut trust = Trust::new(&settings, &[]);
+        let judged = judge(&from("news@shop.example"), &mut trust, &accounts());
+        let policy = image_policy(
+            &settings,
+            &judged[0].messages[0],
+            &trust,
+            "Me@Example.com",
+            false,
+        );
+        assert_eq!(policy.sites, vec!["shop.example".to_string()]);
+        for address in ["me@example.com", "sam@example.net"] {
+            let url = format!("https://img.shop.example/open.gif?to={address}");
+            assert!(zirbe_store::by_url(&url, &policy.recipient).is_some());
+        }
+        assert!(
+            zirbe_store::by_url(
+                "https://img.shop.example/open.gif?to=ana@example.com",
+                &policy.recipient
+            )
+            .is_none()
+        );
     }
 }
