@@ -280,7 +280,7 @@ impl Trackers {
 pub struct Page {
     commands: Sender<Command>,
     trackers: Arc<Trackers>,
-    image_hosts: Arc<Mutex<Vec<String>>>,
+    image_hosts: Arc<Mutex<Vec<Vec<String>>>>,
     replies: Receiver<Reply>,
     tiles: Vec<(TextureHandle, f32)>,
     shown: Option<(u32, f32)>,
@@ -335,7 +335,7 @@ impl Page {
         self.trackers.count()
     }
 
-    pub fn image_hosts(&self) -> Vec<String> {
+    pub fn image_hosts(&self) -> Vec<Vec<String>> {
         self.image_hosts.lock().expect("image hosts lock").clone()
     }
 
@@ -489,7 +489,7 @@ struct Answers {
     outbox: Sender<Reply>,
     window: egui::Context,
     trackers: Arc<Trackers>,
-    image_hosts: Arc<Mutex<Vec<String>>>,
+    image_hosts: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 impl Answers {
@@ -842,33 +842,46 @@ fn remote(source: &str) -> bool {
 fn image_sources(document: &BaseDocument, policy: &ImagePolicy) -> HashSet<String> {
     images(document)
         .into_iter()
+        .map(|image| web_sources(document, &image))
+        .filter(|urls| admitted(urls, policy))
         .flatten()
-        .filter_map(|id| document.get_node(id))
-        .filter(|node| !svg_image(node))
-        .flat_map(sources)
-        .filter_map(|source| web_url(&source))
-        .filter(|url| policy.allows(url.as_str()))
         .map(String::from)
         .collect()
 }
 
-fn image_hosts(document: &BaseDocument) -> Vec<String> {
-    let mut found = images(document);
-    found.sort_by_key(|image| image.first().copied());
-    let mut hosts: Vec<String> = Vec::new();
-    for host in found
-        .into_iter()
-        .flatten()
-        .filter_map(|id| document.get_node(id))
+fn web_sources(document: &BaseDocument, image: &[NodeId]) -> Vec<url::Url> {
+    image
+        .iter()
+        .filter_map(|id| document.get_node(*id))
         .filter(|node| !svg_image(node))
         .flat_map(sources)
-        .filter_map(|source| web_url(&source)?.host_str().map(str::to_string))
-    {
-        if !hosts.contains(&host) {
-            hosts.push(host);
-        }
-    }
-    hosts
+        .filter_map(|source| web_url(&source))
+        .collect()
+}
+
+fn admitted(urls: &[url::Url], policy: &ImagePolicy) -> bool {
+    urls.iter().all(|url| policy.allows(url.as_str()))
+}
+
+fn image_hosts(document: &BaseDocument) -> Vec<Vec<String>> {
+    let mut found = images(document);
+    found.sort_by_key(|image| image.first().copied());
+    found
+        .into_iter()
+        .map(|image| {
+            let mut hosts: Vec<String> = Vec::new();
+            for host in web_sources(document, &image)
+                .iter()
+                .filter_map(|url| url.host_str())
+            {
+                if !hosts.iter().any(|known| known == host) {
+                    hosts.push(host.to_string());
+                }
+            }
+            hosts
+        })
+        .filter(|hosts| !hosts.is_empty())
+        .collect()
 }
 
 fn web_url(source: &str) -> Option<url::Url> {
@@ -1028,14 +1041,30 @@ fn tracker_by_look(node: &blitz_dom::Node) -> bool {
 }
 
 fn label_blocked_images(document: &mut BaseDocument, policy: &ImagePolicy) {
+    let refused: HashSet<NodeId> = images(document)
+        .into_iter()
+        .filter(|image| !admitted(&web_sources(document, image), policy))
+        .flatten()
+        .collect();
+    let refused_sources: Vec<NodeId> = refused
+        .iter()
+        .copied()
+        .filter(|id| {
+            document
+                .get_node(*id)
+                .is_some_and(|node| node.data.is_element_with_tag_name(&local_name!("source")))
+        })
+        .collect();
     let blocked: Vec<(blitz_dom::NodeId, String)> = document
         .tree()
         .iter()
         .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("img")))
-        .filter(|(_, node)| {
-            node.data
-                .attr(local_name!("src"))
-                .is_some_and(|source| remote(source) && !policy.allows(source))
+        .filter(|(id, node)| {
+            refused.contains(id)
+                || node
+                    .data
+                    .attr(local_name!("src"))
+                    .is_some_and(|source| remote(source) && !policy.allows(source))
         })
         .map(|(id, node)| {
             let alt = node
@@ -1047,6 +1076,9 @@ fn label_blocked_images(document: &mut BaseDocument, policy: &ImagePolicy) {
         })
         .collect();
     let mut mutator = document.mutate();
+    for id in refused_sources {
+        mutator.remove_node(id);
+    }
     for (id, alt) in blocked {
         if alt.is_empty() {
             mutator.remove_node(id);
@@ -4100,7 +4132,14 @@ mod tests {
         while page.image_hosts().is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(page.image_hosts(), ["img.b.test", "cdn.a.test", "p.test"]);
+        assert_eq!(
+            page.image_hosts(),
+            [
+                vec!["img.b.test"],
+                vec!["cdn.a.test", "img.b.test"],
+                vec!["p.test", "img.b.test"]
+            ]
+        );
     }
 
     #[test]
@@ -4132,6 +4171,59 @@ mod tests {
                 .filter(|value| value.contains("://"))
                 .collect::<Vec<_>>(),
             ["https://img.example.com/a.png"]
+        );
+    }
+
+    #[test]
+    fn an_image_site_loads_an_image_only_when_every_source_is_on_an_image_site() {
+        let html = "<p><img alt=\"Mixed\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" \
+            srcset=\"https://img.example.com/1.png 1x, https://other.net/2.png 2x\">\
+            <picture><source srcset=\"https://img.example.com/s.webp\">\
+            <img alt=\"Fallback\" src=\"https://other.net/f.png\"></picture></p>";
+        let document = HtmlDocument::from_html(html, DocumentConfig::default());
+        let site = |sites: &[&str]| ImagePolicy {
+            sites: sites.iter().map(|site| site.to_string()).collect(),
+            ..Default::default()
+        };
+        assert!(image_sources(&document, &site(&["example.com"])).is_empty());
+        let mut allowed: Vec<String> =
+            image_sources(&document, &site(&["example.com", "other.net"]))
+                .into_iter()
+                .collect();
+        allowed.sort();
+        let every = [
+            "https://img.example.com/1.png",
+            "https://img.example.com/s.webp",
+            "https://other.net/2.png",
+            "https://other.net/f.png",
+        ];
+        assert_eq!(allowed, every);
+        let mut allowed: Vec<String> = image_sources(&document, &everything())
+            .into_iter()
+            .collect();
+        allowed.sort();
+        assert_eq!(allowed, every);
+        let (wake, _) = mpsc::channel();
+        let mut renderer = Renderer::new(
+            html.into(),
+            site(&["example.com"]),
+            Marks::default(),
+            wake,
+            answers(),
+        );
+        renderer.render(400, 1.0, true);
+        let document = renderer.document.as_ref().expect("a document");
+        assert!(
+            attribute_values(document)
+                .iter()
+                .all(|value| !value.contains("://")),
+            "{:?}",
+            attribute_values(document)
+        );
+        let text = page_text(document);
+        assert!(
+            text.contains("Mixed") && text.contains("Fallback"),
+            "{text}"
         );
     }
 

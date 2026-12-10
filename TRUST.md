@@ -216,10 +216,14 @@ the address book, in a message with no sender warning), or is on Image senders
 and the message has no sender warning. Under Never only the second counts: a
 sender on Image senders, in a message with no sender warning. A conversation
 the user replied in does not make its sender known. A picture whose site is on
-Image sites loads in any message under every setting. An entry in Image senders is an address or a domain as in Known
-senders, and an entry in Image sites is a host that the rules for Approved sites
-refuse or accept the same way, including the host offered in place of a domain
-with a shared host under it.
+Image sites loads in any message under every setting, and when it loads only
+because of an image site, every web address it names (its `src`, each `srcset`
+candidate, and each source of its `<picture>`) must be on an image site, or none
+of them loads; an address of a picture embedded in the message does not count.
+An entry in Image senders is an address or a domain as in Known senders, and an
+entry in Image sites is a host that the rules for Approved sites refuse or
+accept the same way, including the host offered in place of a domain with a
+shared host under it.
 
 Show Images loads one message's pictures, and Hide Images stops loading them,
 image sites included. A message with a sender warning offers neither a sender nor
@@ -235,8 +239,8 @@ dimension, by its attributes or by an inline `width`, `height`, `max-width` or
 addresses or aliases, written plain, percent-encoded, in base64, or as an MD5 or
 SHA-256 hash in hex. Every hop of a redirect is judged the same way, up to five
 hops. When a picture loads only because of an image site, every hop must stay on
-an image site. A picture embedded in the message is not a tracker and is not
-counted.
+an image site, and on iPhone and iPad on the same host. A picture embedded in
+the message is not a tracker and is not counted.
 
 The message shows how many trackers were left out. A tracker of normal size on
 the sender's own domain with no address in it is not caught.

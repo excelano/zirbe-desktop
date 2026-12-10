@@ -41,7 +41,7 @@ impl Shown {
         }
     }
 
-    pub fn image_hosts(&self) -> Vec<String> {
+    pub fn image_hosts(&self) -> Vec<Vec<String>> {
         match self {
             Shown::Ready { page, .. } => page.image_hosts(),
             _ => Vec::new(),
@@ -77,8 +77,12 @@ pub enum Pressed {
 }
 
 impl Pressed {
-    pub fn toggled(images: &ImagePolicy, hosts: &[String]) -> Pressed {
-        if images.all || hosts.iter().any(|host| images.loads(host)) {
+    pub fn toggled(images: &ImagePolicy, hosts: &[Vec<String>]) -> Pressed {
+        if images.all
+            || hosts
+                .iter()
+                .any(|image| image.iter().all(|host| images.loads(host)))
+        {
             Pressed::Hide
         } else {
             Pressed::Show
@@ -292,7 +296,7 @@ pub fn image_offers(
     settings: &Settings,
     images: &ImagePolicy,
     message: Option<&Message>,
-    hosts: &[String],
+    hosts: &[Vec<String>],
 ) -> Vec<Allow> {
     let mut offers = Vec::new();
     if let Some(sender) = message
@@ -311,6 +315,7 @@ pub fn image_offers(
     let mut sites: Vec<String> = Vec::new();
     for site in hosts
         .iter()
+        .flatten()
         .filter(|host| !images.loads(host) && !site_listed(&settings.image_sites, host))
         .filter_map(|host| approvable_site(host).ok())
     {
@@ -567,16 +572,33 @@ mod tests {
         }
     }
 
-    fn hosts(hosts: &[&str]) -> Vec<String> {
-        hosts.iter().map(|host| host.to_string()).collect()
+    fn hosts(hosts: &[&str]) -> Vec<Vec<String>> {
+        hosts.iter().map(|host| vec![host.to_string()]).collect()
     }
 
     fn policy(all: bool, sites: &[&str]) -> ImagePolicy {
         ImagePolicy {
             all,
-            sites: hosts(sites),
+            sites: sites.iter().map(|site| site.to_string()).collect(),
             ..ImagePolicy::default()
         }
+    }
+
+    #[test]
+    fn the_button_shows_while_no_image_has_every_source_on_an_image_site() {
+        let page = vec![vec![
+            "img.shop.example".to_string(),
+            "cdn.mail.example".to_string(),
+        ]];
+        assert_eq!(
+            Pressed::toggled(&policy(false, &["mail.example"]), &page),
+            Pressed::Show
+        );
+        assert_eq!(
+            Pressed::toggled(&policy(false, &["mail.example", "shop.example"]), &page),
+            Pressed::Hide
+        );
+        assert_eq!(Pressed::toggled(&policy(true, &[]), &page), Pressed::Hide);
     }
 
     #[test]
