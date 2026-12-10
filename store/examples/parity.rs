@@ -749,7 +749,9 @@ fn trackers_by_url() -> Value {
     const SYMBOLS: &str = "someone>x@example.com";
     let symbols = shifted(SYMBOLS, 1);
     assert!(symbols.contains('+'));
-    let host = tracker_hosts()[0];
+    const HOST: &str = "list-manage.com";
+    assert!(tracker_hosts().contains(&HOST));
+    let host = HOST;
     let urls: Vec<(String, Vec<&str>)> = vec![
         ("https://example.com/logo.png".into(), vec![ADDRESS]),
         ("https://example.com/logo.png".into(), vec![]),

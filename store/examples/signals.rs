@@ -603,6 +603,13 @@ fn hide_recipient(url: &str, recipient: &Recipient) -> String {
         }
     }
     flush(&mut token, &mut shown);
+    if recipient.named_in(&shown) {
+        let start = url.find("://").map_or(0, |at| at + 3);
+        let end = url[start..]
+            .find(['/', '?', '#'])
+            .map_or(url.len(), |at| start + at);
+        return format!("{}/<you>", &url[..end]);
+    }
     shown
 }
 
@@ -635,7 +642,108 @@ fn report_candidates(folders: &[(&str, Candidates)]) {
 
 #[cfg(test)]
 mod tests {
-    use super::anchors;
+    use super::{anchors, hide_recipient};
+    use base64::Engine;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    use md5::{Digest, Md5};
+    use sha2::Sha256;
+    use zirbe_store::Recipient;
+
+    const ADDRESS: &str = "someone@example.com";
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn shifted(prefix: usize) -> String {
+        let mut bytes = vec![0; prefix];
+        bytes.extend_from_slice(ADDRESS.as_bytes());
+        let encoded = STANDARD_NO_PAD.encode(&bytes);
+        encoded[(prefix * 8).div_ceil(6)..bytes.len() * 8 / 6].to_string()
+    }
+
+    #[test]
+    fn the_address_is_hidden_in_every_form_a_tracker_writes_it() {
+        let recipient = Recipient::new([ADDRESS]);
+        let md5 = hex(&Md5::digest(ADDRESS));
+        let sha = hex(&Sha256::digest(ADDRESS));
+        let mut forms: Vec<String> = vec![
+            ADDRESS.into(),
+            "SomeOne@Example.COM".into(),
+            "someone%40example.com".into(),
+            "someone%40EXAMPLE.com".into(),
+            "someone%2540example.com".into(),
+            "someone@example%2Ecom".into(),
+            md5.to_uppercase(),
+            md5,
+            sha.to_uppercase(),
+            sha,
+        ];
+        for encoded in [
+            STANDARD.encode(ADDRESS),
+            STANDARD_NO_PAD.encode(ADDRESS),
+            URL_SAFE.encode(ADDRESS),
+            URL_SAFE_NO_PAD.encode(ADDRESS),
+        ] {
+            forms.push(format!("xx{encoded}yy"));
+            forms.push(encoded.replace('=', "%3D"));
+            forms.push(encoded);
+        }
+        for prefix in 1..3 {
+            let inner = shifted(prefix);
+            forms.push(inner.replace('+', "-").replace('/', "_"));
+            forms.push(inner.replace('+', "%2B").replace('/', "%2F"));
+            forms.push(format!("QUJD{inner}REVG"));
+            forms.push(inner);
+        }
+        let mut symbols: Vec<(Recipient, String)> = Vec::new();
+        for address in ["someone?x@example.com", "someone>x@example.com"] {
+            let inner = shifted_for(address, 1);
+            assert!(inner.contains(['/', '+']), "{inner}");
+            let recipient = Recipient::new([address]);
+            for form in [
+                inner.clone(),
+                inner.replace('/', "%2F").replace('+', "%2B"),
+                inner.replace('/', "_").replace('+', "-"),
+            ] {
+                symbols.push((recipient.clone(), form));
+            }
+        }
+        for (recipient, form) in forms
+            .iter()
+            .map(|form| (recipient.clone(), form.clone()))
+            .chain(symbols)
+        {
+            let recipient = &recipient;
+            for url in [
+                format!("https://t.example.net/o?e={form}&x=1"),
+                format!("https://t.example.net/o/{form}/p.gif"),
+                format!("https://t.example.net/o?e={form}"),
+                format!("https://t.example.net/o?a=1;e={form}#{form}"),
+                format!("https://t.example.net/o?{form}"),
+            ] {
+                assert!(recipient.named_in(&url), "{url}");
+                let shown = hide_recipient(&url, recipient);
+                assert!(shown.contains("<you>"), "{url} -> {shown}");
+                assert!(!shown.contains(&form), "{url} -> {shown}");
+                assert!(!recipient.named_in(&shown), "{url} -> {shown}");
+            }
+        }
+    }
+
+    fn shifted_for(address: &str, prefix: usize) -> String {
+        let mut bytes = vec![0; prefix];
+        bytes.extend_from_slice(address.as_bytes());
+        let encoded = STANDARD_NO_PAD.encode(&bytes);
+        encoded[(prefix * 8).div_ceil(6)..bytes.len() * 8 / 6].to_string()
+    }
+
+    #[test]
+    fn a_url_that_does_not_name_the_address_is_shown_whole() {
+        let recipient = Recipient::new([ADDRESS]);
+        let url = "https://t.example.net/o/a.gif?x=1&y=2#top";
+        assert_eq!(hide_recipient(url, &recipient), url);
+    }
 
     fn pair(href: &str, text: &str) -> (String, String) {
         (href.to_string(), text.to_string())
