@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use md5::Md5;
+use percent_encoding::percent_decode_str;
 use sha2::{Digest, Sha256};
 use url::{Position, Url};
 
@@ -53,19 +54,22 @@ impl Recipient {
     }
 
     pub fn named_in(&self, url: &str) -> bool {
-        Url::parse(url.trim()).is_ok_and(|url| self.names(&url))
+        Url::parse(url.trim()).is_ok_and(|url| web(&url) && self.names(&url))
     }
 
     fn names(&self, url: &Url) -> bool {
         let after_host = &url[Position::BeforePath..];
-        let lowercase = after_host.to_ascii_lowercase();
-        self.lowercase
-            .iter()
-            .any(|needle| lowercase.contains(needle.as_str()))
-            || self
-                .as_written
+        let decoded = percent_decode_str(after_host).decode_utf8_lossy();
+        [after_host, &decoded].into_iter().any(|text| {
+            let lowercase = text.to_ascii_lowercase();
+            self.lowercase
                 .iter()
-                .any(|needle| after_host.contains(needle.as_str()))
+                .any(|needle| lowercase.contains(needle.as_str()))
+                || self
+                    .as_written
+                    .iter()
+                    .any(|needle| text.contains(needle.as_str()))
+        })
     }
 }
 
@@ -104,7 +108,12 @@ pub fn declared(
         .filter_map(|declaration| declaration.split_once(':'))
         .map(|(property, value)| {
             let value = value.to_ascii_lowercase();
-            let value = value.trim().trim_end_matches("!important").trim();
+            let value = value.trim();
+            let value = value
+                .strip_suffix("important")
+                .and_then(|rest| rest.trim_end().strip_suffix('!'))
+                .unwrap_or(value)
+                .trim();
             (property.trim().to_ascii_lowercase(), value.to_string())
         })
         .collect();
@@ -141,13 +150,17 @@ fn at_most_one_pixel(length: &str) -> bool {
 
 pub fn by_url(url: &str, recipient: &Recipient) -> Option<Tracker> {
     let parsed = Url::parse(url.trim()).ok()?;
-    if !matches!(parsed.scheme(), "https" | "http") {
+    if !web(&parsed) {
         return None;
     }
     if parsed.host_str().is_some_and(is_tracker_host) {
         return Some(Tracker::Host);
     }
     recipient.names(&parsed).then_some(Tracker::Recipient)
+}
+
+fn web(url: &Url) -> bool {
+    matches!(url.scheme(), "https" | "http")
 }
 
 pub fn is_tracker_host(host: &str) -> bool {
@@ -173,7 +186,7 @@ mod tests {
     use md5::Md5;
     use sha2::{Digest, Sha256};
 
-    const ADDRESS: &str = "david@anderix.com";
+    const ADDRESS: &str = "someone@example.com";
 
     fn recipient() -> Recipient {
         Recipient::new([ADDRESS])
@@ -200,6 +213,14 @@ mod tests {
         assert_eq!(
             declared(None, None, Some("MAX-HEIGHT: 0 !important"), false),
             Some(Tracker::Size)
+        );
+        assert_eq!(
+            declared(None, None, Some("height: 1px ! important"), false),
+            Some(Tracker::Size)
+        );
+        assert_eq!(
+            declared(None, None, Some("display:none !  IMPORTANT"), false),
+            Some(Tracker::Hidden)
         );
     }
 
@@ -258,17 +279,40 @@ mod tests {
     fn an_image_naming_the_recipient_plainly_or_percent_encoded_is_a_tracker() {
         let r = recipient();
         assert_eq!(
-            by_url("https://example.com/o?e=David@Anderix.com", &r),
+            by_url("https://example.com/o?e=Someone@Example.com", &r),
             Some(Tracker::Recipient)
         );
         assert_eq!(
-            by_url("https://example.com/o?e=david%40anderix.com", &r),
+            by_url("https://example.com/o?e=someone%40example.com", &r),
             Some(Tracker::Recipient)
         );
         assert_eq!(
-            by_url("https://example.com/o#DAVID%40ANDERIX.COM", &r),
+            by_url("https://example.com/o#SOMEONE%40EXAMPLE.COM", &r),
             Some(Tracker::Recipient)
         );
+    }
+
+    #[test]
+    fn an_image_naming_the_recipient_partly_percent_encoded_is_a_tracker() {
+        let r = Recipient::new(["someone+news@example.com"]);
+        assert_eq!(
+            by_url("https://example.com/o?e=someone+news%40example.com", &r),
+            Some(Tracker::Recipient)
+        );
+    }
+
+    #[test]
+    fn an_image_naming_the_recipient_in_percent_encoded_base64_is_a_tracker() {
+        let address = "some~one@example.com";
+        let r = Recipient::new([address]);
+        let encoded = STANDARD.encode(format!("x{address}"));
+        assert!(encoded.contains('+'));
+        let escaped = encoded
+            .replace('+', "%2B")
+            .replace('/', "%2F")
+            .replace('=', "%3D");
+        let url = format!("https://example.com/t?d={escaped}");
+        assert_eq!(by_url(&url, &r), Some(Tracker::Recipient), "{url}");
     }
 
     #[test]
@@ -312,21 +356,28 @@ mod tests {
 
     #[test]
     fn the_recipient_is_looked_for_only_after_the_host() {
-        let r = Recipient::new(["david@anderix.com", "david.anderix.com"]);
+        let r = Recipient::new(["someone@example.com", "someone.example.com"]);
         assert_eq!(
-            by_url("https://david.anderix.com/x.png", &recipient()),
+            by_url("https://someone.example.com/x.png", &recipient()),
             None
         );
-        assert_eq!(by_url("https://david.anderix.com/x.png", &r), None);
+        assert_eq!(by_url("https://someone.example.com/x.png", &r), None);
         assert!(!recipient().named_in("https://example.com/hello.png"));
         assert!(!Recipient::new([" ", ""]).named_in("https://example.com/"));
+    }
+
+    #[test]
+    fn only_web_addresses_can_name_the_recipient() {
+        assert!(recipient().named_in("https://example.com/o?e=someone@example.com"));
+        assert!(!recipient().named_in("ftp://example.com/o?e=someone@example.com"));
+        assert!(!recipient().named_in("mailto:someone@example.com"));
     }
 
     #[test]
     fn the_host_test_comes_before_the_recipient_test() {
         assert_eq!(
             by_url(
-                "https://list-manage.com/o?e=david@anderix.com",
+                "https://list-manage.com/o?e=someone@example.com",
                 &recipient()
             ),
             Some(Tracker::Host)

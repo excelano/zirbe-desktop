@@ -7328,6 +7328,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "md-5",
+ "percent-encoding",
  "psl",
  "rustls-native-certs",
  "serde",
