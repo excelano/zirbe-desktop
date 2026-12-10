@@ -10,7 +10,7 @@ reactions or the kinds notification rules match, and change it with them. The
 trust rules both apps follow are in `TRUST.md`; read it before changing them,
 and change it with them. Only the email standards are implemented,
 and the only network destinations are the user's own mail servers, and a
-message's image sources once the user chooses Show Images for it.
+message's image sources when the image policy allows them.
 
 ## Layout
 
@@ -25,7 +25,10 @@ names, the order shown),
 saved with the account's cache, settled before every sync and applied to the
 synced view until then), `design.rs` (whether an HTML message was laid out as
 designed mail, a newsletter or a receipt, rather than written in a mail
-program), `broad.rs` (the free mail services, public suffixes and hosts where
+program), `trackers.rs` and `data/trackers.txt` (whether an image is a tracker,
+by its size, hiding, host or the account address in its URL, and Zirbe's own
+list of tracker hosts), `broad.rs` (the free mail services, public suffixes and
+hosts where
 anyone can publish that Known senders, Favorites and Approved sites refuse to
 trust whole), `host.rs` (a host's registrable domain, public suffixes, and the
 readable or encoded form it is shown in), `warnings.rs` (the sender warnings: a
@@ -162,7 +165,8 @@ nothing until `xdotool windowfocus` gives the window the keyboard. The `sync`
 example signs in, syncs, prints the conversations and signs out again in a
 scratch profile. The `signals` example reads folders of `.eml` files, threads
 them with the newest sent messages, and prints how often each sender warning
-fires in the inbox and in spam, with examples. The `parity` example writes what
+fires in the inbox and in spam, with examples, and a tracker candidates section
+listing image hosts that look like trackers. The `parity` example writes what
 zirbe-ios checks its trust rules against: `tables` writes `Tables.swift`,
 `UnicodeData.swift` and `IDNAData.swift` (the brand, free mail, shared host,
 click tracker, attachment and other rule tables, the Unicode skeleton, script,
@@ -186,8 +190,10 @@ Web View. HTML is rendered only by Blitz, which runs no script: in that bubble,
 and in Web View, which the user opens per message and where an attached web
 page opens, under its message's sender. The page's `NetProvider` in
 `src/page.rs` answers images embedded in the message or page and nothing else,
-unless the user chose Show Images; then it fetches the message's or attached
-page's `<img>` sources and nothing more, and keeps a response only if it is an
+unless the image policy allows the message's images (Show Images, Always, a
+sender known for images, or an image site); then it fetches the message's or
+attached page's `<img>` sources, never a tracker, judging every redirect hop,
+and keeps a response only if it is an
 image. Neither it nor the page hands Blitz's SVG reader anything that leads
 to gzip, which that reader inflates without limit: no gzip image, no SVG that
 declares an entity or that its XML parser cannot read, and no SVG whose `href`

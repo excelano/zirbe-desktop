@@ -205,6 +205,41 @@ approve them all; Safe Links hosts count among them. Those are the
 `CLICK_TRACKERS` table in `store/src/links.rs`. A stored entry the
 rules refuse approves nothing, and People and Sites shows why under it.
 
+## Images
+
+A message's pictures from the network load by the Images setting: Never, From
+Known Senders, which is the default, or Always. Under From Known Senders a
+picture loads when its message is from a sender known for images. A sender is
+known for images when it vouches (a known sender, a favorite or an address in
+the address book, in a message with no sender warning), or is on Image senders
+and the message has no sender warning. A conversation the user replied in does
+not make its sender known. A picture whose site is on Image sites loads in any
+message. Image senders and Image sites are lists like the others and are kept on
+the device. An entry in Image senders is an address or a domain as in Known
+senders, and an entry in Image sites is a host that the rules for Approved sites
+refuse or accept the same way, including the host offered in place of a domain
+with a shared host under it.
+
+Show Images loads one message's pictures, and Hide Images stops loading them,
+image sites included. A message with a sender warning offers neither a sender nor
+a domain to add to Image senders or Image sites.
+
+Trackers are left out under every setting, in Show Images, an image site, a known
+sender, a message drawn in its bubble, Web View, an attached web page and the
+reading of QR codes. An image is a tracker when it is one pixel or less in either
+dimension, by its attributes or by an inline `width`, `height`, `max-width` or
+`max-height`; when it is hidden, by `display:none`, `visibility:hidden`,
+`opacity:0` or the `hidden` attribute; when its host is on Zirbe's own list,
+`store/data/trackers.txt`; or when its address names one of the account's
+addresses or aliases, written plain, percent-encoded, in base64, or as an MD5 or
+SHA-256 hash in hex. Every hop of a redirect is judged the same way, up to five
+hops. When a picture loads only because of an image site, every hop must stay on
+an image site. A picture embedded in the message is not a tracker and is not
+counted.
+
+The message shows how many trackers were left out. A tracker of normal size on
+the sender's own domain with no address in it is not caught.
+
 ## Links
 
 A link is judged by where it leads. Two redirectors are recognized: a Microsoft
