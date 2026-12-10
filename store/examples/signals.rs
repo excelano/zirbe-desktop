@@ -2,7 +2,7 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -13,9 +13,10 @@ use html5ever::tokenizer::{
     TokenizerOpts,
 };
 use mail_parser::MessageParser;
+use url::Url;
 use zirbe_store::{
-    Account, BRANDS, Conversation, Judge, Link, LinkWarning, Message, Sites, Targets, Warning,
-    address_domain, registrable, shown_host,
+    Account, BRANDS, Conversation, Judge, Link, LinkWarning, Message, Recipient, Sites, Targets,
+    Warning, address_domain, by_url, declared, is_tracker_host, registrable, shown_host,
 };
 
 const USAGE: &str =
@@ -41,6 +42,7 @@ const LINK_KINDS: [&str; 9] = [
     "On a shared host (a fact, not a warning)",
 ];
 const LINK_EXAMPLES: usize = 5;
+const EXAMPLE_WIDTH: usize = 160;
 
 struct Mail {
     message: Message,
@@ -111,14 +113,17 @@ fn main() {
         ("inbox", Some(options.inbox.as_str()), "INBOX"),
         ("spam", options.spam.as_deref(), "Junk"),
     ];
+    let mut candidates = Vec::new();
     for (label, dir, mailbox) in folders {
         if let Some(dir) = dir {
             let mail = load(dir, mailbox);
             let messages = mail.iter().map(|mail| mail.message.clone()).collect();
             measure(label, messages, &sent, &account, &judge);
             measure_links(label, &mail, &sent, &written_to, &targets);
+            candidates.push((label, tracker_candidates(&mail, &options.me)));
         }
     }
+    report_candidates(&candidates);
 }
 
 fn options() -> Option<Options> {
@@ -440,6 +445,15 @@ fn link_kind(warning: &LinkWarning) -> usize {
 struct Anchors {
     open: RefCell<Option<(String, String)>>,
     found: RefCell<Vec<(String, String)>>,
+    images: RefCell<Vec<Image>>,
+}
+
+struct Image {
+    src: String,
+    width: Option<String>,
+    height: Option<String>,
+    style: Option<String>,
+    hidden: bool,
 }
 
 impl TokenSink for Anchors {
@@ -456,6 +470,23 @@ impl TokenSink for Anchors {
                 {
                     self.open
                         .replace(Some((href.value.to_string(), String::new())));
+                }
+            }
+            TagToken(tag) if tag.kind == StartTag && &*tag.name == "img" => {
+                let attribute = |name: &str| {
+                    tag.attrs
+                        .iter()
+                        .find(|attr| &*attr.name.local == name)
+                        .map(|attr| attr.value.to_string())
+                };
+                if let Some(src) = attribute("src") {
+                    self.images.borrow_mut().push(Image {
+                        src,
+                        width: attribute("width"),
+                        height: attribute("height"),
+                        style: attribute("style"),
+                        hidden: attribute("hidden").is_some(),
+                    });
                 }
             }
             TagToken(tag) if tag.kind == StartTag => {
@@ -480,18 +511,126 @@ impl TokenSink for Anchors {
     }
 }
 
-fn anchors(html: &str) -> Vec<(String, String)> {
+fn read(html: &str) -> Anchors {
     let input = BufferQueue::default();
     input.push_back(StrTendril::from_slice(html));
     let tokenizer = Tokenizer::new(Anchors::default(), TokenizerOpts::default());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
-    let Anchors { open, found } = tokenizer.sink;
+    tokenizer.sink
+}
+
+fn anchors(html: &str) -> Vec<(String, String)> {
+    let Anchors { open, found, .. } = read(html);
     found
         .into_inner()
         .into_iter()
         .chain(open.into_inner())
         .collect()
+}
+
+fn images(html: &str) -> Vec<Image> {
+    read(html).images.into_inner()
+}
+
+#[derive(Default)]
+struct Candidate {
+    messages: usize,
+    sized: usize,
+    named: usize,
+    example: String,
+}
+
+type Candidates = BTreeMap<String, Candidate>;
+
+fn tracker_candidates(mail: &[Mail], me: &str) -> Candidates {
+    let recipient = Recipient::new([me]);
+    let mut found = Candidates::new();
+    for mail in mail {
+        let mut hosts: HashSet<String> = HashSet::new();
+        for image in mail.html.iter().flat_map(|html| images(html)) {
+            let Ok(url) = Url::parse(image.src.trim()) else {
+                continue;
+            };
+            let Some(host) = url.host_str().map(str::to_lowercase) else {
+                continue;
+            };
+            if !matches!(url.scheme(), "http" | "https") || is_tracker_host(&host) {
+                continue;
+            }
+            let sized = declared(
+                image.width.as_deref(),
+                image.height.as_deref(),
+                image.style.as_deref(),
+                image.hidden,
+            )
+            .is_some();
+            let named = by_url(&image.src, &recipient).is_some();
+            if !sized && !named {
+                continue;
+            }
+            let candidate = found.entry(host.clone()).or_default();
+            if candidate.example.is_empty() {
+                candidate.example = hide_recipient(image.src.trim(), &recipient)
+                    .chars()
+                    .take(EXAMPLE_WIDTH)
+                    .collect();
+            }
+            if hosts.insert(host) {
+                candidate.messages += 1;
+                candidate.sized += usize::from(sized);
+                candidate.named += usize::from(named);
+            }
+        }
+    }
+    found
+}
+
+fn hide_recipient(url: &str, recipient: &Recipient) -> String {
+    let mut shown = String::new();
+    let mut token = String::new();
+    let flush = |token: &mut String, shown: &mut String| {
+        let named = recipient.named_in(&format!("https://x.invalid/?{token}"));
+        shown.push_str(if named { "<you>" } else { token });
+        token.clear();
+    };
+    for c in url.chars() {
+        if matches!(c, '/' | '?' | '&' | '#' | '=' | ';') {
+            flush(&mut token, &mut shown);
+            shown.push(c);
+        } else {
+            token.push(c);
+        }
+    }
+    flush(&mut token, &mut shown);
+    shown
+}
+
+fn report_candidates(folders: &[(&str, Candidates)]) {
+    let mut merged: BTreeMap<&str, [usize; 4]> = BTreeMap::new();
+    let mut examples: BTreeMap<&str, &str> = BTreeMap::new();
+    for (label, found) in folders {
+        for (host, candidate) in found {
+            let counts = merged.entry(host).or_default();
+            counts[usize::from(*label == "spam")] += candidate.messages;
+            counts[2] += candidate.sized;
+            counts[3] += candidate.named;
+            examples.entry(host).or_insert(&candidate.example);
+        }
+    }
+    let mut ranked: Vec<_> = merged.into_iter().collect();
+    ranked.sort_by_key(|(host, counts)| (std::cmp::Reverse(counts[0] + counts[1]), *host));
+    println!(
+        "\nTracker candidates: {} hosts not on the list",
+        ranked.len()
+    );
+    for (host, [inbox, spam, sized, named]) in ranked {
+        println!(
+            "  {}: inbox {inbox}, spam {spam}, by size or hiding {sized}, by recipient {named}\n    {}",
+            shown_host(host),
+            examples[host]
+        );
+    }
 }
 
 #[cfg(test)]
