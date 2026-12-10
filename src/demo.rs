@@ -1234,6 +1234,10 @@ fn newsletter() -> String {
          <tr><td style=\"background:#f4f1ea;padding:24px 40px;font:12px/1.6 sans-serif;color:#7a7a7a\">\
          You are receiving this because you joined the Fernweh trail list. \
          Fernweh Outfitters, 12 Example Lane, Sampletown. Unsubscribe or change how often we write.</td></tr>\
+         <tr><td style=\"height:0\">\
+         <img src=\"https://pixel.fernweh.example/open.gif\" width=\"1\" height=\"1\">\
+         <img src=\"https://img.fernweh.example/seen.png\" style=\"display:none\">\
+         <img src=\"https://img.fernweh.example/banner.png?to={ME}\" width=\"600\" height=\"80\"></td></tr>\
          </table></td></tr></table></body></html>"
     )
 }
