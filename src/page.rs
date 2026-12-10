@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -24,9 +25,12 @@ use eframe::egui::{
 };
 use style::computed_values::overflow_x::T as Overflow;
 use style::values::computed::Size;
-use zirbe_store::{Message, Sites, Targets, destination, judge, names_site, shown_host};
+use zirbe_store::{
+    Message, Recipient, Sites, Targets, Tracker, by_url, declared, destination, judge, names_site,
+    shown_host,
+};
 
-use crate::settings::Settings;
+use crate::settings::{Settings, site_listed};
 use crate::trust::{self, Trust};
 
 pub const PROBE: f32 = 320.0;
@@ -38,7 +42,7 @@ const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(20);
 const FETCHERS: usize = 4;
 const SETTLE: Duration = Duration::from_millis(250);
-const TRACKING_PIXEL_AREA: f32 = 25.0;
+const REDIRECTS: usize = 5;
 const MARK: &str = "data-zirbe";
 const HOLDER_MARK: &str = "data-zirbe-holder";
 const SHOWN_PATH: usize = 60;
@@ -238,8 +242,40 @@ impl Sizing {
     }
 }
 
+#[derive(Default)]
+pub struct ImagePolicy {
+    pub all: bool,
+    pub sites: Vec<String>,
+    pub recipient: Arc<Recipient>,
+}
+
+impl ImagePolicy {
+    fn allows(&self, source: &str) -> bool {
+        self.all
+            || url::Url::parse(source.trim()).is_ok_and(|url| {
+                matches!(url.scheme(), "https" | "http")
+                    && url
+                        .host_str()
+                        .is_some_and(|host| site_listed(&self.sites, host))
+            })
+    }
+}
+
+#[derive(Default)]
+struct Trackers {
+    elements: AtomicUsize,
+    stopped: Mutex<HashSet<String>>,
+}
+
+impl Trackers {
+    fn count(&self) -> usize {
+        self.elements.load(Ordering::Relaxed) + self.stopped.lock().expect("trackers lock").len()
+    }
+}
+
 pub struct Page {
     commands: Sender<Command>,
+    trackers: Arc<Trackers>,
     replies: Receiver<Reply>,
     tiles: Vec<(TextureHandle, f32)>,
     shown: Option<(u32, f32)>,
@@ -255,18 +291,23 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(html: String, images: bool, marks: Marks, window: egui::Context) -> Page {
+    pub fn new(html: String, images: ImagePolicy, marks: Marks, window: egui::Context) -> Page {
         let (commands, inbox) = mpsc::channel();
         let (outbox, replies) = mpsc::channel();
         let wake = commands.clone();
+        let trackers = Arc::new(Trackers::default());
+        let answers = Answers {
+            outbox,
+            window,
+            trackers: Arc::clone(&trackers),
+        };
         std::thread::Builder::new()
             .name("web view".into())
-            .spawn(move || {
-                Renderer::new(html, images, marks, wake, Answers { outbox, window }).run(inbox)
-            })
+            .spawn(move || Renderer::new(html, images, marks, wake, answers).run(inbox))
             .expect("a thread for the web view");
         Page {
             commands,
+            trackers,
             replies,
             tiles: Vec::new(),
             shown: None,
@@ -280,6 +321,11 @@ impl Page {
             area: None,
             ended: false,
         }
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub fn trackers(&self) -> usize {
+        self.trackers.count()
     }
 
     pub fn area(&self) -> Option<&egui::Response> {
@@ -431,6 +477,7 @@ impl Drop for Page {
 struct Answers {
     outbox: Sender<Reply>,
     window: egui::Context,
+    trackers: Arc<Trackers>,
 }
 
 impl Answers {
@@ -443,7 +490,7 @@ impl Answers {
 
 struct Renderer {
     html: String,
-    images: bool,
+    images: ImagePolicy,
     marks: Marks,
     wake: Sender<Command>,
     answers: Answers,
@@ -461,7 +508,7 @@ struct Renderer {
 impl Renderer {
     fn new(
         html: String,
-        images: bool,
+        images: ImagePolicy,
         marks: Marks,
         wake: Sender<Command>,
         answers: Answers,
@@ -538,6 +585,8 @@ impl Renderer {
             let mut parse = |allowed: HashSet<String>| {
                 let provider = Arc::new(Provider {
                     allowed,
+                    recipient: Arc::clone(&self.images.recipient),
+                    trackers: Arc::clone(&self.answers.trackers),
                     fetched: Arc::clone(&self.fetched),
                     scanned: Arc::clone(&self.scanned),
                     wake: self.wake.clone(),
@@ -552,9 +601,12 @@ impl Renderer {
                 };
                 let mut document = HtmlDocument::from_html(&self.html, config);
                 drop_compressed_svgs(&mut document);
-                if !self.images {
-                    label_blocked_images(&mut document);
-                }
+                let left_out = leave_out_trackers(&mut document, &self.images.recipient);
+                self.answers
+                    .trackers
+                    .elements
+                    .store(left_out, Ordering::Relaxed);
+                label_blocked_images(&mut document, &self.images);
                 add_qr_links(&mut document, &provider, &mut seen);
                 let marked = mark_links(&mut document, &self.marks);
                 (document, marked)
@@ -562,8 +614,8 @@ impl Renderer {
             let (mut probe, marked) = parse(HashSet::new());
             probe.resolve(0.0);
             let cells = cellless_runs(&probe);
-            let allowed = if self.images && fetch {
-                image_sources(&probe)
+            let allowed = if fetch {
+                image_sources(&probe, &self.images)
             } else {
                 HashSet::new()
             };
@@ -773,56 +825,181 @@ fn remote(source: &str) -> bool {
             .is_some_and(|start| start.eq_ignore_ascii_case("data:"))
 }
 
-fn image_sources(document: &BaseDocument) -> HashSet<String> {
+fn image_sources(document: &BaseDocument, policy: &ImagePolicy) -> HashSet<String> {
     document
         .tree()
         .iter()
-        .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("img")))
-        .filter(|(_, node)| !tracking_pixel(node))
-        .filter_map(|(_, node)| node.data.attr(local_name!("src")))
-        .filter_map(|source| url::Url::parse(source.trim()).ok())
-        .filter(|url| matches!(url.scheme(), "https" | "http"))
+        .filter(|(_, node)| !svg_image(node))
+        .flat_map(|(_, node)| sources(node))
+        .filter_map(|source| web_url(&source))
+        .filter(|url| policy.allows(url.as_str()))
         .map(String::from)
         .collect()
 }
 
-fn tracking_pixel(node: &blitz_dom::Node) -> bool {
-    let size = |name| node.data.attr(name).and_then(pixels);
-    if let (Some(width), Some(height)) = (size(local_name!("width")), size(local_name!("height")))
-        && width * height <= TRACKING_PIXEL_AREA
-    {
-        return true;
-    }
+fn web_url(source: &str) -> Option<url::Url> {
+    url::Url::parse(source.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "https" | "http"))
+}
+
+fn svg_image(node: &blitz_dom::Node) -> bool {
     node.data
-        .attr(local_name!("style"))
-        .unwrap_or_default()
-        .split(';')
-        .filter_map(|declaration| declaration.split_once(':'))
-        .any(|(property, value)| {
-            let value = value.trim().to_ascii_lowercase();
-            match property.trim().to_ascii_lowercase().as_str() {
-                "width" | "height" | "max-width" | "max-height" => {
-                    pixels(&value).is_some_and(|length| length <= 1.0)
-                }
-                "display" => value == "none",
-                "visibility" => value == "hidden",
-                _ => false,
+        .downcast_element()
+        .is_some_and(|element| element.name.ns == ns!(svg) && &*element.name.local == "image")
+}
+
+fn source_attribute(name: &QualName) -> bool {
+    name.local == local_name!("src")
+        || name.local == local_name!("srcset")
+        || (name.local == local_name!("href") && (name.ns == ns!() || name.ns == ns!(xlink)))
+}
+
+fn sources(node: &blitz_dom::Node) -> Vec<String> {
+    let Some(element) = node.data.downcast_element() else {
+        return Vec::new();
+    };
+    let wanted = |name: &QualName| {
+        if svg_image(node) {
+            name.local == local_name!("href") && (name.ns == ns!() || name.ns == ns!(xlink))
+        } else if node.data.is_element_with_tag_name(&local_name!("img")) {
+            name.local == local_name!("src") || name.local == local_name!("srcset")
+        } else {
+            node.data.is_element_with_tag_name(&local_name!("source"))
+                && name.local == local_name!("srcset")
+        }
+    };
+    element
+        .attrs()
+        .iter()
+        .filter(|attr| wanted(&attr.name))
+        .flat_map(|attr| {
+            if attr.name.local == local_name!("srcset") {
+                candidates(&attr.value)
+            } else {
+                vec![attr.value.trim().to_string()]
             }
         })
+        .filter(|source| !source.is_empty())
+        .collect()
 }
 
-fn pixels(length: &str) -> Option<f32> {
-    let length = length.trim();
-    let number = length.strip_suffix("px").unwrap_or(length).trim();
-    number.parse().ok()
+fn candidates(srcset: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = srcset;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            return found;
+        }
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let (url, after) = rest.split_at(end);
+        found.push(url.trim_end_matches(',').to_string());
+        rest = if url.ends_with(',') {
+            after
+        } else {
+            after.find(',').map_or("", |comma| &after[comma + 1..])
+        };
+    }
 }
 
-fn label_blocked_images(document: &mut BaseDocument) {
+fn leave_out_trackers(document: &mut BaseDocument, recipient: &Recipient) -> usize {
+    let mut attached = Vec::new();
+    let mut unvisited = vec![document.root_node().id];
+    while let Some(id) = unvisited.pop() {
+        if let Some(node) = document.get_node(id) {
+            attached.push((id, node));
+            unvisited.extend(&node.children);
+        }
+    }
+    let images: Vec<Vec<NodeId>> = attached
+        .into_iter()
+        .filter_map(|(id, node)| {
+            if node.data.is_element_with_tag_name(&local_name!("picture")) {
+                Some(
+                    node.children
+                        .iter()
+                        .copied()
+                        .filter(|child| {
+                            document.get_node(*child).is_some_and(|child| {
+                                child.data.is_element_with_tag_name(&local_name!("source"))
+                                    || child.data.is_element_with_tag_name(&local_name!("img"))
+                            })
+                        })
+                        .collect(),
+                )
+            } else if node.data.is_element_with_tag_name(&local_name!("img")) {
+                let in_picture = node
+                    .parent
+                    .and_then(|parent| document.get_node(parent))
+                    .is_some_and(|parent| {
+                        parent
+                            .data
+                            .is_element_with_tag_name(&local_name!("picture"))
+                    });
+                (!in_picture).then(|| vec![id])
+            } else {
+                svg_image(node).then(|| vec![id])
+            }
+        })
+        .collect();
+    let trackers: Vec<Vec<NodeId>> = images
+        .into_iter()
+        .filter(|image| {
+            let nodes: Vec<&blitz_dom::Node> = image
+                .iter()
+                .filter_map(|id| document.get_node(*id))
+                .collect();
+            let urls: Vec<String> = nodes
+                .iter()
+                .flat_map(|node| sources(node))
+                .filter(|source| web_url(source).is_some())
+                .collect();
+            !urls.is_empty()
+                && (nodes.iter().any(|node| tracker_by_look(node))
+                    || urls.iter().any(|url| by_url(url, recipient).is_some()))
+        })
+        .collect();
+    let cleared: Vec<(NodeId, QualName)> = trackers
+        .iter()
+        .flatten()
+        .filter_map(|id| Some((*id, document.get_node(*id)?.data.attrs()?)))
+        .flat_map(|(id, attrs)| {
+            attrs
+                .iter()
+                .filter(|attr| source_attribute(&attr.name))
+                .map(move |attr| (id, attr.name.clone()))
+        })
+        .collect();
+    let mut mutator = document.mutate();
+    for (id, name) in cleared {
+        mutator.clear_attribute(id, name);
+    }
+    trackers.len()
+}
+
+fn tracker_by_look(node: &blitz_dom::Node) -> bool {
+    declared(
+        node.data.attr(local_name!("width")),
+        node.data.attr(local_name!("height")),
+        node.data.attr(local_name!("style")),
+        node.data.attr(local_name!("hidden")).is_some(),
+    )
+    .is_some()
+}
+
+fn label_blocked_images(document: &mut BaseDocument, policy: &ImagePolicy) {
     let blocked: Vec<(blitz_dom::NodeId, String)> = document
         .tree()
         .iter()
         .filter(|(_, node)| node.data.is_element_with_tag_name(&local_name!("img")))
-        .filter(|(_, node)| node.data.attr(local_name!("src")).is_some_and(remote))
+        .filter(|(_, node)| {
+            node.data
+                .attr(local_name!("src"))
+                .is_some_and(|source| remote(source) && !policy.allows(source))
+        })
         .map(|(id, node)| {
             let alt = node
                 .data
@@ -1299,6 +1476,8 @@ type Scanned = Arc<Mutex<HashMap<u64, Vec<String>>>>;
 
 struct Provider {
     allowed: HashSet<String>,
+    recipient: Arc<Recipient>,
+    trackers: Arc<Trackers>,
     fetched: Fetched,
     scanned: Scanned,
     wake: Sender<Command>,
@@ -1322,6 +1501,8 @@ impl Provider {
                 let wake = self.wake.clone();
                 let fetched = Arc::clone(&self.fetched);
                 let scanned = Arc::clone(&self.scanned);
+                let recipient = Arc::clone(&self.recipient);
+                let trackers = Arc::clone(&self.trackers);
                 std::thread::spawn(move || {
                     loop {
                         let next = queue.lock().map(|queue| queue.recv());
@@ -1330,7 +1511,18 @@ impl Provider {
                         };
                         match job {
                             Job::Fetch(url, handler) => {
-                                let bytes = Bytes::from(fetch_image(&url).unwrap_or_default());
+                                let bytes = match fetch_image(&url, &recipient) {
+                                    Ok(bytes) => bytes.unwrap_or_default(),
+                                    Err(_) => {
+                                        trackers
+                                            .stopped
+                                            .lock()
+                                            .expect("trackers lock")
+                                            .insert(url.clone());
+                                        Vec::new()
+                                    }
+                                };
+                                let bytes = Bytes::from(bytes);
                                 let links = qr_links(&bytes);
                                 scanned
                                     .lock()
@@ -1423,7 +1615,7 @@ fn data_url(url: &str) -> Vec<u8> {
 fn image_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(IMAGE_TIMEOUT))
-        .max_redirects(5)
+        .max_redirects(0)
         .tls_config(
             ureq::tls::TlsConfig::builder()
                 .unversioned_rustls_crypto_provider(Arc::new(
@@ -1435,12 +1627,40 @@ fn image_agent() -> ureq::Agent {
         .new_agent()
 }
 
-fn fetch_image(url: &str) -> Option<Vec<u8>> {
-    let mut response = image_agent()
-        .get(url)
-        .header("User-Agent", "Mozilla/5.0")
-        .call()
-        .ok()?;
+fn fetch_image(url: &str, recipient: &Recipient) -> Result<Option<Vec<u8>>, Tracker> {
+    let agent = image_agent();
+    let Some(mut url) = web_url(url) else {
+        return Ok(None);
+    };
+    for _ in 0..=REDIRECTS {
+        if let Some(tracker) = by_url(url.as_str(), recipient) {
+            return Err(tracker);
+        }
+        let Ok(response) = agent
+            .get(url.as_str())
+            .header("User-Agent", "Mozilla/5.0")
+            .call()
+        else {
+            return Ok(None);
+        };
+        if !response.status().is_redirection() {
+            return Ok(image_body(response));
+        }
+        let next = response
+            .headers()
+            .get("location")
+            .and_then(|location| location.to_str().ok())
+            .and_then(|location| url.join(location.trim()).ok())
+            .and_then(|next| web_url(next.as_str()));
+        match next {
+            Some(next) => url = next,
+            None => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+fn image_body(mut response: ureq::http::Response<ureq::Body>) -> Option<Vec<u8>> {
     let image = response
         .headers()
         .get("content-type")
@@ -1556,14 +1776,17 @@ fn drop_compressed_svgs(document: &mut BaseDocument) {
 #[cfg(test)]
 mod tests {
     use super::{
-        Answers, Command, FLUID, Marks, PROBE, Page, Renderer, Sizing, data_url, fit, followable,
-        image_agent, image_sources, remote,
+        Answers, Command, FLUID, ImagePolicy, Marks, PROBE, Page, Renderer, Sizing, data_url,
+        fetch_image, fit, followable, image_agent, image_sources, leave_out_trackers, remote,
+        sources,
     };
     use blitz_dom::{BaseDocument, DocumentConfig, LocalName, NodeId, local_name};
     use blitz_html::HtmlDocument;
     use eframe::egui;
     use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
+    use zirbe_store::{Recipient, Tracker};
 
     #[test]
     fn an_image_is_fetched_offering_post_quantum_key_exchange_first() {
@@ -1587,7 +1810,7 @@ mod tests {
     fn marked(body: &str, marks: Marks) -> Renderer {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, marks, wake, answers());
+        let mut renderer = Renderer::new(html, ImagePolicy::default(), marks, wake, answers());
         renderer.render(800, 1.0, true);
         renderer
     }
@@ -1854,7 +2077,7 @@ mod tests {
     fn drawn_with(body: &str, marks: Marks) -> (Renderer, Vec<egui::Color32>) {
         let html = format!("<html><body style=\"margin:0;font-size:20px\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, marks, wake, answers());
+        let mut renderer = Renderer::new(html, ImagePolicy::default(), marks, wake, answers());
         let pixels = renderer
             .render(800, 1.0, true)
             .tiles
@@ -2485,7 +2708,7 @@ mod tests {
     fn scanned(body: &str, marks: Marks) -> Renderer {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, loads) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, marks, wake, answers());
+        let mut renderer = Renderer::new(html, ImagePolicy::default(), marks, wake, answers());
         renderer.render(800, 1.0, true);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !matches!(loads.try_recv(), Ok(Command::Loaded)) {
@@ -2584,11 +2807,17 @@ mod tests {
             "<p><img width=222 height=222 alt=\"Scan\" src=\"http://127.0.0.1:{port}/qr.png\"></p>"
         );
         let (wake, _keep) = mpsc::channel();
-        let mut hidden = Renderer::new(html.clone(), false, Marks::default(), wake, answers());
+        let mut hidden = Renderer::new(
+            html.clone(),
+            ImagePolicy::default(),
+            Marks::default(),
+            wake,
+            answers(),
+        );
         hidden.render(400, 1.0, true);
         assert!(qr_links(hidden.document.as_ref().expect("a document")).is_empty());
         let (wake, loads) = mpsc::channel();
-        let mut renderer = Renderer::new(html, true, Marks::default(), wake, answers());
+        let mut renderer = Renderer::new(html, everything(), Marks::default(), wake, answers());
         renderer.render(400, 1.0, true);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !matches!(loads.try_recv(), Ok(Command::Loaded)) {
@@ -2642,9 +2871,15 @@ mod tests {
 
     fn rendered_height(html: String) -> u32 {
         let (wake, _) = mpsc::channel();
-        Renderer::new(html, false, Marks::default(), wake, answers())
-            .render(800, 1.0, true)
-            .height
+        Renderer::new(
+            html,
+            ImagePolicy::default(),
+            Marks::default(),
+            wake,
+            answers(),
+        )
+        .render(800, 1.0, true)
+        .height
     }
 
     #[test]
@@ -2752,11 +2987,23 @@ mod tests {
         };
         let fresh = {
             let (wake, _) = mpsc::channel();
-            Renderer::new(html.clone(), false, Marks::default(), wake, answers())
-                .render(500, 1.0, false)
+            Renderer::new(
+                html.clone(),
+                ImagePolicy::default(),
+                Marks::default(),
+                wake,
+                answers(),
+            )
+            .render(500, 1.0, false)
         };
         let (wake, _) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, Marks::default(), wake, answers());
+        let mut renderer = Renderer::new(
+            html,
+            ImagePolicy::default(),
+            Marks::default(),
+            wake,
+            answers(),
+        );
         renderer.render(634, 1.0, true);
         let redrawn = renderer.render(500, 1.0, true);
         assert_eq!(redrawn.height, fresh.height);
@@ -2778,7 +3025,7 @@ mod tests {
     fn the_render_thread_ends_when_its_page_goes() {
         let mut page = Page::new(
             "<p>Hello</p>".into(),
-            false,
+            ImagePolicy::default(),
             Marks::default(),
             egui::Context::default(),
         );
@@ -2807,7 +3054,7 @@ mod tests {
         assert!(!window.has_requested_repaint());
         let page = Page::new(
             "<p>Hello</p>".into(),
-            false,
+            ImagePolicy::default(),
             Marks::default(),
             window.clone(),
         );
@@ -2826,10 +3073,16 @@ mod tests {
     fn natural(body: &str) -> f32 {
         let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
         let (wake, _) = mpsc::channel();
-        Renderer::new(html, false, Marks::default(), wake, answers())
-            .render(800, 1.0, true)
-            .natural
-            .expect("a measured width")
+        Renderer::new(
+            html,
+            ImagePolicy::default(),
+            Marks::default(),
+            wake,
+            answers(),
+        )
+        .render(800, 1.0, true)
+        .natural
+        .expect("a measured width")
     }
 
     #[test]
@@ -2837,9 +3090,15 @@ mod tests {
         let render = |body: &str| {
             let html = format!("<html><body style=\"margin:0\">{body}</body></html>");
             let (wake, _) = mpsc::channel();
-            Renderer::new(html, false, Marks::default(), wake, answers())
-                .render(800, 1.0, false)
-                .natural
+            Renderer::new(
+                html,
+                ImagePolicy::default(),
+                Marks::default(),
+                wake,
+                answers(),
+            )
+            .render(800, 1.0, false)
+            .natural
         };
         assert_eq!(render("<p>A short note.</p>"), None);
         let wide =
@@ -2853,7 +3112,13 @@ mod tests {
                     Fluid text in a full-width block with padding.</div></body></html>";
         for room in [480.0, 634.0, 900.0] {
             let (wake, _) = mpsc::channel();
-            let mut renderer = Renderer::new(html.into(), false, Marks::default(), wake, answers());
+            let mut renderer = Renderer::new(
+                html.into(),
+                ImagePolicy::default(),
+                Marks::default(),
+                wake,
+                answers(),
+            );
             let mut natural = None;
             let mut asked = Vec::new();
             for _ in 0..4 {
@@ -2956,7 +3221,12 @@ mod tests {
                     left:1000px;top:0;width:100px;height:40px;display:block\">Far</a></div>\
                     </body></html>";
         let ctx = egui::Context::default();
-        let mut page = Page::new(html.into(), false, Marks::default(), ctx.clone());
+        let mut page = Page::new(
+            html.into(),
+            ImagePolicy::default(),
+            Marks::default(),
+            ctx.clone(),
+        );
         let origin = std::cell::Cell::new(egui::Pos2::ZERO);
         let draw = |page: &mut Page, ui: &mut egui::Ui| {
             origin.set(ui.next_widget_position());
@@ -2996,7 +3266,12 @@ mod tests {
     #[test]
     fn a_drawn_page_offers_its_area_for_a_menu() {
         let ctx = egui::Context::default();
-        let mut page = Page::new("<p>Hello</p>".into(), false, Marks::default(), ctx.clone());
+        let mut page = Page::new(
+            "<p>Hello</p>".into(),
+            ImagePolicy::default(),
+            Marks::default(),
+            ctx.clone(),
+        );
         frame(&ctx, Vec::new(), &mut |ui| {
             page.show_fitted(ui, Sizing::Bubble, 600.0);
         });
@@ -3018,7 +3293,7 @@ mod tests {
             "<p>words that wrap </p>".repeat(20)
         );
         let ctx = egui::Context::default();
-        let mut page = Page::new(html, false, Marks::default(), ctx.clone());
+        let mut page = Page::new(html, ImagePolicy::default(), Marks::default(), ctx.clone());
         let mut width = 0.0;
         let mut draw = |page: &mut Page, room: f32| {
             frame(&ctx, Vec::new(), &mut |ui| {
@@ -3040,7 +3315,12 @@ mod tests {
         let html = "<html><body style=\"margin:0\"><table width=1200 style=\"width:1200px\">\
                     <tr><td>Wide</td></tr></table></body></html>";
         let ctx = egui::Context::default();
-        let mut page = Page::new(html.into(), false, Marks::default(), ctx.clone());
+        let mut page = Page::new(
+            html.into(),
+            ImagePolicy::default(),
+            Marks::default(),
+            ctx.clone(),
+        );
         let mut widths = Vec::new();
         until(&mut || {
             frame(&ctx, Vec::new(), &mut |ui| {
@@ -3061,10 +3341,16 @@ mod tests {
                     @media (max-width:480px){.card{width:100%}}</style>\
                     <div class=\"card\">Statement</div></body></html>";
         let (wake, _) = mpsc::channel();
-        let width = Renderer::new(html.into(), false, Marks::default(), wake, answers())
-            .render(600, 1.0, true)
-            .natural
-            .expect("a measured width");
+        let width = Renderer::new(
+            html.into(),
+            ImagePolicy::default(),
+            Marks::default(),
+            wake,
+            answers(),
+        )
+        .render(600, 1.0, true)
+        .natural
+        .expect("a measured width");
         assert!(width >= 639.0, "{width}");
     }
 
@@ -3072,6 +3358,7 @@ mod tests {
         Answers {
             outbox: mpsc::channel().0,
             window: egui::Context::default(),
+            trackers: Arc::default(),
         }
     }
 
@@ -3083,11 +3370,12 @@ mod tests {
         let answers = Answers {
             outbox,
             window: egui::Context::default(),
+            trackers: Arc::default(),
         };
         std::thread::spawn(move || {
             Renderer::new(
                 "<p>Hello</p>".into(),
-                false,
+                ImagePolicy::default(),
                 Marks::default(),
                 wake,
                 answers,
@@ -3145,7 +3433,7 @@ mod tests {
         let (wake, _keep) = mpsc::channel();
         let mut renderer = Renderer::new(
             format!("<p>{images}</p>"),
-            true,
+            everything(),
             Marks::default(),
             wake,
             answers(),
@@ -3182,7 +3470,7 @@ mod tests {
         let html =
             format!("<p><img width=100 height=100 src=\"http://127.0.0.1:{port}/a.gif\"></p>");
         let (wake, _keep) = mpsc::channel();
-        let mut renderer = Renderer::new(html, true, Marks::default(), wake, answers());
+        let mut renderer = Renderer::new(html, everything(), Marks::default(), wake, answers());
         renderer.render(400, 1.0, true);
         let deadline = Instant::now() + Duration::from_secs(10);
         while served.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
@@ -3201,8 +3489,12 @@ mod tests {
             <style>@import \"t.css\";</style></head><body>\
             <img src=\"image001.png\"><img src=\"//tracker.example/p.gif\">\
             <img src=\" \"><p>Text</p></body></html>";
-        for images in [false, true] {
+        for all in [false, true] {
             let (wake, _) = mpsc::channel();
+            let images = ImagePolicy {
+                all,
+                ..Default::default()
+            };
             let mut renderer =
                 Renderer::new(html.into(), images, Marks::default(), wake, answers());
             assert!(renderer.render(800, 1.0, true).height > 0);
@@ -3210,6 +3502,20 @@ mod tests {
     }
 
     fn provided(url: &str) -> Vec<u8> {
+        let (wake, _keep) = mpsc::channel();
+        let provider = super::Provider {
+            allowed: [url.to_string()].into(),
+            recipient: Arc::default(),
+            trackers: Arc::default(),
+            fetched: Default::default(),
+            scanned: Default::default(),
+            wake,
+            jobs: std::sync::OnceLock::new(),
+        };
+        provide(&provider, url)
+    }
+
+    fn provide(provider: &super::Provider, url: &str) -> Vec<u8> {
         use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
         struct Handler(mpsc::Sender<Vec<u8>>);
         impl NetHandler for Handler {
@@ -3217,14 +3523,6 @@ mod tests {
                 let _ = self.0.send(bytes.to_vec());
             }
         }
-        let (wake, _keep) = mpsc::channel();
-        let provider = super::Provider {
-            allowed: [url.to_string()].into(),
-            fetched: Default::default(),
-            scanned: Default::default(),
-            wake,
-            jobs: std::sync::OnceLock::new(),
-        };
         let (sender, answer) = mpsc::channel();
         provider.fetch(
             0,
@@ -3236,7 +3534,7 @@ mod tests {
             .expect("an answer")
     }
 
-    fn sources(html: &str) -> Vec<String> {
+    fn quoted_sources(html: &str) -> Vec<String> {
         html.split("src=\"")
             .skip(1)
             .map(|rest| rest[..rest.find('"').expect("a closing quote")].to_string())
@@ -3250,15 +3548,15 @@ mod tests {
         let svg = zirbe_store::attachment_page("bomb.svg", GZIP);
         let svgz = zirbe_store::attachment_page("bomb.svgz", GZIP);
         let plain = zirbe_store::attachment_page("logo.svg", b"<svg></svg>");
-        assert_eq!(provided(&sources(&svg)[0]), Vec::<u8>::new());
-        assert_eq!(provided(&sources(&svgz)[0]), Vec::<u8>::new());
-        assert_eq!(provided(&sources(&plain)[0]), b"<svg></svg>");
+        assert_eq!(provided(&quoted_sources(&svg)[0]), Vec::<u8>::new());
+        assert_eq!(provided(&quoted_sources(&svgz)[0]), Vec::<u8>::new());
+        assert_eq!(provided(&quoted_sources(&plain)[0]), b"<svg></svg>");
         let encoded = base64::Engine::encode(&super::STANDARD, GZIP);
         let archive = format!(
             "From: <Saved by Blink>\r\nContent-Type: multipart/related; boundary=x\r\n\r\n--x\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:bomb@host\">\r\n--x\r\nContent-Type: image/svg+xml\r\nContent-ID: <bomb@host>\r\nContent-Transfer-Encoding: base64\r\n\r\n{encoded}\r\n--x--\r\n"
         );
         let page = zirbe_store::attachment_page("page.mht", archive.as_bytes());
-        let embedded = &sources(&page)[0];
+        let embedded = &quoted_sources(&page)[0];
         assert!(embedded.starts_with("data:image/"), "{embedded}");
         assert_eq!(provided(embedded), Vec::<u8>::new());
     }
@@ -3269,7 +3567,13 @@ mod tests {
 
     fn prepared(html: &str) -> Vec<String> {
         let (wake, _keep) = mpsc::channel();
-        let mut renderer = Renderer::new(html.into(), false, Marks::default(), wake, answers());
+        let mut renderer = Renderer::new(
+            html.into(),
+            ImagePolicy::default(),
+            Marks::default(),
+            wake,
+            answers(),
+        );
         let document = renderer.document(800, 1.0, false);
         document
             .tree()
@@ -3400,7 +3704,13 @@ mod tests {
             "<p>{SVG_OPEN}<foreignObject><a href=\"https://evil.example/a\"><img src=\"{png}\" width=\"10\" height=\"10\"></a></foreignObject><image href=\"data:image/svg+xml;base64,{gzip}\"/></svg></p>"
         );
         let (wake, _keep) = mpsc::channel();
-        let mut renderer = Renderer::new(html, false, Marks::default(), wake, answers());
+        let mut renderer = Renderer::new(
+            html,
+            ImagePolicy::default(),
+            Marks::default(),
+            wake,
+            answers(),
+        );
         let document = renderer.document(800, 1.0, false);
         let marks = document
             .tree()
@@ -3591,12 +3901,240 @@ mod tests {
             <img src=\"https://x.test/beacon.gif\" style=\"width: 1px; height: 1px\">\
             <img src=\"https://x.test/hidden.gif\" style=\"display:none\">\
             <img src=\"https://x.test/pixel.gif\" width=\"5\" height=\"5\">";
-        let document = HtmlDocument::from_html(html, DocumentConfig::default());
-        let mut allowed: Vec<String> = image_sources(&document).into_iter().collect();
+        let mut document = HtmlDocument::from_html(html, DocumentConfig::default());
+        assert_eq!(leave_out_trackers(&mut document, &Recipient::default()), 3);
+        let mut allowed: Vec<String> = image_sources(&document, &everything())
+            .into_iter()
+            .collect();
         allowed.sort();
         assert_eq!(
             allowed,
-            ["https://x.test/logo.png", "https://x.test/photo.jpg"]
+            [
+                "https://x.test/logo.png",
+                "https://x.test/photo.jpg",
+                "https://x.test/pixel.gif"
+            ]
         );
+    }
+
+    fn everything() -> ImagePolicy {
+        ImagePolicy {
+            all: true,
+            ..Default::default()
+        }
+    }
+
+    fn attribute_values(document: &BaseDocument) -> Vec<String> {
+        let mut values = Vec::new();
+        let mut unvisited = vec![document.root_node().id];
+        while let Some(id) = unvisited.pop() {
+            let node = document.get_node(id).expect("a node");
+            if let Some(element) = node.data.downcast_element() {
+                values.extend(element.attrs().iter().map(|attr| attr.value.to_string()));
+            }
+            unvisited.extend(node.children.iter().rev());
+        }
+        values
+    }
+
+    #[test]
+    fn a_tracker_counts_once_and_loses_every_source() {
+        let html = "<img src=\"https://x.test/a.gif\" width=1 height=1>\
+            <img srcset=\"https://t.example/x?e=david%40anderix.com 1x, https://x.test/big.png 2x\">\
+            <picture><source srcset=\"https://acme.us1.list-manage.com/open.php?u=1 1x\">\
+            <img src=\"https://x.test/ok.png\"></picture>\
+            <svg><image href=\"https://x.test/hidden.png\" style=\"display:none\"/>\
+            <image xlink:href=\"https://x.test/also.png\" width=1 /></svg>\
+            <img src=\"https://x.test/photo.png\" width=5 height=5>\
+            <svg><image href=\"https://x.test/drawn.png\"/></svg>\
+            <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" width=1 height=1>";
+        let mut document = HtmlDocument::from_html(html, DocumentConfig::default());
+        let recipient = Recipient::new(["david@anderix.com"]);
+        assert_eq!(leave_out_trackers(&mut document, &recipient), 5);
+        let left: Vec<String> = attribute_values(&document)
+            .into_iter()
+            .filter(|value| value.contains("://"))
+            .collect();
+        assert_eq!(
+            left,
+            ["https://x.test/photo.png", "https://x.test/drawn.png"]
+        );
+        let allowed: Vec<String> = image_sources(&document, &everything())
+            .into_iter()
+            .collect();
+        assert_eq!(allowed, ["https://x.test/photo.png"]);
+    }
+
+    #[test]
+    fn sources_are_every_url_an_image_can_load() {
+        let html = "<img src=\"a.png\" srcset=\"https://x.test/1.png 1x,https://x.test/2,0.png 2x , c.png\">\
+            <picture><source srcset=\"https://x.test/s.webp\"></picture>\
+            <svg><image href=\"https://x.test/h.png\" xlink:href=\"https://x.test/x.png\"/></svg>";
+        let document = HtmlDocument::from_html(html, DocumentConfig::default());
+        let found: Vec<Vec<String>> = document
+            .tree()
+            .iter()
+            .map(|(_, node)| sources(node))
+            .filter(|found| !found.is_empty())
+            .collect();
+        assert_eq!(
+            found,
+            [
+                vec![
+                    "a.png",
+                    "https://x.test/1.png",
+                    "https://x.test/2,0.png",
+                    "c.png"
+                ],
+                vec!["https://x.test/s.webp"],
+                vec!["https://x.test/h.png", "https://x.test/x.png"],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_counts_the_trackers_it_leaves_out() {
+        let html = "<p><img src=\"https://x.test/a.gif\" width=1 height=1>\
+            <img src=\"https://x.test/b.gif\" hidden></p>";
+        let page = Page::new(
+            html.into(),
+            everything(),
+            Marks::default(),
+            egui::Context::default(),
+        );
+        assert_eq!(page.trackers(), 0);
+        let _ = page.commands.send(Command::Render {
+            width: 400,
+            scale: 1.0,
+            measure: true,
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while page.trackers() < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(page.trackers(), 2);
+    }
+
+    #[test]
+    fn an_image_site_loads_while_other_images_stay_blocked() {
+        let policy = ImagePolicy {
+            all: false,
+            sites: vec!["example.com".into()],
+            ..Default::default()
+        };
+        let html = "<p><img alt=\"Logo\" src=\"https://img.example.com/a.png\">\
+            <img alt=\"Banner\" src=\"https://other.net/b.png\">\
+            <img alt=\"Lookalike\" src=\"https://badexample.com/c.png\"></p>";
+        let document = HtmlDocument::from_html(html, DocumentConfig::default());
+        let allowed: Vec<String> = image_sources(&document, &policy).into_iter().collect();
+        assert_eq!(allowed, ["https://img.example.com/a.png"]);
+        let (wake, _) = mpsc::channel();
+        let mut renderer = Renderer::new(html.into(), policy, Marks::default(), wake, answers());
+        renderer.render(400, 1.0, true);
+        let document = renderer.document.as_ref().expect("a document");
+        let text = page_text(document);
+        assert!(
+            text.contains("Banner") && text.contains("Lookalike"),
+            "{text}"
+        );
+        assert!(!text.contains("Logo"), "{text}");
+        assert_eq!(
+            attribute_values(document)
+                .into_iter()
+                .filter(|value| value.contains("://"))
+                .collect::<Vec<_>>(),
+            ["https://img.example.com/a.png"]
+        );
+    }
+
+    fn redirecting(location: &'static str) -> (u16, Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0; 2048];
+                let read = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..read]).to_string();
+                let path = request.split(' ').nth(1).unwrap_or_default().to_string();
+                log.lock().expect("log lock").push(path.clone());
+                let response = match path.strip_prefix("/hop/").map(str::parse::<u32>) {
+                    _ if path == "/a.png" => format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    ),
+                    Some(Ok(hop)) => format!(
+                        "HTTP/1.1 302 Found\r\nLocation: /hop/{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        hop + 1
+                    ),
+                    _ => "HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: 6\r\nConnection: close\r\n\r\nGIF89a".to_string(),
+                };
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, asked)
+    }
+
+    #[test]
+    fn a_redirect_to_a_url_naming_the_recipient_is_not_followed() {
+        let recipient = Recipient::new(["david@anderix.com"]);
+        let (port, asked) = redirecting("/p.gif?e=david%40anderix.com");
+        assert_eq!(
+            fetch_image(&format!("http://127.0.0.1:{port}/a.png"), &recipient),
+            Err(Tracker::Recipient)
+        );
+        assert_eq!(*asked.lock().expect("log lock"), ["/a.png"]);
+    }
+
+    #[test]
+    fn a_redirect_from_an_allowed_site_to_a_tracker_host_is_counted() {
+        let (port, asked) = redirecting("https://acme.us1.list-manage.com/open.php?u=1");
+        let (wake, _keep) = mpsc::channel();
+        let trackers = Arc::new(super::Trackers::default());
+        let url = format!("http://127.0.0.1:{port}/a.png");
+        let provider = super::Provider {
+            allowed: [url.clone()].into(),
+            recipient: Arc::default(),
+            trackers: Arc::clone(&trackers),
+            fetched: Default::default(),
+            scanned: Default::default(),
+            wake,
+            jobs: std::sync::OnceLock::new(),
+        };
+        assert_eq!(provide(&provider, &url), Vec::<u8>::new());
+        assert_eq!(provide(&provider, &url), Vec::<u8>::new());
+        assert_eq!(trackers.count(), 1);
+        assert_eq!(*asked.lock().expect("log lock"), ["/a.png"]);
+    }
+
+    #[test]
+    fn a_redirect_is_followed_relative_to_its_url_up_to_five_hops() {
+        let (port, asked) = redirecting("/hop/1");
+        let recipient = Recipient::default();
+        assert_eq!(
+            fetch_image(&format!("http://127.0.0.1:{port}/hop/1"), &recipient),
+            Ok(None)
+        );
+        assert_eq!(asked.lock().expect("log lock").len(), 6);
+        let (port, _) = redirecting("/b.gif");
+        assert_eq!(
+            fetch_image(&format!("http://127.0.0.1:{port}/a.png"), &recipient),
+            Ok(Some(b"GIF89a".to_vec()))
+        );
+    }
+
+    #[test]
+    fn a_redirect_to_another_scheme_stops_the_fetch() {
+        let (port, asked) = redirecting("file:///etc/passwd");
+        assert_eq!(
+            fetch_image(
+                &format!("http://127.0.0.1:{port}/a.png"),
+                &Recipient::default()
+            ),
+            Ok(None)
+        );
+        assert_eq!(*asked.lock().expect("log lock"), ["/a.png"]);
     }
 }

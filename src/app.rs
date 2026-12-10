@@ -6055,7 +6055,7 @@ mod tests {
                 html: "<p>Hello</p>".into(),
                 page: Box::new(Page::new(
                     "<p>Hello</p>".into(),
-                    false,
+                    crate::page::ImagePolicy::default(),
                     Marks::default(),
                     ctx.clone(),
                 )),

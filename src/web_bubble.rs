@@ -7,7 +7,7 @@ use zirbe_store::{Conversation, Message, Reply};
 
 use crate::app::arrived;
 use crate::bubbles::{self, Choice};
-use crate::page::{FLUID, Link, Marks, Page, Sizing};
+use crate::page::{FLUID, ImagePolicy, Link, Marks, Page, Sizing};
 use crate::palette::Palette;
 use crate::settings::Settings;
 
@@ -26,7 +26,15 @@ impl Shown {
         {
             *self = match result {
                 Ok(html) => Shown::Ready {
-                    page: Box::new(Page::new(html.clone(), images, marks.clone(), ctx.clone())),
+                    page: Box::new(Page::new(
+                        html.clone(),
+                        ImagePolicy {
+                            all: images,
+                            ..Default::default()
+                        },
+                        marks.clone(),
+                        ctx.clone(),
+                    )),
                     html,
                 },
                 Err(error) => Shown::Failed(error),
@@ -36,7 +44,15 @@ impl Shown {
 
     pub fn redraw(&mut self, images: bool, marks: &Marks, ctx: &egui::Context) {
         if let Shown::Ready { html, page } = self {
-            **page = Page::new(html.clone(), images, marks.clone(), ctx.clone());
+            **page = Page::new(
+                html.clone(),
+                ImagePolicy {
+                    all: images,
+                    ..Default::default()
+                },
+                marks.clone(),
+                ctx.clone(),
+            );
         }
     }
 
@@ -315,7 +331,7 @@ pub fn draw_maximized(
 #[cfg(test)]
 mod tests {
     use super::{Look, Shown, WebBubble, draw, sender_to_trust};
-    use crate::page::{Marks, Page};
+    use crate::page::{ImagePolicy, Marks, Page};
     use crate::palette::LIGHT;
     use crate::settings::Settings;
     use eframe::egui;
@@ -335,7 +351,7 @@ mod tests {
             shown: Shown::Ready {
                 page: Box::new(Page::new(
                     html.clone(),
-                    false,
+                    ImagePolicy::default(),
                     Marks::default(),
                     ctx.clone(),
                 )),
@@ -396,7 +412,7 @@ mod tests {
             shown: Shown::Ready {
                 page: Box::new(Page::new(
                     html.clone(),
-                    false,
+                    ImagePolicy::default(),
                     Marks::default(),
                     ctx.clone(),
                 )),

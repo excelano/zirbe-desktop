@@ -163,10 +163,7 @@ impl Settings {
 
     #[cfg_attr(not(test), expect(dead_code))]
     pub fn image_site(&self, host: &str) -> bool {
-        self.image_sites
-            .iter()
-            .filter(|entry| too_broad_site(entry).is_none())
-            .any(|entry| site_matches(entry, host))
+        site_listed(&self.image_sites, host)
     }
 
     pub fn add_image_site(&mut self, entry: &str) -> Result<(), Broad> {
@@ -404,6 +401,13 @@ pub fn matches(entries: &[String], sender: &str) -> bool {
             domain == entry || domain.ends_with(&format!(".{entry}"))
         }
     })
+}
+
+pub fn site_listed(entries: &[String], host: &str) -> bool {
+    entries
+        .iter()
+        .filter(|entry| too_broad_site(entry).is_none())
+        .any(|entry| site_matches(entry, host))
 }
 
 fn narrow<'a>(entries: impl IntoIterator<Item = &'a String>) -> Vec<String> {
