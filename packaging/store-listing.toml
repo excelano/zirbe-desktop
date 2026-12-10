@@ -22,7 +22,7 @@ Once signed in, the window lists conversations, each one an email thread shown a
 
 Blocked executables (optional test): the CreateProcessW and cmd.exe references are the Rust standard library's process support. Zirbe uses it to run ffmpeg, only when the user has installed ffmpeg themselves, to encode a recorded voice message as M4A and to read the first frame of a received video. Nothing is downloaded or installed by the app. Zirbe never runs csi or reg; "csI" and "REG" match byte sequences inside the executable, not names it starts.
 
-The microphone is opened only while a voice message is recording. The only network connections are to the mail servers the user signs in to, and to an HTML message's image hosts after the user chooses Show Images for it. Privacy statement: https://excelano.com/legal/#zirbe-desktop. Source: https://github.com/excelano/zirbe-desktop.
+The microphone is opened only while a voice message is recording. The only network connections are to the mail servers the user signs in to, and to an HTML message's image hosts when the Images setting, an image site or Show Images allows its pictures; trackers are never loaded. Privacy statement: https://excelano.com/legal/#zirbe-desktop. Source: https://github.com/excelano/zirbe-desktop.
 """
 
 [locales."en-us"]
@@ -38,7 +38,7 @@ Reply in a bubble, react to a message with a standard email reaction that anothe
 
 A meeting invitation shows up as a meeting: a card with the time, the place and the organizer, a Join button for Teams, Meet, Zoom and Webex links, and Add to Calendar. Mailing lists read as one conversation named for the list, and Unsubscribe sends the list's own unsubscribe request after asking. Block a sender to move their mail to Junk now and at every check after. New mail shows within seconds, posts a Windows notification while Zirbe is in the background, and the taskbar button carries the unread count.
 
-Newsletters and receipts are drawn the way the sender laid them out, by Zirbe itself, which runs no script and loads nothing from the network. Pictures linked from the message stay blocked until you choose Show Images, so opening a message does not tell the sender you read it. A link opens only after a dialog shows the site it really goes to and warns when the text and the address disagree.
+Newsletters and receipts are drawn the way the sender laid them out, by Zirbe itself, which runs no script and loads nothing from the network by itself. Pictures linked from the message load only from senders you know, from sites you allow, or when you choose Show Images, and a tracker never loads, so opening a message does not tell the sender you read it. A link opens only after a dialog shows the site it really goes to and warns when the text and the address disagree.
 
 Zirbe connects to your own IMAP and SMTP servers over an encrypted connection and to nothing else of its own. There is no Zirbe server, no account to create with us, no analytics and no telemetry. Your mail is cached on this computer so the inbox opens at once, and your password is kept in Windows Credential Manager. Sign in to any provider that supports IMAP and SMTP with a password or an app password; the servers of the large providers fill in from the address. Add as many accounts as you like, each with a label and a color.
 

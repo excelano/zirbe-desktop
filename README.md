@@ -161,30 +161,31 @@ on Windows) under `service=zirbe`.
 The newest message of a conversation, when it is a designed email such as a
 newsletter or a receipt rather than a note written in a mail program, is
 downloaded again from your server and drawn in its bubble as the sender laid it
-out; older messages are shown as text and carry Web View and Show Images at the
+out; older messages are shown as text and have Web View and Show Images at the
 top of their bubbles, which draw that message's HTML in its bubble instead (or
 in the reading pane, when Settings opens HTML email in Web View). Chat View
-turns a drawn message back into text. Either way the HTML is drawn by Zirbe itself with nothing loaded from the
-network until the Images setting or Show Images allows it; pictures the sender
-embedded in the message always show. Show Images
-loads the sender's linked pictures too (Hide Images stops them), which can tell the sender you opened
-the message and roughly where you are. Settings can show HTML email as text
-instead or open it in Web View, and sets when pictures load without being
-asked: Never, From Known Senders (the default) or Always. Always Show Images,
-beside Show Images, loads pictures for one sender or for anyone at their
-domain, and a site's pictures can be allowed for every message; People and
-Sites lists those choices to take back. Images that only report that you opened
-the message, such as a 1-pixel image or one that contains your address, are never
-loaded, and the message says how many trackers were left out. A link in Web View
-opens in your browser after a dialog shows the site it really goes to, warns
-when the link's text names a different site or the address is numeric or
-written in look-alike letters, and offers the address without its tracking
-parameters. Apart from those images, the only connections are to your own IMAP and
-SMTP servers. The microphone is open only while a voice message is recording,
-and transcription, on Linux, runs on this computer, so a recording and its transcript go
-nowhere but into the message. [SECURITY.md](SECURITY.md#what-zirbe-can-access) says what else
-Zirbe reads, and [What Zirbe stores](SECURITY.md#what-zirbe-stores) where it
-keeps your mail, settings and password.
+turns a drawn message back into text. Either way the HTML is drawn by Zirbe
+itself with nothing loaded from the network until the Images setting or Show
+Images allows it; pictures the sender embedded in the message always show. Show
+Images loads the sender's linked pictures too (Hide Images stops them), which
+can tell the sender you opened the message and roughly where you are. Settings
+can show HTML email as text instead or open it in Web View, and sets when
+pictures load without being asked: Never, From Known Senders (the default) or
+Always. Always Show Images, beside Show Images, loads pictures for one sender or
+for anyone at their domain, and a site's pictures can be allowed for every
+message; People and Sites lists those choices to take back. Images that only
+report that you opened the message, such as a 1-pixel image or one that contains
+your address, are never loaded, and the message says how many trackers were left
+out. A link in Web View opens in your browser after a dialog shows the site it
+really goes to, warns when the link's text names a different site or the address
+is numeric or written in look-alike letters, and offers the address without its
+tracking parameters. Apart from those images, the only connections are to your
+own IMAP and SMTP servers. The microphone is open only while a voice message is
+recording, and transcription, on Linux, runs on this computer, so a recording
+and its transcript go nowhere but into the message.
+[SECURITY.md](SECURITY.md#what-zirbe-can-access) says what else Zirbe reads, and
+[What Zirbe stores](SECURITY.md#what-zirbe-stores) where it keeps your mail,
+settings and password.
 
 ## License
 
