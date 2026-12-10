@@ -303,7 +303,7 @@ pub fn image_offers(
         .filter(|message| message.warnings.is_empty())
         .and_then(|message| message.from.as_ref())
         .map(|from| from.address.to_lowercase())
-        .filter(|sender| !settings.image_sender(sender))
+        .filter(|sender| !settings.image_sender(sender) && !images.recipient.is(sender))
     {
         let domain = sender
             .rsplit_once('@')
@@ -599,6 +599,38 @@ mod tests {
             Pressed::Hide
         );
         assert_eq!(Pressed::toggled(&policy(true, &[]), &page), Pressed::Hide);
+    }
+
+    #[test]
+    fn a_message_from_your_own_address_offers_neither_it_nor_its_domain() {
+        let images = ImagePolicy {
+            recipient: std::sync::Arc::new(zirbe_store::Recipient::new([
+                "david@anderix.com",
+                "me@alias.example",
+            ])),
+            ..ImagePolicy::default()
+        };
+        for own in ["David@Anderix.com", "me@alias.example"] {
+            assert_eq!(
+                image_offers(
+                    &Settings::default(),
+                    &images,
+                    Some(&from(own)),
+                    &hosts(&["img.shop.example"])
+                ),
+                vec![Allow::Site("shop.example".into())]
+            );
+        }
+        assert_eq!(
+            image_offers(
+                &Settings::default(),
+                &images,
+                Some(&from("friend@anderix.com")),
+                &[]
+            )
+            .len(),
+            2
+        );
     }
 
     #[test]

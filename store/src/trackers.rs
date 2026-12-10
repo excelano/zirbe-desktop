@@ -29,6 +29,7 @@ pub enum Tracker {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recipient {
+    addresses: Vec<String>,
     lowercase: Vec<String>,
     as_written: Vec<String>,
 }
@@ -51,6 +52,7 @@ impl Recipient {
                     .push(standard.replace('+', "-").replace('/', "_"));
                 recipient.as_written.push(standard);
             }
+            recipient.addresses.push(address.clone());
             recipient.lowercase.push(address);
         }
         recipient.lowercase.sort();
@@ -58,6 +60,11 @@ impl Recipient {
         recipient.as_written.sort();
         recipient.as_written.dedup();
         recipient
+    }
+
+    pub fn is(&self, address: &str) -> bool {
+        let address = address.trim().to_ascii_lowercase();
+        self.addresses.contains(&address)
     }
 
     pub fn named_in(&self, url: &str) -> bool {

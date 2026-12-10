@@ -227,7 +227,8 @@ shared host under it.
 
 Show Images loads one message's pictures, and Hide Images stops loading them,
 image sites included. A message with a sender warning offers neither a sender nor
-a domain to add to Image senders or Image sites.
+a domain to add to Image senders or Image sites, and a message from one of the
+account's own addresses or aliases offers neither to add to Image senders.
 
 Trackers are left out under every setting, in Show Images, an image site, a known
 sender, a message drawn in its bubble, Web View, an attached web page and the
