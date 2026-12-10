@@ -4,9 +4,9 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.28.2"
+version = "0.29.0"
 
 [locales."en-us"]
 whats-new = """
-A long designed email now draws all the way down in Web View, where the lower part of a tall page could stay blank.
+Pictures in email load by who sent them. Settings has Never, From Known Senders and Always; senders and sites you pick with Always Show Images keep loading under any setting, and People and Sites lists them. Images Zirbe recognizes as trackers, such as a 1-pixel image or one that contains your address, are left out under every setting, and the image bar says how many. An approved site can no longer be a whole domain where anyone can publish, such as google.com; the specific host is offered instead.
 """
