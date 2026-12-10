@@ -240,8 +240,9 @@ dimension, by its attributes or by an inline `width`, `height`, `max-width` or
 addresses or aliases, written plain, percent-encoded, in base64, or as an MD5 or
 SHA-256 hash in hex. Every hop of a redirect is judged the same way, up to five
 hops. When a picture loads only because of an image site, every hop must stay on
-an image site, and on iPhone and iPad on the same host. A picture embedded in
-the message is not a tracker and is not counted.
+an image site, and on iPhone and iPad a redirect is followed only to a host that
+one of the message's loaded pictures names. A picture embedded in the message
+is not a tracker and is not counted.
 
 The message shows how many trackers were left out. A tracker of normal size on
 the sender's own domain with no address in it is not caught.
