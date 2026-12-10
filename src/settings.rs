@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use zirbe_store::{
-    Alert, Broad, Kind, registrable, site_matches, too_broad_sender, too_broad_site,
+    Alert, Broad, Kind, approvable_site, site_matches, too_broad_sender, too_broad_site,
 };
 
 use crate::paths;
@@ -173,20 +173,13 @@ impl Settings {
         let Some(host) = site_host(entry) else {
             return Ok(());
         };
-        if let Some(broad) = too_broad_site(&host) {
-            return Err(broad);
-        }
-        let site = registrable(&host).unwrap_or(host);
-        if let Some(broad) = too_broad_site(&site) {
-            return Err(broad);
-        }
-        add(&mut self.image_sites, &site);
+        add(&mut self.image_sites, &approvable_site(&host)?);
         Ok(())
     }
 
     pub(crate) fn has_image_site(&self, entry: &str) -> bool {
         site_host(entry)
-            .map(|host| registrable(&host).unwrap_or(host))
+            .and_then(|host| approvable_site(&host).ok())
             .is_some_and(|site| self.image_sites.contains(&site))
     }
 
@@ -287,9 +280,7 @@ impl Settings {
 
     pub fn approve(&mut self, site: &str) -> Result<(), Broad> {
         if let Some(host) = site_host(site) {
-            if let Some(broad) = too_broad_site(&host) {
-                return Err(broad);
-            }
+            approvable_site(&host)?;
             if !self.approved_sites.contains(&host) {
                 self.approved_sites.push(host);
                 self.approved_sites.sort();
@@ -640,6 +631,13 @@ mod tests {
             Err(Broad::SharedPart)
         );
         assert!(settings.image_sites.is_empty());
+        assert_eq!(
+            settings.add_image_site("https://www.google.com/logo.png"),
+            Ok(())
+        );
+        assert_eq!(settings.image_sites, ["www.google.com"]);
+        assert!(settings.image_site("www.google.com"));
+        assert!(!settings.image_site("docs.google.com"));
         let stored: Settings =
             serde_json::from_str(r#"{"image_sites":["amazonaws.com","example.com"]}"#).unwrap();
         assert!(!stored.image_site("bucket.s3.amazonaws.com"));

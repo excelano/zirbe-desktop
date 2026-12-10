@@ -1,7 +1,7 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use crate::host::is_public_suffix;
+use crate::host::{is_public_suffix, registrable};
 use crate::links::is_click_tracker;
 
 pub const FREE_MAIL: &[&str] = &[
@@ -132,6 +132,19 @@ pub fn too_broad_site(host: &str) -> Option<Broad> {
     }
 }
 
+pub fn approvable_site(host: &str) -> Result<String, Broad> {
+    if let Some(broad) = too_broad_site(host) {
+        return Err(broad);
+    }
+    let host = host.trim_end_matches('.').to_lowercase();
+    let site = registrable(&host).unwrap_or_else(|| host.clone());
+    match too_broad_site(&site) {
+        None => Ok(site),
+        Some(Broad::SharedPart) => Ok(host),
+        Some(broad) => Err(broad),
+    }
+}
+
 pub fn is_shared_host(host: &str) -> bool {
     listed(SHARED_HOSTS, host)
 }
@@ -169,6 +182,29 @@ mod tests {
         assert_eq!(too_broad_site("example.com"), None);
         assert_eq!(too_broad_site("www.google.com"), None);
         assert_eq!(too_broad_site("notamazonaws.com"), None);
+    }
+
+    #[test]
+    fn an_approvable_site_is_the_domain_or_the_host_when_part_of_the_domain_is_shared() {
+        assert_eq!(
+            approvable_site("mail.example.com"),
+            Ok("example.com".into())
+        );
+        assert_eq!(
+            approvable_site("www.google.com"),
+            Ok("www.google.com".into())
+        );
+        assert_eq!(
+            approvable_site("Maps.Google.com."),
+            Ok("maps.google.com".into())
+        );
+        assert_eq!(approvable_site("google.com"), Err(Broad::SharedPart));
+        assert_eq!(approvable_site("sites.google.com"), Err(Broad::SharedHost));
+        assert_eq!(
+            approvable_site("bucket.s3.amazonaws.com"),
+            Err(Broad::SharedHost)
+        );
+        assert_eq!(approvable_site("co.uk"), Err(Broad::PublicSuffix));
     }
 
     #[test]

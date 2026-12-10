@@ -29,11 +29,11 @@ use zirbe_store::parity::{
 };
 use zirbe_store::{
     Account, BRANDS, Broad, CLICK_TRACKERS, Group, Judge, Link, LinkWarning, Message, Reason,
-    Recipient, SHARED_HOSTS, Sites, Targets, Tracker, Warning, address_domain, brand_named,
-    by_bytes, by_name, by_url, declared, destination, disk_name, hidden_type, is_click_tracker,
-    is_shared_host, judge, misleading, name_warnings, names_site, real_extension, registrable,
-    shown_address, shown_host, shown_name, site_matches, subject_of, thread, too_broad_sender,
-    too_broad_site, tracker_hosts, visible, warnings,
+    Recipient, SHARED_HOSTS, Sites, Targets, Tracker, Warning, address_domain, approvable_site,
+    brand_named, by_bytes, by_name, by_url, declared, destination, disk_name, hidden_type,
+    is_click_tracker, is_shared_host, judge, misleading, name_warnings, names_site, real_extension,
+    registrable, shown_address, shown_host, shown_name, site_matches, subject_of, thread,
+    too_broad_sender, too_broad_site, tracker_hosts, visible, warnings,
 };
 
 const ME: &str = "me@example.org";
@@ -1010,6 +1010,8 @@ fn host_list() -> Vec<String> {
         "notamazonaws.com",
         "google.com",
         "www.google.com",
+        "maps.google.com",
+        "mail.example.com",
         "live.com",
         "dropboxusercontent.com",
         "example..com",
@@ -1282,6 +1284,8 @@ fn hosts() -> Value {
                 "invisible": invisible(&host),
                 "too_broad_sender": broad(too_broad_sender(&host)),
                 "too_broad_site": broad(too_broad_site(&host)),
+                "approvable_site": approvable_site(&host).ok(),
+                "approvable_site_refused": broad(approvable_site(&host).err()),
                 "is_shared_host": is_shared_host(&host),
                 "is_click_tracker": is_click_tracker(&host),
             })

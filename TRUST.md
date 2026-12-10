@@ -305,9 +305,14 @@ them, and a picture of more than 40 million pixels is not read.
 
 Approving a link's site approves the registrable domain of its host, which on a
 platform that gives customers their own subdomains, such as `github.io`, is that
-customer's subdomain. It is not offered for a numeric address, a host where
-anyone can publish, a click-tracking service, a domain the rules refuse as too
-broad, a link with any warning, or a link in a message with a sender warning.
+customer's subdomain. When that domain has a host where anyone can publish under
+it, the host itself is approved instead, so a link to `www.google.com` approves
+`www.google.com` and not `google.com`. The `approvable_site` function in
+`store/src/broad.rs` makes this choice for the link panel and for image sites,
+and decides what Approved sites refuses. Approving is not offered for a numeric
+address, a host where anyone can publish, a click-tracking service, a domain the
+rules refuse as too broad, a link with any warning, or a link in a message with
+a sender warning.
 
 Clicking a link in a message drawn as HTML, or a QR code's chip, opens it at
 once when its site is approved and it has no link warning, even when its sender

@@ -4,7 +4,7 @@
 use url::{Host, Url};
 
 use crate::brands::Brand;
-use crate::broad::{is_shared_host, listed, site_matches, too_broad_sender, too_broad_site};
+use crate::broad::{approvable_site, is_shared_host, listed, site_matches, too_broad_sender};
 use crate::host::{registrable, shown_host};
 use crate::warnings::{Folded, Targets, brand_names, visible};
 
@@ -199,11 +199,9 @@ pub fn judge(
     if unfollowed {
         warnings.push(LinkWarning::Unfollowed);
     }
-    let approve = (!numeric
-        && warnings.is_empty()
-        && too_broad_site(&host).is_none()
-        && too_broad_site(&site).is_none())
-    .then_some(site);
+    let approve = (!numeric && warnings.is_empty())
+        .then(|| approvable_site(&host).ok())
+        .flatten();
     let address = to.to_string();
     let cleaned = Some(String::from(untracked(&to))).filter(|cleaned| *cleaned != address);
     Some(Link {
@@ -597,6 +595,24 @@ mod tests {
     }
 
     #[test]
+    fn a_site_with_a_shared_part_offers_its_own_host() {
+        let none = Sites::default();
+        let t = Targets::default();
+        let approve = |href: &str| judge(href, "", &none, None, &t).unwrap().approve;
+        assert_eq!(
+            approve("https://www.google.com/maps").as_deref(),
+            Some("www.google.com")
+        );
+        assert_eq!(
+            approve("https://Maps.Google.com/").as_deref(),
+            Some("maps.google.com")
+        );
+        assert_eq!(approve("https://google.com/"), None);
+        assert_eq!(approve("https://sites.google.com/view/x"), None);
+        assert_eq!(approve("https://bucket.s3.amazonaws.com/a.png"), None);
+    }
+
+    #[test]
     fn a_vouched_domain_anyone_can_write_from_approves_nothing() {
         assert!(!sites(&[], Some("gmail.com")).approves("mail.gmail.com"));
         assert!(!sites(&[], Some("github.io")).approves("alice.github.io"));
@@ -799,7 +815,7 @@ mod tests {
     fn a_safe_link_host_is_a_forwarder() {
         assert!(is_click_tracker("nam02.safelinks.protection.outlook.com"));
         assert_eq!(
-            too_broad_site("nam02.safelinks.protection.outlook.com"),
+            crate::broad::too_broad_site("nam02.safelinks.protection.outlook.com"),
             Some(crate::broad::Broad::Forwarder)
         );
         assert!(
