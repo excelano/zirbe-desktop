@@ -41,6 +41,13 @@ impl Shown {
         }
     }
 
+    pub fn image_hosts(&self) -> Vec<String> {
+        match self {
+            Shown::Ready { page, .. } => page.image_hosts(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn redraw(&mut self, images: &ImagePolicy, marks: &Marks, ctx: &egui::Context) {
         if let Shown::Ready { html, page } = self {
             **page = Page::new(html.clone(), images.clone(), marks.clone(), ctx.clone());
@@ -70,8 +77,8 @@ pub enum Pressed {
 }
 
 impl Pressed {
-    pub fn toggled(images: &ImagePolicy) -> Pressed {
-        if images.all {
+    pub fn toggled(images: &ImagePolicy, hosts: &[String]) -> Pressed {
+        if images.all || hosts.iter().any(|host| images.loads(host)) {
             Pressed::Hide
         } else {
             Pressed::Show
@@ -176,7 +183,8 @@ impl WebBubble {
             {
                 self.events.push(Event::ChatView);
             }
-            let (label, hint) = if self.images.all {
+            let hosts = self.shown.image_hosts();
+            let (label, hint) = if Pressed::toggled(&self.images, &hosts) == Pressed::Hide {
                 ("👁 Hide Images", "Stop loading the pictures in this email")
             } else {
                 (
@@ -187,12 +195,8 @@ impl WebBubble {
             if ui.add(control(label)).on_hover_text(hint).clicked() {
                 self.events.push(Event::ToggleImages);
             }
-            let hosts = match &self.shown {
-                Shown::Ready { page, .. } => page.image_hosts(),
-                _ => Vec::new(),
-            };
             let message = (!look.mine).then_some(&self.message);
-            let offers = image_offers(look.settings, message, &hosts);
+            let offers = image_offers(look.settings, &self.images, message, &hosts);
             if let Some(allow) = allow_menu(ui, control("Always Show Images"), &offers) {
                 self.events.push(Event::Allow(allow));
             }
@@ -286,6 +290,7 @@ impl Allow {
 
 pub fn image_offers(
     settings: &Settings,
+    images: &ImagePolicy,
     message: Option<&Message>,
     hosts: &[String],
 ) -> Vec<Allow> {
@@ -306,7 +311,7 @@ pub fn image_offers(
     let mut sites: Vec<String> = Vec::new();
     for site in hosts
         .iter()
-        .filter(|host| !site_listed(&settings.image_sites, host))
+        .filter(|host| !images.loads(host) && !site_listed(&settings.image_sites, host))
         .filter_map(|host| approvable_site(host).ok())
     {
         if sites.len() < SITES_OFFERED && !sites.contains(&site) {
@@ -420,7 +425,7 @@ pub fn draw_maximized(
 
 #[cfg(test)]
 mod tests {
-    use super::{Allow, Look, Shown, WebBubble, draw, image_offers, trackers_text};
+    use super::{Allow, Look, Pressed, Shown, WebBubble, draw, image_offers, trackers_text};
     use crate::page::{ImagePolicy, Marks, Page};
     use crate::palette::LIGHT;
     use crate::settings::Settings;
@@ -566,11 +571,80 @@ mod tests {
         hosts.iter().map(|host| host.to_string()).collect()
     }
 
+    fn policy(all: bool, sites: &[&str]) -> ImagePolicy {
+        ImagePolicy {
+            all,
+            sites: hosts(sites),
+            ..ImagePolicy::default()
+        }
+    }
+
+    #[test]
+    fn the_button_hides_whenever_a_picture_of_the_page_is_allowed() {
+        let page = hosts(&["img.shop.example", "cdn.mail.example"]);
+        assert_eq!(Pressed::toggled(&policy(true, &[]), &page), Pressed::Hide);
+        assert_eq!(
+            Pressed::toggled(&policy(false, &["mail.example"]), &page),
+            Pressed::Hide
+        );
+        assert_eq!(
+            Pressed::toggled(&policy(false, &["other.example"]), &page),
+            Pressed::Show
+        );
+        assert_eq!(Pressed::toggled(&policy(false, &[]), &page), Pressed::Show);
+    }
+
+    #[test]
+    fn the_menu_offers_only_the_sites_whose_pictures_are_blocked() {
+        let page = hosts(&[
+            "img.shop.example",
+            "cdn.mail.example",
+            "a.photos.example",
+            "cdn.fourth.example",
+        ]);
+        let mut settings = Settings::default();
+        settings.add_image_site("mail.example").unwrap();
+        let sender = from("news@shop.example");
+        let sites = |images: &ImagePolicy| -> Vec<Allow> {
+            image_offers(&settings, images, Some(&sender), &page)
+                .into_iter()
+                .filter(|offer| matches!(offer, Allow::Site(_)))
+                .collect()
+        };
+        assert_eq!(
+            sites(&policy(false, &["mail.example"])),
+            vec![
+                Allow::Site("shop.example".into()),
+                Allow::Site("photos.example".into()),
+                Allow::Site("fourth.example".into()),
+            ]
+        );
+        assert_eq!(sites(&policy(false, &[])).len(), 3);
+        assert!(!sites(&policy(false, &[])).contains(&Allow::Site("mail.example".into())));
+        assert_eq!(sites(&policy(true, &["mail.example"])), Vec::new());
+    }
+
+    #[test]
+    fn a_listed_domain_offers_neither_its_sender_nor_itself() {
+        let mut settings = Settings::default();
+        settings.add_image_sender("shop.example").unwrap();
+        assert_eq!(
+            image_offers(
+                &settings,
+                &ImagePolicy::default(),
+                Some(&from("news@mail.shop.example")),
+                &[]
+            ),
+            Vec::new()
+        );
+    }
+
     #[test]
     fn the_menu_offers_the_sender_its_domain_and_three_image_sites_in_order() {
         let settings = Settings::default();
         let offers = image_offers(
             &settings,
+            &ImagePolicy::default(),
             Some(&from("News@Shop.example")),
             &hosts(&[
                 "img.shop.example",
@@ -599,6 +673,7 @@ mod tests {
         settings.add_image_site("mail.example").unwrap();
         let offers = image_offers(
             &settings,
+            &ImagePolicy::default(),
             Some(&from("friend@gmail.com")),
             &hosts(&["co.uk", "cdn.mail.example", "img.shop.example"]),
         );
@@ -612,7 +687,12 @@ mod tests {
         settings.add_image_sender("gmail.com").unwrap_err();
         settings.add_image_sender("friend@gmail.com").unwrap();
         assert_eq!(
-            image_offers(&settings, Some(&from("friend@gmail.com")), &[]),
+            image_offers(
+                &settings,
+                &ImagePolicy::default(),
+                Some(&from("friend@gmail.com")),
+                &[]
+            ),
             Vec::new()
         );
     }
@@ -626,6 +706,7 @@ mod tests {
         assert_eq!(
             image_offers(
                 &Settings::default(),
+                &ImagePolicy::default(),
                 Some(&warned),
                 &hosts(&["img.shop.example"])
             ),
@@ -643,7 +724,12 @@ mod tests {
     #[test]
     fn your_own_message_offers_only_its_image_sites() {
         assert_eq!(
-            image_offers(&Settings::default(), None, &hosts(&["img.shop.example"])),
+            image_offers(
+                &Settings::default(),
+                &ImagePolicy::default(),
+                None,
+                &hosts(&["img.shop.example"])
+            ),
             vec![Allow::Site("shop.example".into())]
         );
     }

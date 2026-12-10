@@ -3157,7 +3157,8 @@ impl App {
             Shown::Ready { page, .. } => (page.image_hosts(), page.trackers()),
             _ => (Vec::new(), 0),
         };
-        let offers = web_bubble::image_offers(&self.settings, message, &hosts);
+        let offers = web_bubble::image_offers(&self.settings, &reading.images, message, &hosts);
+        let hiding = Pressed::toggled(&reading.images, &hosts) == Pressed::Hide;
         let mut choice = None;
         Frame::new()
             .inner_margin(Margin::symmetric(16, 8))
@@ -3176,7 +3177,7 @@ impl App {
                         close = true;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (label, hint) = match (reading.images.all, &reading.attachment) {
+                        let (label, hint) = match (hiding, &reading.attachment) {
                             (true, None) => {
                                 ("👁 Hide Images", "Stop loading the pictures in this email")
                             }
@@ -3286,7 +3287,7 @@ impl App {
             }
         }
         if toggle {
-            reading.pressed = Pressed::toggled(&reading.images);
+            reading.pressed = Pressed::toggled(&reading.images, &hosts);
         }
         if let Some(allow) = &allow
             && allow_images(&mut self.settings, allow).is_ok()
@@ -3431,7 +3432,8 @@ impl App {
             web_bubble::Event::ToggleImages => {
                 {
                     let mut web = web.borrow_mut();
-                    web.pressed = Pressed::toggled(&web.images);
+                    let hosts = web.shown.image_hosts();
+                    web.pressed = Pressed::toggled(&web.images, &hosts);
                 }
                 self.refresh_web(conversation, ctx);
             }

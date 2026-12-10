@@ -259,6 +259,10 @@ impl ImagePolicy {
                         .is_some_and(|host| site_listed(&self.sites, host))
             })
     }
+
+    pub fn loads(&self, host: &str) -> bool {
+        self.all || site_listed(&self.sites, host)
+    }
 }
 
 #[derive(Default)]
