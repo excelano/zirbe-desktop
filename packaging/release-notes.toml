@@ -8,6 +8,5 @@ version = "0.28.2"
 
 [locales."en-us"]
 whats-new = """
-Zirbe now keeps your settings, its copy of your mail and the files you open in its own app storage, so uninstalling Zirbe removes all of them. The first start after the update moves anything an earlier version kept elsewhere.
 A long designed email now draws all the way down in Web View, where the lower part of a tall page could stay blank.
 """
