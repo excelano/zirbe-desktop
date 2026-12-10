@@ -82,11 +82,12 @@ message drawn inside its bubble, `files.rs` opening, saving, picking and
 dropping files, `composer.rs` the new-conversation, forward and draft pane,
 `people.rs` recipient suggestions drawn from the synced mail,
 `people_and_sites.rs` the People and Sites window (known senders, favorites,
-approved sites, blocked senders), and `contacts.rs` the desktop address book
-(Evolution Data Server over the session bus: names and addresses for
-suggestions, photos for avatars from the card or a local file and never a URL,
-checked each minute and reread when a book's revision changes), `trust.rs` the
-view of the conversation list every window read goes through, naming each person
+approved sites, image senders, image sites, blocked senders), and
+`contacts.rs` the desktop address book (Evolution Data Server over the session
+bus: names and addresses for suggestions, photos for avatars from the card or a
+local file and never a URL, checked each minute and reread when a book's
+revision changes), `trust.rs` the view of the conversation list every window
+read goes through, naming each person
 by the name the user accepted, else the address book's, else none so the address
 shows, deciding each message's warnings and first-message note, which
 conversations are known, the warnings on mail from each address and domain, the
@@ -190,7 +191,8 @@ page opens, under its message's sender. The page's `NetProvider` in
 `src/page.rs` answers images embedded in the message or page and nothing else,
 unless the image policy allows the message's images (Show Images, Always, a
 sender known for images, or an image site); then it fetches the message's or
-attached page's `<img>` sources, never one `trackers.rs` judges a tracker,
+attached page's image sources (`<img>` `src` and `srcset`, `<picture>`
+sources), never one `trackers.rs` judges a tracker,
 judging every redirect hop, and keeps a response only if it is an image. Neither
 it nor the page hands Blitz's SVG reader anything that leads
 to gzip, which that reader inflates without limit: no gzip image, no SVG that
