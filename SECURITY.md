@@ -26,8 +26,10 @@ only when the user asks for Web View, by Blitz, an HTML and CSS engine built
 into Zirbe that has no script engine. Blitz fetches nothing itself: every
 resource a page asks for goes through Zirbe's own provider, which answers only
 the images embedded in the message and gives everything else an empty answer.
-Show Images lets that provider fetch the message's `<img>` sources over HTTPS or
-HTTP, which lets the sender's servers see the request; it still requests no
+When the image policy allows a message's images (Show Images, the Images
+setting, an image sender or an image site), that provider fetches its `<img>`
+sources over HTTPS or HTTP, which lets the sender's servers see the request.
+It never fetches a tracker and judges every hop of a redirect; it still requests no
 stylesheet, font, frame or background image, and uses a response only if it is
 an image. Links open in the system browser. A crash or hang on a malformed or
 hostile message, or anything in Web View that reaches the network beyond

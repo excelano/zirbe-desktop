@@ -13,7 +13,7 @@ use crate::settings::{Settings, site_listed};
 
 const HEADROOM: f32 = 40.0;
 const SITES_OFFERED: usize = 3;
-const TRACKERS_EXPLAINED: &str = "Images that only report that you opened the message, such as a 1-pixel image or one that carries your address.";
+const TRACKERS_EXPLAINED: &str = "Images that only report that you opened the message, such as a 1-pixel image or one that contains your address.";
 
 pub enum Shown {
     Loading(Reply<String>),

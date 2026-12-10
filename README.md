@@ -165,15 +165,16 @@ out; older messages are shown as text and carry Web View and Show Images at the
 top of their bubbles, which draw that message's HTML in its bubble instead (or
 in the reading pane, when Settings opens HTML email in Web View). Chat View
 turns a drawn message back into text. Either way the HTML is drawn by Zirbe itself with nothing loaded from the
-network; pictures the sender embedded in the message still show. Show Images
-loads the sender's linked pictures too, which can tell the sender you opened
+network until the Images setting or Show Images allows it; pictures the sender
+embedded in the message always show. Show Images
+loads the sender's linked pictures too (Hide Images stops them), which can tell the sender you opened
 the message and roughly where you are. Settings can show HTML email as text
 instead or open it in Web View, and sets when pictures load without being
 asked: Never, From Known Senders (the default) or Always. Always Show Images,
 beside Show Images, loads pictures for one sender or for anyone at their
 domain, and a site's pictures can be allowed for every message; People and
 Sites lists those choices to take back. Images that only report that you opened
-the message, such as a 1-pixel image or one that carries your address, are never
+the message, such as a 1-pixel image or one that contains your address, are never
 loaded, and the message says how many trackers were left out. A link in Web View
 opens in your browser after a dialog shows the site it really goes to, warns
 when the link's text names a different site or the address is numeric or

@@ -28,9 +28,8 @@ designed mail, a newsletter or a receipt, rather than written in a mail
 program), `trackers.rs` and `data/trackers.txt` (whether an image is a tracker,
 by its size, hiding, host or the account address in its URL, and Zirbe's own
 list of tracker hosts), `broad.rs` (the free mail services, public suffixes and
-hosts where
-anyone can publish that Known senders, Favorites and Approved sites refuse to
-trust whole), `host.rs` (a host's registrable domain, public suffixes, and the
+hosts where anyone can publish that Known senders, Favorites and Approved
+sites refuse to trust whole), `host.rs` (a host's registrable domain, public suffixes, and the
 readable or encoded form it is shown in), `warnings.rs` (the sender warnings: a
 name that claims a brand from another domain, invisible characters, another
 address in the name, and a reply sent to the user in a conversation the user

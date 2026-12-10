@@ -7,7 +7,8 @@ change to this file and to both apps.
 
 ## The user's lists
 
-The user keeps three lists: Known senders, Favorites and Approved sites. Each
+The user keeps five lists: Known senders, Favorites, Approved sites, Image
+senders and Image sites. Each
 list applies to all of the accounts on the device and is kept with the app's
 settings on that device. The lists are not synced, either between devices or to
 a mail server.
@@ -214,8 +215,7 @@ known for images when it vouches (a known sender, a favorite or an address in
 the address book, in a message with no sender warning), or is on Image senders
 and the message has no sender warning. A conversation the user replied in does
 not make its sender known. A picture whose site is on Image sites loads in any
-message. Image senders and Image sites are lists like the others and are kept on
-the device. An entry in Image senders is an address or a domain as in Known
+message. An entry in Image senders is an address or a domain as in Known
 senders, and an entry in Image sites is a host that the rules for Approved sites
 refuse or accept the same way, including the host offered in place of a domain
 with a shared host under it.
@@ -329,7 +329,7 @@ wrote the page is unknown.
 
 A QR code in a picture is read as a link. In an image attachment, and in an
 image in a message drawn as HTML (one the message holds, or a remote one once
-the user chooses Show Images and it has loaded), each QR code whose content is
+the image policy has loaded it, as Images describes), each QR code whose content is
 an `https` or `http` address with a host becomes a chip under the picture that
 names the host it leads to; a code holding anything else, such as text or a
 phone number, is ignored. An attachment's chip is drawn in red unless its site
@@ -384,7 +384,7 @@ A web page opens in Web View, Zirbe's own view of a message's HTML, and never
 in a browser. Its links are judged, marked and opened as the
 links of a message drawn as HTML are, with the page's message standing for it,
 so the warnings and the vouching of that message's sender apply. Its pictures
-from the network load only after Show Images. On iPhone and iPad a saved web
+from the network load by the rules in Images. On iPhone and iPad a saved web
 archive (`.mht` or `.mhtml`) does not open, and its chip says it opens only in
 Zirbe for desktop.
 
