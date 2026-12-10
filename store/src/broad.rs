@@ -84,6 +84,7 @@ pub enum Broad {
     PublicSuffix,
     FreeMail,
     SharedHost,
+    SharedPart,
     Forwarder,
 }
 
@@ -95,6 +96,9 @@ impl Broad {
                 "That would trust everyone with a free mail account; add the address instead."
             }
             Broad::SharedHost => "Anyone can publish there, so it can't be approved.",
+            Broad::SharedPart => {
+                "Anyone can publish on part of this site; add the part you mean instead."
+            }
             Broad::Forwarder => {
                 "It forwards to other sites, so approving it would approve them all."
             }
@@ -121,6 +125,8 @@ pub fn too_broad_site(host: &str) -> Option<Broad> {
         Some(Broad::Forwarder)
     } else if is_public_suffix(host) {
         Some(Broad::PublicSuffix)
+    } else if SHARED_HOSTS.iter().any(|shared| site_matches(host, shared)) {
+        Some(Broad::SharedPart)
     } else {
         None
     }
@@ -147,6 +153,23 @@ pub fn site_matches(entry: &str, host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_site_with_a_shared_host_under_it_is_too_broad() {
+        assert_eq!(too_broad_site("amazonaws.com"), Some(Broad::SharedPart));
+        assert_eq!(too_broad_site("AmazonAWS.com."), Some(Broad::SharedPart));
+        assert_eq!(too_broad_site("google.com"), Some(Broad::SharedPart));
+        assert_eq!(too_broad_site("github.com"), Some(Broad::SharedPart));
+        assert_eq!(too_broad_site("s3.amazonaws.com"), Some(Broad::SharedHost));
+        assert_eq!(
+            too_broad_site("bucket.s3.amazonaws.com"),
+            Some(Broad::SharedHost)
+        );
+        assert_eq!(too_broad_site("docs.google.com"), Some(Broad::SharedHost));
+        assert_eq!(too_broad_site("example.com"), None);
+        assert_eq!(too_broad_site("www.google.com"), None);
+        assert_eq!(too_broad_site("notamazonaws.com"), None);
+    }
 
     #[test]
     fn a_domain_entry_covering_many_unrelated_senders_is_too_broad() {

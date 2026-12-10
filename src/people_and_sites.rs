@@ -6,7 +6,7 @@ use eframe::egui::{self, Key, RichText, TextEdit, Ui};
 use zirbe_store::{Broad, shown_address, shown_host, too_broad_sender, too_broad_site};
 
 use crate::palette::Palette;
-use crate::settings::{Settings, too_broad_image_site};
+use crate::settings::Settings;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blocked {
@@ -222,7 +222,7 @@ impl PeopleAndSites {
         note(
             ui,
             palette,
-            "Senders whose images load without asking, as known senders' do. A domain also covers its subdomains.",
+            "Senders whose images load without asking, unless Images is set to Never. A domain also covers its subdomains.",
         );
     }
 
@@ -236,7 +236,7 @@ impl PeopleAndSites {
                     removed = Some(site.clone());
                 }
             });
-            if let Some(broad) = too_broad_image_site(site) {
+            if let Some(broad) = too_broad_site(site) {
                 problem(ui, palette, broad.reason());
             }
         }
@@ -529,7 +529,7 @@ mod tests {
         );
         assert_eq!(
             people.image_site_note,
-            Some(Note::Refused(Broad::SharedHost))
+            Some(Note::Refused(Broad::SharedPart))
         );
         assert_eq!(people.new_image_sender, "gmail.com");
         assert_eq!(people.new_image_site, "amazonaws.com");

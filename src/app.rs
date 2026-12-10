@@ -3255,8 +3255,9 @@ impl App {
                 clicked = page.take_click();
             }
         }
-        if let Some(entry) = trust {
-            let _ = self.settings.add_image_sender(&entry);
+        if let Some(entry) = trust
+            && self.settings.add_image_sender(&entry).is_ok()
+        {
             self.settings.save();
             toggle = !reading.images;
         }
@@ -3391,11 +3392,12 @@ impl App {
         match event {
             web_bubble::Event::ToggleImages => web.borrow_mut().toggle_images(ctx),
             web_bubble::Event::Trust(entry) => {
-                if !web.borrow().images {
-                    web.borrow_mut().toggle_images(ctx);
+                if self.settings.add_image_sender(&entry).is_ok() {
+                    if !web.borrow().images {
+                        web.borrow_mut().toggle_images(ctx);
+                    }
+                    self.settings.save();
                 }
-                let _ = self.settings.add_image_sender(&entry);
-                self.settings.save();
             }
             web_bubble::Event::Maximize => web.borrow_mut().maximized = true,
             web_bubble::Event::Restore => web.borrow_mut().maximized = false,

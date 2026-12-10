@@ -174,6 +174,7 @@ fn rule_tables() -> String {
         Broad::PublicSuffix,
         Broad::FreeMail,
         Broad::SharedHost,
+        Broad::SharedPart,
         Broad::Forwarder,
     ]
     .map(|broad| string(reason_name(broad), broad.reason()));
@@ -344,6 +345,7 @@ fn reason_name(broad: Broad) -> &'static str {
         Broad::PublicSuffix => "publicSuffixReason",
         Broad::FreeMail => "freeMailReason",
         Broad::SharedHost => "sharedHostReason",
+        Broad::SharedPart => "sharedPartReason",
         Broad::Forwarder => "forwarderReason",
     }
 }
@@ -1002,6 +1004,14 @@ fn host_list() -> Vec<String> {
         "Www.Example.org",
         "www.example.org.",
         "badexample.com",
+        "amazonaws.com",
+        "AmazonAWS.com.",
+        "bucket.s3.amazonaws.com",
+        "notamazonaws.com",
+        "google.com",
+        "www.google.com",
+        "live.com",
+        "dropboxusercontent.com",
         "example..com",
         "",
         ".",
@@ -3191,6 +3201,7 @@ fn broad_reasons() -> Value {
         Broad::PublicSuffix,
         Broad::FreeMail,
         Broad::SharedHost,
+        Broad::SharedPart,
         Broad::Forwarder,
     ]
     .iter()

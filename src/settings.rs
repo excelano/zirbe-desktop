@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use zirbe_store::{
-    Alert, Broad, Kind, SHARED_HOSTS, registrable, site_matches, too_broad_sender, too_broad_site,
+    Alert, Broad, Kind, registrable, site_matches, too_broad_sender, too_broad_site,
 };
 
 use crate::paths;
@@ -165,7 +165,7 @@ impl Settings {
     pub fn image_site(&self, host: &str) -> bool {
         self.image_sites
             .iter()
-            .filter(|entry| too_broad_image_site(entry).is_none())
+            .filter(|entry| too_broad_site(entry).is_none())
             .any(|entry| site_matches(entry, host))
     }
 
@@ -177,7 +177,7 @@ impl Settings {
             return Err(broad);
         }
         let site = registrable(&host).unwrap_or(host);
-        if let Some(broad) = too_broad_image_site(&site) {
+        if let Some(broad) = too_broad_site(&site) {
             return Err(broad);
         }
         add(&mut self.image_sites, &site);
@@ -191,8 +191,8 @@ impl Settings {
     }
 
     pub fn remove_image_site(&mut self, entry: &str) {
-        let entry = entry.trim().to_lowercase();
-        self.image_sites.retain(|site| *site != entry);
+        let stored = stored_form(&self.image_sites, entry);
+        self.image_sites.retain(|site| *site != stored);
     }
 
     pub fn is_favorite(&self, sender: &str) -> bool {
@@ -375,15 +375,6 @@ where
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::Bool(true) => HtmlOpens::WebView,
         value => serde_json::from_value(value).unwrap_or_default(),
-    })
-}
-
-pub fn too_broad_image_site(site: &str) -> Option<Broad> {
-    too_broad_site(site).or_else(|| {
-        SHARED_HOSTS
-            .iter()
-            .any(|shared| site_matches(site, shared))
-            .then_some(Broad::SharedHost)
     })
 }
 
@@ -637,7 +628,7 @@ mod tests {
         let mut settings = Settings::default();
         assert_eq!(
             settings.add_image_site("amazonaws.com"),
-            Err(Broad::SharedHost)
+            Err(Broad::SharedPart)
         );
         assert_eq!(settings.add_image_site("co.uk"), Err(Broad::PublicSuffix));
         assert_eq!(
@@ -646,13 +637,37 @@ mod tests {
         );
         assert_eq!(
             settings.add_image_site("google.com"),
-            Err(Broad::SharedHost)
+            Err(Broad::SharedPart)
         );
         assert!(settings.image_sites.is_empty());
         let stored: Settings =
             serde_json::from_str(r#"{"image_sites":["amazonaws.com","example.com"]}"#).unwrap();
         assert!(!stored.image_site("bucket.s3.amazonaws.com"));
         assert!(stored.image_site("img.example.com"));
+    }
+
+    #[test]
+    fn a_hand_edited_image_site_is_removed_by_its_stored_text() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"image_sites":["Example.COM","example.org"]}"#).unwrap();
+        settings.remove_image_site("Example.COM");
+        assert_eq!(settings.image_sites, ["example.org"]);
+    }
+
+    #[test]
+    fn a_stored_approved_site_with_a_shared_part_approves_nothing() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"approved_sites":["google.com","example.org"]}"#).unwrap();
+        assert_eq!(
+            settings.approved_entries().collect::<Vec<_>>(),
+            ["example.org"]
+        );
+        assert_eq!(settings.approve("amazonaws.com"), Err(Broad::SharedPart));
+        assert_eq!(settings.approve("https://www.google.com/maps"), Ok(()));
+        assert_eq!(
+            settings.approved_sites,
+            ["example.org", "google.com", "www.google.com"]
+        );
     }
 
     #[test]

@@ -197,10 +197,12 @@ An entry in Approved sites is a site's host. A site the user adds as a full link
 is kept as that link's host. An entry that is a public suffix, such as
 `github.io`, is refused when the user adds it, and so is a host where anyone can
 publish, such as a document-sharing service, a file host or a link shortener;
-those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A
-click-tracking service is refused too, since it forwards to other sites and
-approving it would approve them all; Safe Links hosts count among them. Those
-are the `CLICK_TRACKERS` table in `store/src/links.rs`. A stored entry the
+those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A site with
+one of those hosts under it, such as `amazonaws.com` above `s3.amazonaws.com`,
+is refused as well, since an entry covers its subdomains. A click-tracking
+service is refused too, since it forwards to other sites and approving it would
+approve them all; Safe Links hosts count among them. Those are the
+`CLICK_TRACKERS` table in `store/src/links.rs`. A stored entry the
 rules refuse approves nothing, and People and Sites shows why under it.
 
 ## Links
