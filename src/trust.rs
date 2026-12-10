@@ -138,17 +138,15 @@ pub fn sites(settings: &Settings, message: Option<&Message>, trust: &Trust) -> S
 }
 
 pub fn known_for_images(settings: &Settings, message: &Message, trust: &Trust) -> bool {
+    let image_sender = message.warnings.is_empty()
+        && message
+            .from
+            .as_ref()
+            .is_some_and(|from| settings.image_sender(&from.address));
     match settings.images {
-        ImagesFrom::Never => false,
+        ImagesFrom::Never => image_sender,
         ImagesFrom::Always => true,
-        ImagesFrom::KnownSenders => {
-            vouched(message, trust).is_some()
-                || (message.warnings.is_empty()
-                    && message
-                        .from
-                        .as_ref()
-                        .is_some_and(|from| settings.image_sender(&from.address)))
-        }
+        ImagesFrom::KnownSenders => image_sender || vouched(message, trust).is_some(),
     }
 }
 
@@ -1008,9 +1006,30 @@ mod tests {
         settings.add_image_sender("shop.example").unwrap();
         assert!(shows_all(&settings, &from("news@shop.example"), false));
         assert!(!shows_all(&settings, &from("news@other.example"), false));
+    }
+
+    #[test]
+    fn an_image_sender_without_a_warning_is_known_for_images_under_never() {
+        let mut settings = images(ImagesFrom::Never);
+        settings.add_image_sender("shop.example").unwrap();
+        assert!(shows_all(&settings, &from("news@shop.example"), false));
+        assert!(!shows_all(&settings, &from("news@other.example"), false));
+        let mut trust = Trust::new(&settings, &[]);
+        let judged = judge(&from("news@shop.example"), &mut trust, &accounts());
+        let warned = Message {
+            warnings: vec![Warning::Invisible],
+            ..judged[0].messages[0].clone()
+        };
+        assert!(!image_policy(&settings, &warned, &trust, "me@example.com", false).all);
+    }
+
+    #[test]
+    fn a_known_sender_is_not_known_for_images_under_never() {
+        let mut settings = images(ImagesFrom::Never);
+        settings.know("billing@vendor.example").unwrap();
         assert!(!shows_all(
-            &images(ImagesFrom::Never),
-            &from("news@shop.example"),
+            &settings,
+            &from("billing@vendor.example"),
             false
         ));
     }

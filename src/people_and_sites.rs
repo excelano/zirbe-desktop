@@ -222,7 +222,7 @@ impl PeopleAndSites {
         note(
             ui,
             palette,
-            "Senders whose images load without asking, unless Images is set to Never. A domain also covers its subdomains.",
+            "Senders whose images load without asking. A domain also covers its subdomains.",
         );
     }
 

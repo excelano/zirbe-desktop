@@ -173,19 +173,19 @@ can show HTML email as text instead or open it in Web View, and sets when
 pictures load without being asked: Never, From Known Senders (the default) or
 Always. Always Show Images, beside Show Images, loads pictures for one sender or
 for anyone at their domain, and a site's pictures can be allowed for every
-message; People and Sites lists those choices to take back. Zirbe leaves out
-images it recognizes as trackers, such as a 1-pixel image or one that contains
-your address, and the message says how many it left out. A link in Web View
-opens in your browser after a dialog shows the site it really goes to, warns
-when the link's text names a different site or the address is numeric or
-written in look-alike letters, and offers the address without its tracking
-parameters. Apart from those images, the only connections are to your own IMAP
-and SMTP servers. The microphone is open only while a voice message is
-recording, and transcription, on Linux, runs on this computer, so a recording
-and its transcript go nowhere but into the message.
-[SECURITY.md](SECURITY.md#what-zirbe-can-access) says what else Zirbe reads, and
-[What Zirbe stores](SECURITY.md#what-zirbe-stores) where it keeps your mail,
-settings and password.
+message; those choices hold under Never too, and People and Sites lists them
+to take back. Zirbe leaves out images it recognizes as trackers, such as a
+1-pixel image or one that contains your address, and the message says how many
+it left out. A link in Web View opens in your browser after a dialog shows
+the site it really goes to, warns when the link's text names a different site
+or the address is numeric or written in look-alike letters, and offers the
+address without its tracking parameters. Apart from those images, the only
+connections are to your own IMAP and SMTP servers. The microphone is open only
+while a voice message is recording, and transcription, on Linux, runs on this
+computer, so a recording and its transcript go nowhere but into the message.
+[SECURITY.md](SECURITY.md#what-zirbe-can-access) says what else Zirbe reads,
+and [What Zirbe stores](SECURITY.md#what-zirbe-stores) where it keeps your
+mail, settings and password.
 
 ## License
 

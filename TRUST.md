@@ -209,13 +209,14 @@ rules refuse approves nothing, and People and Sites shows why under it.
 ## Images
 
 A message's pictures from the network load by the Images setting: Never, From
-Known Senders, which is the default, or Always. Under From Known Senders a
-picture loads when its message is from a sender known for images. A sender is
+Known Senders, which is the default, or Always. A picture loads when its
+message is from a sender known for images. Under From Known Senders a sender is
 known for images when it vouches (a known sender, a favorite or an address in
 the address book, in a message with no sender warning), or is on Image senders
-and the message has no sender warning. A conversation the user replied in does
-not make its sender known. A picture whose site is on Image sites loads in any
-message. An entry in Image senders is an address or a domain as in Known
+and the message has no sender warning. Under Never only the second counts: a
+sender on Image senders, in a message with no sender warning. A conversation
+the user replied in does not make its sender known. A picture whose site is on
+Image sites loads in any message under every setting. An entry in Image senders is an address or a domain as in Known
 senders, and an entry in Image sites is a host that the rules for Approved sites
 refuse or accept the same way, including the host offered in place of a domain
 with a shared host under it.
