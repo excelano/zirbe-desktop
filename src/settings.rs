@@ -81,11 +81,11 @@ pub struct KnownSender {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(remote = "Self", default)]
 pub struct Settings {
     #[serde(alias = "open_html", deserialize_with = "html_opens")]
     pub html_opens: HtmlOpens,
-    #[serde(alias = "load_images", deserialize_with = "images_from")]
+    #[serde(deserialize_with = "images_from")]
     pub images: ImagesFrom,
     pub links_as_addresses: bool,
     pub notify: bool,
@@ -102,6 +102,32 @@ pub struct Settings {
     pub undo_seconds: u8,
     #[serde(skip)]
     pub ephemeral: bool,
+}
+
+impl Serialize for Settings {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Settings::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Settings, D::Error> {
+        #[derive(Deserialize)]
+        struct Stored {
+            load_images: Option<bool>,
+            #[serde(flatten)]
+            rest: serde_json::Map<String, serde_json::Value>,
+        }
+        let Stored {
+            load_images,
+            mut rest,
+        } = Stored::deserialize(deserializer)?;
+        if let Some(load) = load_images {
+            rest.entry("images")
+                .or_insert(serde_json::Value::Bool(load));
+        }
+        Settings::deserialize(serde_json::Value::Object(rest)).map_err(serde::de::Error::custom)
+    }
 }
 
 impl Default for Settings {
@@ -539,6 +565,19 @@ mod tests {
         let new: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(new.images, ImagesFrom::KnownSenders);
         assert_eq!(Settings::default().images, ImagesFrom::KnownSenders);
+    }
+
+    #[test]
+    fn a_file_with_both_image_keys_keeps_its_lists_and_uses_images() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"load_images":true,"images":"Never","trusted_images":["shop.example.org"],"image_sites":["example.com"]}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.images, ImagesFrom::Never);
+        assert_eq!(settings.image_senders, ["shop.example.org"]);
+        assert_eq!(settings.image_sites, ["example.com"]);
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(!json.contains("load_images"), "{json}");
     }
 
     #[test]
