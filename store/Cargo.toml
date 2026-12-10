@@ -25,6 +25,8 @@ idna = "1"
 url = "2"
 psl = "2"
 unicode-security = "0.1"
+md-5 = "0.11"
+sha2 = "0.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }

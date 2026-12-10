@@ -1,0 +1,19 @@
+# Hosts that serve email open-tracking images and no ordinary pictures.
+# One host per line; a listed host covers its subdomains.
+
+awstrack.me # Amazon SES open tracking, corpus, October 2026
+ct.sendgrid.net # SendGrid open tracking, corpus, November 2026
+demdex.net # Adobe Audience Manager, corpus, December 2026
+e.customeriomail.com # Customer.io open tracking, corpus, April 2026
+emltrk.com # Litmus email analytics, corpus, April 2026
+hubspotlinks.com # HubSpot open tracking, corpus, September 2026
+links.iterable.com # Iterable open tracking, corpus, July 2026
+list-manage.com # Mailchimp open tracking, corpus, March 2026
+mail-tracking.hive.co # Hive open tracking, corpus, January 2026
+mandrillapp.com # Mandrill open tracking, corpus, February 2026
+mmstat.com # Alibaba analytics, corpus, February 2026
+pstmrk.it # Postmark open tracking, corpus, October 2026
+sendibt2.com # Brevo open tracking, corpus, November 2026
+sendibt3.com # Brevo open tracking, corpus, November 2026
+t.e2ma.net # Emma open tracking, corpus, January 2026
+t.en25.com # Oracle Eloqua open tracking, corpus, December 2026

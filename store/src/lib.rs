@@ -28,6 +28,7 @@ mod secrets;
 mod server;
 mod smtp;
 mod subject;
+mod trackers;
 mod warnings;
 mod windows_zones;
 mod zone;
@@ -196,6 +197,7 @@ pub use model::{
 pub use presets::{Preset, for_address};
 pub use search::Query;
 pub use subject::normalize as subject_of;
+pub use trackers::{Recipient, Tracker, by_url, declared, is_tracker_host, tracker_hosts};
 pub use warnings::{Judge, Targets, Warning, name_warnings, visible, warnings};
 pub use zone::Moment;
 
