@@ -1,3 +1,24 @@
+zirbe (0.29.0) unstable; urgency=medium
+
+  * A settings file with both image keys keeps its lists
+  * Hide Images shows while an image site loads, and Always Show Images offers only blocked sites
+  * Image senders load pictures under Never too
+  * A newsletter with trackers left out
+  * An open email follows its image policy and Hide Images loads nothing
+  * The image bar counts trackers left out
+  * Web View judges image sources on the page itself and keeps an image site's redirects on image sites
+  * Web View judges every image source and redirect before loading it
+  * Offer the host when part of its domain is shared
+  * Refuse a site with a host anyone can publish on under it
+  * Images load from known senders, image senders and image sites
+  * Hide the recipient in every encoding, fixed host in tracker vectors
+  * List tracker candidates
+  * Tracker tables and cases reach zirbe-ios
+  * Tracker recipient test decodes once, refuses non-web URLs, and uses a fictional address
+  * The tracker rule and Zirbe's own tracker list
+
+ -- David M. Anderson <david.anderson@excelano.com>  Wed, 09 Dec 2026 22:52:55 -0600
+
 zirbe (0.28.2) unstable; urgency=medium
 
   * Web View paints a page taller than one tile all the way down
