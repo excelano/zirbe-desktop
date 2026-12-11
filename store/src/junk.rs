@@ -1,21 +1,13 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::cell::{Cell, RefCell};
-
-use html5ever::tendril::StrTendril;
-use html5ever::tokenizer::states::RawKind;
-use html5ever::tokenizer::{
-    BufferQueue, CharacterTokens, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
-    TokenizerOpts,
-};
-
 use crate::host;
 
 pub(crate) const TEXT_CAP: usize = 32 * 1024;
 pub(crate) const WORD_LENGTHS: std::ops::RangeInclusive<usize> = 3..=24;
 pub(crate) const LONG_PREFIX_CHARS: usize = 4;
 pub(crate) const SPAM_SCORE_HIGH: f64 = 5.0;
+const TRAILING_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
 pub struct Facts {
     pub from: Option<String>,
@@ -29,82 +21,211 @@ pub struct Facts {
     pub spam_score: Option<f64>,
 }
 
-#[derive(Default)]
-struct Reader {
-    text: RefCell<String>,
-    addresses: RefCell<Vec<String>>,
-    hidden: Cell<bool>,
-}
-
-impl TokenSink for Reader {
-    type Handle = ();
-
-    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
-        match token {
-            CharacterTokens(characters) if !self.hidden.get() => {
-                self.text.borrow_mut().push_str(&characters);
-            }
-            TagToken(tag) => {
-                self.text.borrow_mut().push(' ');
-                self.hidden.set(false);
-                if tag.kind == StartTag {
-                    for attribute in &tag.attrs {
-                        if matches!(&*attribute.name.local, "href" | "src") {
-                            self.addresses
-                                .borrow_mut()
-                                .push(attribute.value.to_string());
-                        }
-                    }
-                    return match &*tag.name {
-                        "script" => {
-                            self.hidden.set(true);
-                            TokenSinkResult::RawData(RawKind::ScriptData)
-                        }
-                        "style" | "xmp" | "iframe" | "noembed" | "noframes" => {
-                            self.hidden.set(true);
-                            TokenSinkResult::RawData(RawKind::Rawtext)
-                        }
-                        "title" | "textarea" => TokenSinkResult::RawData(RawKind::Rcdata),
-                        "plaintext" => TokenSinkResult::Plaintext,
-                        _ => TokenSinkResult::Continue,
-                    };
-                }
-            }
-            _ => {}
-        }
-        TokenSinkResult::Continue
-    }
-}
-
 pub fn filter_text(part: &str, html: bool) -> String {
+    let part = cut(part);
     if !html {
-        return cut(part.to_string());
+        return part.to_string();
     }
-    let queue = BufferQueue::default();
-    queue.push_back(StrTendril::from_slice(part));
-    let tokenizer = Tokenizer::new(Reader::default(), TokenizerOpts::default());
-    let _ = tokenizer.feed(&queue);
-    tokenizer.end();
-    let Reader {
-        text, addresses, ..
-    } = tokenizer.sink;
-    let mut text = text.into_inner();
-    for address in addresses.into_inner() {
+    let (mut text, addresses) = strip(part);
+    for address in addresses {
         text.push('\n');
         text.push_str(&address);
     }
-    cut(text)
+    text
 }
 
-fn cut(mut text: String) -> String {
-    if text.len() > TEXT_CAP {
-        let mut end = TEXT_CAP;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
+fn cut(text: &str) -> &str {
+    let mut end = text.len().min(TEXT_CAP);
+    while !text.is_char_boundary(end) {
+        end -= 1;
     }
-    text
+    &text[..end]
+}
+
+fn strip(html: &str) -> (String, Vec<String>) {
+    let bytes = html.as_bytes();
+    let mut text = String::new();
+    let mut addresses = Vec::new();
+    let mut at = 0;
+    while at < html.len() {
+        if bytes[at] != b'<' {
+            let end = html[at..].find('<').map_or(html.len(), |found| at + found);
+            text.push_str(&decode_entities(&html[at..end]));
+            at = end;
+            continue;
+        }
+        let rest = &html[at..];
+        if let Some(comment) = rest.strip_prefix("<!--") {
+            at = comment
+                .find("-->")
+                .map_or(html.len(), |found| at + 4 + found + 3);
+        } else if rest.starts_with("<!") || rest.starts_with("<?") {
+            at = rest.find('>').map_or(html.len(), |found| at + found + 1);
+        } else if is_tag_start(rest.as_bytes()) {
+            let closing = bytes[at + 1] == b'/';
+            let name_start = at + 1 + usize::from(closing);
+            let name_end = bytes[name_start..]
+                .iter()
+                .position(|byte| !byte.is_ascii_alphanumeric())
+                .map_or(html.len(), |found| name_start + found);
+            let tag_end = tag_end(html, name_end);
+            text.push(' ');
+            if !closing {
+                attribute_addresses(&html[name_end..tag_end], &mut addresses);
+            }
+            at = (tag_end + 1).min(html.len());
+            let name = html[name_start..name_end].to_ascii_lowercase();
+            if !closing && matches!(name.as_str(), "script" | "style") {
+                at = closing_tag(html, at, &name);
+            }
+        } else {
+            text.push('<');
+            at += 1;
+        }
+    }
+    (text, addresses)
+}
+
+fn is_tag_start(rest: &[u8]) -> bool {
+    match rest.get(1) {
+        Some(byte) if byte.is_ascii_alphabetic() => true,
+        Some(b'/') => rest.get(2).is_some_and(u8::is_ascii_alphabetic),
+        _ => false,
+    }
+}
+
+fn tag_end(html: &str, from: usize) -> usize {
+    let bytes = html.as_bytes();
+    let mut quote = None;
+    let mut previous = b' ';
+    for (offset, &byte) in bytes[from..].iter().enumerate() {
+        match quote {
+            Some(open) if byte == open => quote = None,
+            Some(_) => {}
+            None if byte == b'>' => return from + offset,
+            None if matches!(byte, b'\'' | b'"') && previous == b'=' => quote = Some(byte),
+            None => {}
+        }
+        if quote.is_none() && !byte.is_ascii_whitespace() {
+            previous = byte;
+        }
+    }
+    html.len()
+}
+
+fn closing_tag(html: &str, from: usize, name: &str) -> usize {
+    let needle = format!("</{name}");
+    html.as_bytes()[from..]
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
+        .map_or(html.len(), |found| from + found)
+}
+
+fn attribute_addresses(attributes: &str, addresses: &mut Vec<String>) {
+    let bytes = attributes.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        while at < bytes.len() && (bytes[at].is_ascii_whitespace() || bytes[at] == b'/') {
+            at += 1;
+        }
+        let name_start = at;
+        while at < bytes.len()
+            && !matches!(bytes[at], b'=' | b'/')
+            && !bytes[at].is_ascii_whitespace()
+        {
+            at += 1;
+        }
+        let name = &attributes[name_start..at];
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        if bytes.get(at) != Some(&b'=') {
+            continue;
+        }
+        at += 1;
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        let (start, end) = match bytes.get(at) {
+            Some(&quote @ (b'\'' | b'"')) => {
+                let start = at + 1;
+                let end = bytes[start..]
+                    .iter()
+                    .position(|&byte| byte == quote)
+                    .map_or(bytes.len(), |found| start + found);
+                at = (end + 1).min(bytes.len());
+                (start, end)
+            }
+            _ => {
+                let start = at;
+                while at < bytes.len() && !bytes[at].is_ascii_whitespace() {
+                    at += 1;
+                }
+                (start, at)
+            }
+        };
+        if name.eq_ignore_ascii_case("href") || name.eq_ignore_ascii_case("src") {
+            let value = decode_entities(&attributes[start..end]);
+            if starts_address(value.as_bytes()) {
+                addresses.push(value);
+            }
+        }
+    }
+}
+
+fn starts_address(bytes: &[u8]) -> bool {
+    ["http://", "https://"].iter().any(|scheme| {
+        bytes.len() >= scheme.len() && bytes[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
+    })
+}
+
+fn decode_entities(text: &str) -> String {
+    let mut decoded = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(ampersand) = rest.find('&') {
+        decoded.push_str(&rest[..ampersand]);
+        rest = &rest[ampersand + 1..];
+        let body_length = rest
+            .bytes()
+            .position(|byte| !(byte.is_ascii_alphanumeric() || byte == b'#'))
+            .unwrap_or(rest.len());
+        match rest[body_length..]
+            .starts_with(';')
+            .then(|| entity(&rest[..body_length]))
+            .flatten()
+        {
+            Some(character) => {
+                decoded.push(character);
+                rest = &rest[body_length + 1..];
+            }
+            None => decoded.push('&'),
+        }
+    }
+    decoded.push_str(rest);
+    decoded
+}
+
+fn entity(body: &str) -> Option<char> {
+    let Some(number) = body.strip_prefix('#') else {
+        return ENTITIES
+            .iter()
+            .find(|(name, _)| *name == body)
+            .map(|&(_, character)| character);
+    };
+    let (digits, radix) = match number.strip_prefix(['x', 'X']) {
+        Some(hex) => (hex, 16),
+        None => (number, 10),
+    };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    Some(
+        u32::from_str_radix(digits, radix)
+            .ok()
+            .filter(|&code| code != 0)
+            .and_then(char::from_u32)
+            .unwrap_or('\u{FFFD}'),
+    )
 }
 
 pub fn spam_facts(headers: &[(String, String)]) -> (bool, Option<f64>) {
@@ -117,7 +238,7 @@ pub fn spam_facts(headers: &[(String, String)]) -> (bool, Option<f64>) {
     let flag = header("X-Spam-Flag").is_some_and(|value| value.eq_ignore_ascii_case("yes"));
     let score = header("X-Spam-Status")
         .and_then(status_score)
-        .or_else(|| header("X-Spam-Score").and_then(|value| value.parse().ok()))
+        .or_else(|| header("X-Spam-Score").and_then(number))
         .or_else(|| header("X-Spam-Level").map(|value| value.matches('*').count() as f64));
     (flag, score)
 }
@@ -127,14 +248,26 @@ fn status_score(status: &str) -> Option<f64> {
     let end = rest
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.')))
         .unwrap_or(rest.len());
-    rest[..end].parse().ok()
+    number(&rest[..end])
+}
+
+fn number(text: &str) -> Option<f64> {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let valid = digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && digits.matches('.').count() <= 1
+        && digits.chars().any(|c| c.is_ascii_digit());
+    valid.then(|| text.parse().ok()).flatten()
+}
+
+fn lower(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
 }
 
 pub fn tokens(facts: &Facts) -> Vec<String> {
     let mut tokens = Vec::new();
     let from_domain = facts.from.as_deref().map(host::address_domain);
     if let Some(from) = &facts.from {
-        tokens.push(format!("from:{}", from.trim().to_lowercase()));
+        tokens.push(format!("from:{}", lower(from.trim())));
     }
     if let Some(domain) = &from_domain {
         tokens.push(format!("from-domain:{domain}"));
@@ -157,7 +290,10 @@ pub fn tokens(facts: &Facts) -> Vec<String> {
         let end = address
             .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"'))
             .unwrap_or(address.len());
-        tokens.push(format!("url:{}", address_domain(&address[..end])));
+        let domain = url_domain(address[..end].trim_end_matches(TRAILING_PUNCTUATION));
+        if !domain.is_empty() {
+            tokens.push(format!("url:{domain}"));
+        }
         rest = &address[end..];
     }
     plain.push_str(rest);
@@ -186,16 +322,18 @@ pub fn tokens(facts: &Facts) -> Vec<String> {
 }
 
 fn next_address(text: &str) -> Option<usize> {
-    ["http://", "https://"]
+    text.as_bytes()
         .iter()
-        .filter_map(|scheme| text.find(scheme))
-        .min()
+        .enumerate()
+        .filter(|(_, byte)| byte.eq_ignore_ascii_case(&b'h'))
+        .map(|(at, _)| at)
+        .find(|&at| starts_address(&text.as_bytes()[at..]))
 }
 
-fn address_domain(address: &str) -> String {
+fn url_domain(address: &str) -> String {
     url::Url::parse(address)
         .ok()
-        .and_then(|url| url.host_str().map(str::to_lowercase))
+        .and_then(|url| url.host_str().map(lower))
         .map(|host| host::registrable(&host).unwrap_or(host))
         .unwrap_or_default()
 }
@@ -205,7 +343,7 @@ fn words(text: &str, mut each: impl FnMut(String)) {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|run| !run.is_empty())
     {
-        let lowered = run.to_lowercase();
+        let lowered = lower(run);
         let length = lowered.chars().count();
         if WORD_LENGTHS.contains(&length) {
             each(lowered);
@@ -215,6 +353,262 @@ fn words(text: &str, mut each: impl FnMut(String)) {
         }
     }
 }
+
+pub(crate) const ENTITIES: &[(&str, char)] = &[
+    ("AElig", '\u{c6}'),
+    ("Aacute", '\u{c1}'),
+    ("Acirc", '\u{c2}'),
+    ("Agrave", '\u{c0}'),
+    ("Alpha", '\u{391}'),
+    ("Aring", '\u{c5}'),
+    ("Atilde", '\u{c3}'),
+    ("Auml", '\u{c4}'),
+    ("Beta", '\u{392}'),
+    ("Ccedil", '\u{c7}'),
+    ("Chi", '\u{3a7}'),
+    ("Dagger", '\u{2021}'),
+    ("Delta", '\u{394}'),
+    ("ETH", '\u{d0}'),
+    ("Eacute", '\u{c9}'),
+    ("Ecirc", '\u{ca}'),
+    ("Egrave", '\u{c8}'),
+    ("Epsilon", '\u{395}'),
+    ("Eta", '\u{397}'),
+    ("Euml", '\u{cb}'),
+    ("Gamma", '\u{393}'),
+    ("Iacute", '\u{cd}'),
+    ("Icirc", '\u{ce}'),
+    ("Igrave", '\u{cc}'),
+    ("Iota", '\u{399}'),
+    ("Iuml", '\u{cf}'),
+    ("Kappa", '\u{39a}'),
+    ("Lambda", '\u{39b}'),
+    ("Mu", '\u{39c}'),
+    ("Ntilde", '\u{d1}'),
+    ("Nu", '\u{39d}'),
+    ("OElig", '\u{152}'),
+    ("Oacute", '\u{d3}'),
+    ("Ocirc", '\u{d4}'),
+    ("Ograve", '\u{d2}'),
+    ("Omega", '\u{3a9}'),
+    ("Omicron", '\u{39f}'),
+    ("Oslash", '\u{d8}'),
+    ("Otilde", '\u{d5}'),
+    ("Ouml", '\u{d6}'),
+    ("Phi", '\u{3a6}'),
+    ("Pi", '\u{3a0}'),
+    ("Prime", '\u{2033}'),
+    ("Psi", '\u{3a8}'),
+    ("Rho", '\u{3a1}'),
+    ("Scaron", '\u{160}'),
+    ("Sigma", '\u{3a3}'),
+    ("THORN", '\u{de}'),
+    ("Tau", '\u{3a4}'),
+    ("Theta", '\u{398}'),
+    ("Uacute", '\u{da}'),
+    ("Ucirc", '\u{db}'),
+    ("Ugrave", '\u{d9}'),
+    ("Upsilon", '\u{3a5}'),
+    ("Uuml", '\u{dc}'),
+    ("Xi", '\u{39e}'),
+    ("Yacute", '\u{dd}'),
+    ("Yuml", '\u{178}'),
+    ("Zeta", '\u{396}'),
+    ("aacute", '\u{e1}'),
+    ("acirc", '\u{e2}'),
+    ("acute", '\u{b4}'),
+    ("aelig", '\u{e6}'),
+    ("agrave", '\u{e0}'),
+    ("alefsym", '\u{2135}'),
+    ("alpha", '\u{3b1}'),
+    ("amp", '&'),
+    ("and", '\u{2227}'),
+    ("ang", '\u{2220}'),
+    ("apos", '\''),
+    ("aring", '\u{e5}'),
+    ("asymp", '\u{2248}'),
+    ("atilde", '\u{e3}'),
+    ("auml", '\u{e4}'),
+    ("bdquo", '\u{201e}'),
+    ("beta", '\u{3b2}'),
+    ("brvbar", '\u{a6}'),
+    ("bull", '\u{2022}'),
+    ("cap", '\u{2229}'),
+    ("ccedil", '\u{e7}'),
+    ("cedil", '\u{b8}'),
+    ("cent", '\u{a2}'),
+    ("chi", '\u{3c7}'),
+    ("circ", '\u{2c6}'),
+    ("clubs", '\u{2663}'),
+    ("cong", '\u{2245}'),
+    ("copy", '\u{a9}'),
+    ("crarr", '\u{21b5}'),
+    ("cup", '\u{222a}'),
+    ("curren", '\u{a4}'),
+    ("dArr", '\u{21d3}'),
+    ("dagger", '\u{2020}'),
+    ("darr", '\u{2193}'),
+    ("deg", '\u{b0}'),
+    ("delta", '\u{3b4}'),
+    ("diams", '\u{2666}'),
+    ("divide", '\u{f7}'),
+    ("eacute", '\u{e9}'),
+    ("ecirc", '\u{ea}'),
+    ("egrave", '\u{e8}'),
+    ("empty", '\u{2205}'),
+    ("emsp", '\u{2003}'),
+    ("ensp", '\u{2002}'),
+    ("epsilon", '\u{3b5}'),
+    ("equiv", '\u{2261}'),
+    ("eta", '\u{3b7}'),
+    ("eth", '\u{f0}'),
+    ("euml", '\u{eb}'),
+    ("euro", '\u{20ac}'),
+    ("exist", '\u{2203}'),
+    ("fnof", '\u{192}'),
+    ("forall", '\u{2200}'),
+    ("frac12", '\u{bd}'),
+    ("frac14", '\u{bc}'),
+    ("frac34", '\u{be}'),
+    ("frasl", '\u{2044}'),
+    ("gamma", '\u{3b3}'),
+    ("ge", '\u{2265}'),
+    ("gt", '>'),
+    ("hArr", '\u{21d4}'),
+    ("harr", '\u{2194}'),
+    ("hearts", '\u{2665}'),
+    ("hellip", '\u{2026}'),
+    ("iacute", '\u{ed}'),
+    ("icirc", '\u{ee}'),
+    ("iexcl", '\u{a1}'),
+    ("igrave", '\u{ec}'),
+    ("image", '\u{2111}'),
+    ("infin", '\u{221e}'),
+    ("int", '\u{222b}'),
+    ("iota", '\u{3b9}'),
+    ("iquest", '\u{bf}'),
+    ("isin", '\u{2208}'),
+    ("iuml", '\u{ef}'),
+    ("kappa", '\u{3ba}'),
+    ("lArr", '\u{21d0}'),
+    ("lambda", '\u{3bb}'),
+    ("lang", '\u{2329}'),
+    ("laquo", '\u{ab}'),
+    ("larr", '\u{2190}'),
+    ("lceil", '\u{2308}'),
+    ("ldquo", '\u{201c}'),
+    ("le", '\u{2264}'),
+    ("lfloor", '\u{230a}'),
+    ("lowast", '\u{2217}'),
+    ("loz", '\u{25ca}'),
+    ("lrm", '\u{200e}'),
+    ("lsaquo", '\u{2039}'),
+    ("lsquo", '\u{2018}'),
+    ("lt", '<'),
+    ("macr", '\u{af}'),
+    ("mdash", '\u{2014}'),
+    ("micro", '\u{b5}'),
+    ("middot", '\u{b7}'),
+    ("minus", '\u{2212}'),
+    ("mu", '\u{3bc}'),
+    ("nabla", '\u{2207}'),
+    ("nbsp", '\u{a0}'),
+    ("ndash", '\u{2013}'),
+    ("ne", '\u{2260}'),
+    ("ni", '\u{220b}'),
+    ("not", '\u{ac}'),
+    ("notin", '\u{2209}'),
+    ("nsub", '\u{2284}'),
+    ("ntilde", '\u{f1}'),
+    ("nu", '\u{3bd}'),
+    ("oacute", '\u{f3}'),
+    ("ocirc", '\u{f4}'),
+    ("oelig", '\u{153}'),
+    ("ograve", '\u{f2}'),
+    ("oline", '\u{203e}'),
+    ("omega", '\u{3c9}'),
+    ("omicron", '\u{3bf}'),
+    ("oplus", '\u{2295}'),
+    ("or", '\u{2228}'),
+    ("ordf", '\u{aa}'),
+    ("ordm", '\u{ba}'),
+    ("oslash", '\u{f8}'),
+    ("otilde", '\u{f5}'),
+    ("otimes", '\u{2297}'),
+    ("ouml", '\u{f6}'),
+    ("para", '\u{b6}'),
+    ("part", '\u{2202}'),
+    ("permil", '\u{2030}'),
+    ("perp", '\u{22a5}'),
+    ("phi", '\u{3c6}'),
+    ("pi", '\u{3c0}'),
+    ("piv", '\u{3d6}'),
+    ("plusmn", '\u{b1}'),
+    ("pound", '\u{a3}'),
+    ("prime", '\u{2032}'),
+    ("prod", '\u{220f}'),
+    ("prop", '\u{221d}'),
+    ("psi", '\u{3c8}'),
+    ("quot", '"'),
+    ("rArr", '\u{21d2}'),
+    ("radic", '\u{221a}'),
+    ("rang", '\u{232a}'),
+    ("raquo", '\u{bb}'),
+    ("rarr", '\u{2192}'),
+    ("rceil", '\u{2309}'),
+    ("rdquo", '\u{201d}'),
+    ("real", '\u{211c}'),
+    ("reg", '\u{ae}'),
+    ("rfloor", '\u{230b}'),
+    ("rho", '\u{3c1}'),
+    ("rlm", '\u{200f}'),
+    ("rsaquo", '\u{203a}'),
+    ("rsquo", '\u{2019}'),
+    ("sbquo", '\u{201a}'),
+    ("scaron", '\u{161}'),
+    ("sdot", '\u{22c5}'),
+    ("sect", '\u{a7}'),
+    ("shy", '\u{ad}'),
+    ("sigma", '\u{3c3}'),
+    ("sigmaf", '\u{3c2}'),
+    ("sim", '\u{223c}'),
+    ("spades", '\u{2660}'),
+    ("sub", '\u{2282}'),
+    ("sube", '\u{2286}'),
+    ("sum", '\u{2211}'),
+    ("sup", '\u{2283}'),
+    ("sup1", '\u{b9}'),
+    ("sup2", '\u{b2}'),
+    ("sup3", '\u{b3}'),
+    ("supe", '\u{2287}'),
+    ("szlig", '\u{df}'),
+    ("tau", '\u{3c4}'),
+    ("there4", '\u{2234}'),
+    ("theta", '\u{3b8}'),
+    ("thetasym", '\u{3d1}'),
+    ("thinsp", '\u{2009}'),
+    ("thorn", '\u{fe}'),
+    ("tilde", '\u{2dc}'),
+    ("times", '\u{d7}'),
+    ("trade", '\u{2122}'),
+    ("uArr", '\u{21d1}'),
+    ("uacute", '\u{fa}'),
+    ("uarr", '\u{2191}'),
+    ("ucirc", '\u{fb}'),
+    ("ugrave", '\u{f9}'),
+    ("uml", '\u{a8}'),
+    ("upsih", '\u{3d2}'),
+    ("upsilon", '\u{3c5}'),
+    ("uuml", '\u{fc}'),
+    ("weierp", '\u{2118}'),
+    ("xi", '\u{3be}'),
+    ("yacute", '\u{fd}'),
+    ("yen", '\u{a5}'),
+    ("yuml", '\u{ff}'),
+    ("zeta", '\u{3b6}'),
+    ("zwj", '\u{200d}'),
+    ("zwnj", '\u{200c}'),
+];
 
 #[cfg(test)]
 mod tests {
@@ -362,10 +756,115 @@ mod tests {
     }
 
     #[test]
+    fn html_appends_only_web_addresses_in_order_of_appearance() {
+        let text = filter_text(
+            "<a href='mailto:x@y.com'>m</a><A HREF=HTTP://First.example.com/a class=x>1</A><img alt=\"a>b\" src='https://second.example.net/p'>",
+            true,
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[1..],
+            ["HTTP://First.example.com/a", "https://second.example.net/p"]
+        );
+        assert!(!text.contains("mailto"));
+    }
+
+    #[test]
+    fn a_link_inside_the_first_cap_survives_a_long_body() {
+        let body = format!(
+            "<a href=\"https://a.example.com/q\">x</a><p>{}</p>",
+            "word ".repeat(10_000)
+        );
+        let text = filter_text(&body, true);
+        assert!(has(&tokens(&facts(&text)), "url:example.com"));
+    }
+
+    #[test]
+    fn markup_is_cut_before_it_is_stripped() {
+        let body = format!(
+            "{}<a href=\"https://late.example.com/\">x</a>",
+            "<b>".repeat(20_000)
+        );
+        assert!(!filter_text(&body, true).contains("late.example"));
+    }
+
+    #[test]
+    fn a_tag_splits_words_and_short_pieces_are_dropped() {
+        let text = filter_text("Sa<b>le</b> Sale<br>Big", true);
+        let found = tokens(&facts(&text));
+        assert_eq!(found, vec!["big", "sale"]);
+    }
+
+    #[test]
+    fn an_unclosed_comment_drops_the_rest_and_other_markup_is_dropped() {
+        assert_eq!(filter_text("keep<!-- gone <p>more", true).trim(), "keep");
+        assert_eq!(filter_text("a<!doctype html>b<?xml x?>c", true), "abc");
+        assert_eq!(filter_text("1 < 2 and <3", true), "1 < 2 and <3");
+    }
+
+    #[test]
+    fn script_and_style_end_at_their_closing_tag_in_any_case() {
+        let text = filter_text("<SCRIPT>a<b>zzzzz</Script>shown<style>qqqqq", true);
+        assert!(text.contains("shown") && !text.contains("zzzzz") && !text.contains("qqqqq"));
+    }
+
+    #[test]
+    fn entities_decode_by_name_and_number_and_others_stay_literal() {
+        let text = filter_text(
+            "&eacute; &#233; &#xE9; &#0; &#x110000; &bogus; &amp &Eacute; &apos;",
+            true,
+        );
+        assert_eq!(
+            text,
+            "\u{e9} \u{e9} \u{e9} \u{fffd} \u{fffd} &bogus; &amp \u{c9} '"
+        );
+    }
+
+    #[test]
+    fn the_entity_table_is_the_html_401_set_and_apos() {
+        assert_eq!(ENTITIES.len(), 253);
+    }
+
+    #[test]
+    fn lowercasing_is_per_character() {
+        let found = tokens(&facts("ΟΔΥΣΣΕΑΣ"));
+        assert_eq!(found, vec!["οδυσσεασ"]);
+        let found = tokens(&facts("ABΣ"));
+        assert_eq!(found, vec!["abσ"]);
+    }
+
+    #[test]
+    fn a_web_address_is_found_in_any_case_and_trailing_punctuation_is_dropped() {
+        let found = tokens(&facts("HTTPS://Example.COM/x"));
+        assert_eq!(found, vec!["url:example.com"]);
+        let found = tokens(&facts("(see https://example.com)."));
+        assert_eq!(found, vec!["see", "url:example.com"]);
+    }
+
+    #[test]
+    fn an_address_without_a_domain_gives_no_token_and_its_words_go() {
+        let found = tokens(&facts("go https://[bad/words now"));
+        assert_eq!(found, vec!["now"]);
+        let found = tokens(&facts("go http:// stuff"));
+        assert_eq!(found, vec!["stuff"]);
+    }
+
+    #[test]
+    fn spam_score_header_takes_only_a_plain_number() {
+        assert_eq!(
+            spam_facts(&header("X-Spam-Score", "-2.5")),
+            (false, Some(-2.5))
+        );
+        assert_eq!(spam_facts(&header("X-Spam-Score", "1e3")), (false, None));
+        assert_eq!(spam_facts(&header("X-Spam-Score", "1.2.3")), (false, None));
+        assert_eq!(spam_facts(&header("X-Spam-Score", "NaN")), (false, None));
+    }
+
+    #[test]
     fn text_is_cut_at_the_cap_on_a_character_boundary() {
         let cut = filter_text(&"é".repeat(20 * 1024), false);
-        assert!(cut.len() <= TEXT_CAP && cut.chars().all(|c| c == 'é'));
+        assert!(cut.len() <= TEXT_CAP && cut.len() > TEXT_CAP - 2 && cut.chars().all(|c| c == 'é'));
         let cut = filter_text(&format!("<p>{}</p>", "é".repeat(20 * 1024)), true);
-        assert!(cut.len() <= TEXT_CAP && cut.len() > TEXT_CAP - 2);
+        assert!(cut.len() <= TEXT_CAP);
     }
 }
