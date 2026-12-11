@@ -16,7 +16,7 @@ pub(crate) const TEXT_CAP: usize = 32 * 1024;
 pub(crate) const WORD_LENGTHS: std::ops::RangeInclusive<usize> = 3..=24;
 pub(crate) const LONG_PREFIX_CHARS: usize = 4;
 pub(crate) const SPAM_SCORE_HIGH: f64 = 5.0;
-pub(crate) const JUNK_THRESHOLD: f64 = 0.9;
+pub(crate) const JUNK_THRESHOLD: f64 = 0.8;
 pub(crate) const MIN_TRAINED: u32 = 20;
 pub(crate) const MOST_TOKENS: usize = 150;
 pub(crate) const MIN_STRENGTH: f64 = 0.1;

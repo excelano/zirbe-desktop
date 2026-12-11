@@ -147,6 +147,7 @@ what a macOS lane would still need.
     cargo run -- --demo
     ZIRBE_PASSWORD=... cargo run --example sync -p zirbe-store -- <address>
     cargo run --example signals -p zirbe-store -- --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]
+    cargo run --release --example junk -p zirbe-store -- --inbox <dir> --spam <dir>
     cargo run --example parity -p zirbe-store -- tables <dir>
     cargo run --example parity -p zirbe-store -- vectors <file>
     ./packaging/debian/build-deb.sh
@@ -165,7 +166,7 @@ example signs in, syncs, prints the conversations and signs out again in a
 scratch profile. The `signals` example reads folders of `.eml` files, threads
 them with the newest sent messages, and prints how often each sender warning
 fires in the inbox and in spam, with examples, and a tracker candidates section
-listing image hosts that look like trackers. The `parity` example writes what
+listing image hosts that look like trackers. The `junk` example reads a folder of inbox and spam `.eml` files, runs 10-fold cross-validation of the junk filter alone, and prints the share of the inbox marked and of the spam caught at each threshold from 0.80 to 0.99. The `parity` example writes what
 zirbe-ios checks its trust rules against: `tables` writes `Tables.swift`,
 `UnicodeData.swift` and `IDNAData.swift` (the brand, free mail, shared host,
 click tracker, attachment and other rule tables, the Unicode skeleton, script,
