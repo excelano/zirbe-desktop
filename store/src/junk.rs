@@ -1,12 +1,25 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
 use crate::host;
+use crate::trackers::hex;
 
 pub(crate) const TEXT_CAP: usize = 32 * 1024;
 pub(crate) const WORD_LENGTHS: std::ops::RangeInclusive<usize> = 3..=24;
 pub(crate) const LONG_PREFIX_CHARS: usize = 4;
 pub(crate) const SPAM_SCORE_HIGH: f64 = 5.0;
+pub(crate) const JUNK_THRESHOLD: f64 = 0.9;
+pub(crate) const MIN_TRAINED: u32 = 20;
+pub(crate) const MOST_TOKENS: usize = 150;
+pub(crate) const MIN_STRENGTH: f64 = 0.1;
+pub(crate) const STRENGTH: f64 = 1.0;
+pub(crate) const UNKNOWN: f64 = 0.5;
 const TRAILING_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
 pub struct Facts {
@@ -354,6 +367,139 @@ fn words(text: &str, mut each: impl FnMut(String)) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Class {
+    Junk,
+    Good,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Filter {
+    junk: u32,
+    good: u32,
+    counts: HashMap<String, (u32, u32)>,
+    trained: HashMap<String, Class>,
+}
+
+impl Filter {
+    pub fn train(&mut self, key: &str, tokens: &[String], class: Class) -> bool {
+        match self.trained.get(key).copied() {
+            Some(current) if current == class => return false,
+            Some(current) => self.adjust(tokens, current, false),
+            None => {}
+        }
+        self.adjust(tokens, class, true);
+        self.trained.insert(key.to_string(), class);
+        true
+    }
+
+    pub fn trained(&self, key: &str) -> Option<Class> {
+        self.trained.get(key).copied()
+    }
+
+    pub fn ready(&self) -> bool {
+        self.junk >= MIN_TRAINED && self.good >= MIN_TRAINED
+    }
+
+    pub fn score(&self, tokens: &[String]) -> f64 {
+        let mut strengths: Vec<(&str, f64)> = Vec::new();
+        for token in tokens {
+            let Some(&(junk, good)) = self.counts.get(token) else {
+                continue;
+            };
+            let seen = junk + good;
+            let in_junk = f64::from(junk) / f64::from(self.junk.max(1));
+            let in_good = f64::from(good) / f64::from(self.good.max(1));
+            if seen == 0 || in_junk + in_good == 0.0 {
+                continue;
+            }
+            let probability = in_junk / (in_junk + in_good);
+            let seen = f64::from(seen);
+            let adjusted = (STRENGTH * UNKNOWN + seen * probability) / (STRENGTH + seen);
+            if (adjusted - 0.5).abs() >= MIN_STRENGTH {
+                strengths.push((token, adjusted));
+            }
+        }
+        strengths.sort_by(|a, b| {
+            (b.1 - 0.5)
+                .abs()
+                .total_cmp(&(a.1 - 0.5).abs())
+                .then_with(|| a.0.cmp(b.0))
+        });
+        strengths.truncate(MOST_TOKENS);
+        if strengths.is_empty() {
+            return 0.5;
+        }
+        let degrees = 2 * strengths.len();
+        let log_good: f64 = strengths.iter().map(|&(_, f)| (1.0 - f).ln()).sum();
+        let log_junk: f64 = strengths.iter().map(|&(_, f)| f.ln()).sum();
+        let junk_evidence = 1.0 - chi_square_tail(-2.0 * log_good, degrees);
+        let good_evidence = 1.0 - chi_square_tail(-2.0 * log_junk, degrees);
+        (junk_evidence - good_evidence + 1.0) / 2.0
+    }
+
+    pub fn judges_junk(&self, key: &str, tokens: &[String]) -> bool {
+        self.ready()
+            && self.trained(key) != Some(Class::Good)
+            && self.score(tokens) >= JUNK_THRESHOLD
+    }
+
+    fn adjust(&mut self, tokens: &[String], class: Class, add: bool) {
+        let total = match class {
+            Class::Junk => &mut self.junk,
+            Class::Good => &mut self.good,
+        };
+        *total = if add {
+            *total + 1
+        } else {
+            total.saturating_sub(1)
+        };
+        for token in tokens {
+            let counts = self.counts.entry(token.clone()).or_default();
+            let count = match class {
+                Class::Junk => &mut counts.0,
+                Class::Good => &mut counts.1,
+            };
+            *count = if add {
+                *count + 1
+            } else {
+                count.saturating_sub(1)
+            };
+            if *counts == (0, 0) {
+                self.counts.remove(token);
+            }
+        }
+    }
+}
+
+fn chi_square_tail(x2: f64, degrees: usize) -> f64 {
+    let half = x2 / 2.0;
+    let mut term = (-half).exp();
+    let mut sum = term;
+    for i in 1..degrees / 2 {
+        term *= half / i as f64;
+        sum += term;
+    }
+    sum.min(1.0)
+}
+
+pub fn message_key(
+    message_id: Option<&str>,
+    from: Option<&str>,
+    date: DateTime<Utc>,
+    subject: &str,
+) -> String {
+    if let Some(id) = message_id {
+        return format!("id:{id}");
+    }
+    let identity = format!(
+        "{}\n{}\n{subject}",
+        from.unwrap_or_default().to_lowercase(),
+        date.timestamp()
+    );
+    format!("sha256:{}", hex(&Sha256::digest(identity.as_bytes())))
+}
+
 pub(crate) const ENTITIES: &[(&str, char)] = &[
     ("AElig", '\u{c6}'),
     ("Aacute", '\u{c1}'),
@@ -634,6 +780,117 @@ mod tests {
 
     fn header(name: &str, value: &str) -> Vec<(String, String)> {
         vec![(name.to_string(), value.to_string())]
+    }
+
+    fn strings(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn trained_filter(junk: usize, good: usize) -> Filter {
+        let mut filter = Filter::default();
+        for i in 0..junk {
+            filter.train(
+                &format!("j{i}"),
+                &strings(&["viagra", "cheap"]),
+                Class::Junk,
+            );
+        }
+        for i in 0..good {
+            filter.train(
+                &format!("g{i}"),
+                &strings(&["meeting", "agenda"]),
+                Class::Good,
+            );
+        }
+        filter
+    }
+
+    #[test]
+    fn an_unready_filter_judges_nothing() {
+        let filter = trained_filter(19, 50);
+        assert!(!filter.ready());
+        assert!(!filter.judges_junk("new", &strings(&["viagra", "cheap"])));
+    }
+
+    #[test]
+    fn a_trained_filter_scores_junk_words_high_and_good_words_low() {
+        let filter = trained_filter(20, 20);
+        assert!(filter.ready());
+        assert!(filter.score(&strings(&["viagra", "cheap"])) > 0.99);
+        assert!(filter.score(&strings(&["meeting", "agenda"])) < 0.01);
+        assert_eq!(filter.score(&[]), 0.5);
+        assert!(filter.judges_junk("new", &strings(&["viagra", "cheap"])));
+    }
+
+    #[test]
+    fn scoring_matches_the_reference_value() {
+        let mut filter = Filter {
+            junk: 2,
+            good: 2,
+            ..Filter::default()
+        };
+        filter.counts.insert("a".to_string(), (2, 0));
+        filter.counts.insert("b".to_string(), (1, 1));
+        filter.counts.insert("c".to_string(), (0, 1));
+        let score = filter.score(&strings(&["a", "b", "c"]));
+        assert!((score - 0.5750990617610359).abs() < 1e-12, "{score}");
+    }
+
+    #[test]
+    fn training_twice_changes_nothing() {
+        let mut filter = trained_filter(1, 1);
+        let before = serde_json::to_value(&filter).unwrap();
+        assert!(!filter.train("j0", &strings(&["viagra", "cheap"]), Class::Junk));
+        assert_eq!(serde_json::to_value(&filter).unwrap(), before);
+    }
+
+    #[test]
+    fn retraining_moves_a_message_between_classes() {
+        let mut filter = trained_filter(20, 20);
+        let tokens = strings(&["viagra", "newword"]);
+        let mut expected = filter.clone();
+        assert!(expected.train("k", &tokens, Class::Good));
+        assert!(filter.train("k", &tokens, Class::Junk));
+        assert!(filter.train("k", &tokens, Class::Good));
+        assert_eq!(filter.trained("k"), Some(Class::Good));
+        assert_eq!(filter.junk, expected.junk);
+        assert_eq!(filter.good, expected.good);
+        assert_eq!(filter.counts, expected.counts);
+        assert_eq!(filter.counts["viagra"], (20, 1));
+    }
+
+    #[test]
+    fn a_message_trained_good_is_never_judged_junk() {
+        let mut filter = trained_filter(20, 20);
+        let tokens = strings(&["viagra", "cheap"]);
+        assert!(filter.judges_junk("k", &tokens));
+        filter.train("k", &tokens, Class::Good);
+        assert!(!filter.judges_junk("k", &tokens));
+    }
+
+    #[test]
+    fn a_message_without_an_id_is_keyed_by_sender_date_and_subject() {
+        let date = DateTime::from_timestamp(1_700_000_000, 0).unwrap();
+        assert_eq!(message_key(Some("<a@b>"), None, date, "Hi"), "id:<a@b>");
+        let key = message_key(None, Some("Ann@Example.com"), date, "Hi");
+        assert_eq!(key, message_key(None, Some("ann@example.com"), date, "Hi"));
+        assert_ne!(key, message_key(None, Some("ann@example.com"), date, "Ho"));
+        assert!(key.starts_with("sha256:"));
+        assert_eq!(key.len(), "sha256:".len() + 64);
+    }
+
+    #[test]
+    fn the_filter_round_trips_through_json() {
+        let filter = trained_filter(20, 20);
+        let json = serde_json::to_string(&filter).unwrap();
+        let back: Filter = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.junk, filter.junk);
+        assert_eq!(back.counts, filter.counts);
+        assert_eq!(back.trained, filter.trained);
+        assert_eq!(
+            back.score(&strings(&["viagra"])),
+            filter.score(&strings(&["viagra"]))
+        );
     }
 
     #[test]

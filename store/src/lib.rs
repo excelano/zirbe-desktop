@@ -186,7 +186,7 @@ pub use calendar::mark as mark_cards;
 pub use compose::{parse_people, reaction, recipients, reply, written_person};
 pub use email::attachment_page;
 pub use host::{address_domain, registrable, shown_address, shown_host};
-pub use junk::{Facts, filter_text, spam_facts, tokens};
+pub use junk::{Class, Facts, Filter, filter_text, message_key, spam_facts, tokens};
 pub use kinds::{Kind, is_audio, is_video};
 pub use links::{
     CLICK_TRACKERS, Link, LinkWarning, Sites, brand_named, destination, is_click_tracker, judge,
