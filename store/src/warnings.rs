@@ -12,7 +12,7 @@ use unicode_security::{MixedScript, skeleton};
 use crate::brands::{BRANDS, Brand};
 use crate::broad::FREE_MAIL;
 use crate::host::{address_domain, host_of, registrable, shown_address, shown_host};
-use crate::model::{Conversation, Message};
+use crate::model::{Account, Alert, Conversation, Message};
 use crate::subject::is_reply;
 
 pub const SHORTEST_EDITED: usize = 5;
@@ -216,6 +216,49 @@ fn message_warnings(
         found.push(Warning::MixedScript { from });
     }
     found
+}
+
+pub fn sender_warned(messages: &[Message], account: &Account) -> Vec<bool> {
+    let targets = Targets::new(
+        std::iter::once(&account.address)
+            .chain(&account.aliases)
+            .cloned()
+            .chain(
+                BRANDS
+                    .iter()
+                    .flat_map(|brand| brand.domains.iter().map(|domain| domain.to_string())),
+            ),
+    );
+    let nobody = |_: &str| false;
+    let own = |address: &str| account.owns(address);
+    let not_mine = |_: &Message| false;
+    let written_to = HashSet::new();
+    let judge = Judge::new(&nobody, &own, &not_mine, &written_to, &targets);
+    messages
+        .iter()
+        .map(|message| {
+            let alone = Conversation {
+                key: String::new(),
+                account: account.key(),
+                title: message.subject.clone(),
+                list: None,
+                members: Vec::new(),
+                messages: vec![message.clone()],
+                starts_with_context: false,
+                unread: 0,
+                in_inbox: true,
+                flagged: false,
+                pinned: false,
+                alert: Alert::default(),
+                copies: Vec::new(),
+                known: false,
+            };
+            warnings(&alone, &judge)
+                .remove(0)
+                .iter()
+                .any(|warning| *warning != Warning::FakeReply)
+        })
+        .collect()
 }
 
 pub fn name_warnings(name: &str, address: &str) -> Vec<Warning> {

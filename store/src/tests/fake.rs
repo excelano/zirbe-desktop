@@ -417,6 +417,23 @@ impl Session for FakeSession {
         Ok(found)
     }
 
+    async fn fetch_newest(
+        &mut self,
+        _host: &str,
+        mailbox: &mut Mailbox,
+        newest: usize,
+    ) -> Result<(), String> {
+        let mut state = self.state();
+        state.attempt("train", format!("train {}", mailbox.name))?;
+        let folder = state.folder(&mailbox.name)?;
+        for (uid, stored) in folder.messages.iter().rev().take(newest) {
+            if let Some(message) = parse(&mailbox.name, *uid, stored) {
+                mailbox.messages.insert(*uid, message);
+            }
+        }
+        Ok(())
+    }
+
     async fn watch(
         self,
         _host: &str,

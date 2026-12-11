@@ -217,6 +217,48 @@ impl Connection {
         Ok(())
     }
 
+    async fn fetch_listed(
+        &mut self,
+        host: &str,
+        mailbox: &mut Mailbox,
+        uids: &[u32],
+    ) -> Result<Vec<u32>, String> {
+        let sizes: Vec<(u32, u32)> = self
+            .session
+            .uid_fetch(uid_set(uids), "(UID RFC822.SIZE)")
+            .await
+            .map_err(failed(host))?
+            .try_collect::<Vec<Fetch>>()
+            .await
+            .map_err(failed(host))?
+            .iter()
+            .filter_map(|fetch| Some((fetch.uid?, fetch.size.unwrap_or(0))))
+            .collect();
+        let (whole, large): (Vec<_>, Vec<_>) = sizes
+            .into_iter()
+            .partition(|(_, size)| *size <= WHOLE_UP_TO);
+        let whole: Vec<u32> = whole.into_iter().map(|(uid, _)| uid).collect();
+        let large: Vec<u32> = large.into_iter().map(|(uid, _)| uid).collect();
+        for batch in whole.chunks(BATCH) {
+            self.fetch_into(host, mailbox, batch, "(UID FLAGS INTERNALDATE BODY.PEEK[])")
+                .await?;
+        }
+        for batch in large.chunks(BATCH) {
+            self.fetch_into(
+                host,
+                mailbox,
+                batch,
+                "(UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER] BODY.PEEK[1.MIME] BODY.PEEK[1])",
+            )
+            .await?;
+        }
+        Ok(whole
+            .into_iter()
+            .chain(large)
+            .filter(|uid| mailbox.messages.contains_key(uid))
+            .collect())
+    }
+
     async fn calendar_of(
         &mut self,
         host: &str,
@@ -473,6 +515,35 @@ impl Session for Connection {
         Ok(earlier.arrivals(mailbox, whole.into_iter().chain(large).collect()))
     }
 
+    async fn fetch_newest(
+        &mut self,
+        host: &str,
+        mailbox: &mut Mailbox,
+        newest: usize,
+    ) -> Result<(), String> {
+        let selected = self
+            .session
+            .examine(&mailbox.name)
+            .await
+            .map_err(failed(host))?;
+        if selected.exists == 0 {
+            return Ok(());
+        }
+        let mut uids: Vec<u32> = self
+            .session
+            .uid_search("ALL")
+            .await
+            .map_err(failed(host))?
+            .into_iter()
+            .collect();
+        uids.sort_unstable_by(|a, b| b.cmp(a));
+        uids.truncate(newest);
+        if !uids.is_empty() {
+            self.fetch_listed(host, mailbox, &uids).await?;
+        }
+        Ok(())
+    }
+
     async fn search_into(
         &mut self,
         host: &str,
@@ -511,40 +582,7 @@ impl Session for Connection {
         if matches.is_empty() {
             return Ok(0);
         }
-        let sizes: Vec<(u32, u32)> = self
-            .session
-            .uid_fetch(uid_set(&matches), "(UID RFC822.SIZE)")
-            .await
-            .map_err(failed(host))?
-            .try_collect::<Vec<Fetch>>()
-            .await
-            .map_err(failed(host))?
-            .iter()
-            .filter_map(|fetch| Some((fetch.uid?, fetch.size.unwrap_or(0))))
-            .collect();
-        let (whole, large): (Vec<_>, Vec<_>) = sizes
-            .into_iter()
-            .partition(|(_, size)| *size <= WHOLE_UP_TO);
-        let whole: Vec<u32> = whole.into_iter().map(|(uid, _)| uid).collect();
-        let large: Vec<u32> = large.into_iter().map(|(uid, _)| uid).collect();
-        for batch in whole.chunks(BATCH) {
-            self.fetch_into(host, mailbox, batch, "(UID FLAGS INTERNALDATE BODY.PEEK[])")
-                .await?;
-        }
-        for batch in large.chunks(BATCH) {
-            self.fetch_into(
-                host,
-                mailbox,
-                batch,
-                "(UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER] BODY.PEEK[1.MIME] BODY.PEEK[1])",
-            )
-            .await?;
-        }
-        let found: Vec<u32> = whole
-            .into_iter()
-            .chain(large)
-            .filter(|uid| mailbox.messages.contains_key(uid))
-            .collect();
+        let found = self.fetch_listed(host, mailbox, &matches).await?;
         mailbox.found.extend(&found);
         Ok(found.len())
     }

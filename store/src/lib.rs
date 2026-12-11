@@ -1077,7 +1077,14 @@ impl<S: Server> Worker<S> {
             self.data.insert(account.key(), data);
         }
         let path = self.filter_path();
-        self.filter = Arc::new(blocking(move || cache::load_filter(&path)).await);
+        match blocking(move || cache::load_filter(&path)).await {
+            Some(filter) => self.filter = Arc::new(filter),
+            None => {
+                for data in self.data.values_mut() {
+                    data.junk_trained = false;
+                }
+            }
+        }
         self.publish();
         for account in self.accounts.clone() {
             self.watch(account);
@@ -1696,6 +1703,9 @@ impl<S: Server> Worker<S> {
             }
         }
         self.data.insert(account.key(), data);
+        if result.is_ok() {
+            self.train_first(account, &host, &mut connection).await;
+        }
         connection.close().await;
         result.and(match (owed_changes, owed_sends, unsaved) {
             (Some(error), _, _) => Err(error),
@@ -1705,6 +1715,48 @@ impl<S: Server> Worker<S> {
             )),
             (None, None, None) => Ok(()),
         })
+    }
+
+    async fn train_first(&mut self, account: &Account, host: &str, connection: &mut S::Session) {
+        let key = account.key();
+        let Some(data) = self.data.get(&key).filter(|data| !data.junk_trained) else {
+            return;
+        };
+        let blocked = data.blocked.clone();
+        let mut junk = actions::role_folder(&data.folders, Role::Junk).map(|name| Mailbox {
+            name,
+            ..Mailbox::default()
+        });
+        let mut inbox = Mailbox {
+            name: INBOX.into(),
+            ..Mailbox::default()
+        };
+        for scratch in junk.iter_mut().chain([&mut inbox]) {
+            if connection
+                .fetch_newest(host, scratch, junk::FIRST_TRAINING)
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+        let account = account.clone();
+        let mut filter = (*self.filter).clone();
+        self.filter = Arc::new(
+            blocking(move || {
+                let junk: Vec<Message> = junk
+                    .map(|mailbox| mailbox.messages.into_values().collect())
+                    .unwrap_or_default();
+                let inbox: Vec<Message> = inbox.messages.into_values().collect();
+                filter.train_first(&account, &blocked, &junk, &inbox, Utc::now());
+                filter
+            })
+            .await,
+        );
+        self.save_filter();
+        if let Some(data) = self.data.get_mut(&key) {
+            data.junk_trained = true;
+        }
     }
 
     async fn sync_folder(&mut self, account: &Account, name: &str) -> Result<(), String> {

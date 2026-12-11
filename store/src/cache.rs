@@ -100,6 +100,7 @@ pub(crate) struct AccountData {
     pub alerts: BTreeMap<String, Alert>,
     pub unsent: Vec<UnsentCopy>,
     pub blocked: BTreeSet<String>,
+    pub junk_trained: bool,
     pub transcripts: BTreeMap<String, String>,
     pub owed: crate::owed::Owed,
 }
@@ -268,8 +269,8 @@ pub(crate) fn save_data(
     Ok(())
 }
 
-pub(crate) fn load_filter(path: &Path) -> Filter {
-    read(path).unwrap_or_default()
+pub(crate) fn load_filter(path: &Path) -> Option<Filter> {
+    read(path)
 }
 
 pub(crate) fn save_filter(path: &Path, filter: &Filter) -> Result<(), String> {

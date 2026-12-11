@@ -1471,3 +1471,174 @@ fn blocking_moves_do_not_train() {
     assert_eq!(harness.server.uids(SPAM).len(), 1);
     assert_eq!(harness.store.junk_filter().trained(&keys[0].0), None);
 }
+
+fn long_ago() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc.with_ymd_and_hms(2026, 1, 1, 9, 0, 0).unwrap()
+}
+
+fn key_of(id: &str) -> String {
+    crate::message_key(
+        Some(&format!("<{id}@example.org>")),
+        None,
+        chrono::DateTime::<chrono::Utc>::MIN_UTC,
+        "",
+    )
+}
+
+fn refreshed(harness: &Harness<Fake>) {
+    harness.store.refresh();
+    harness.settle();
+}
+
+fn without_junk_folder(fake: &Fake) {
+    fake.state().folders.remove(SPAM);
+}
+
+#[test]
+fn first_training_trains_the_junk_folder_as_junk_and_the_inbox_as_good() {
+    let harness = signed_in(|fake| {
+        for id in ["j1", "j2", "j3"] {
+            fake.deliver(SPAM, &mail(id, "pest@example.net", "Offer", 1, None));
+        }
+        for id in ["g1", "g2", "g3", "g4"] {
+            let raw = mail(id, "ana@example.org", "Lunch", 2, None);
+            fake.deliver_arrived(INBOX, &raw, long_ago());
+        }
+    });
+    let filter = harness.store.junk_filter();
+    assert_eq!(filter.count(Class::Junk), 3);
+    assert_eq!(filter.count(Class::Good), 4);
+    assert_eq!(filter.trained(&key_of("j1")), Some(Class::Junk));
+    assert_eq!(filter.trained(&key_of("g1")), Some(Class::Good));
+}
+
+#[test]
+fn first_training_takes_the_newest_five_hundred_of_each() {
+    let harness = signed_in(|fake| {
+        for number in 0..520 {
+            let raw = mail(&format!("j{number}"), "pest@example.net", "Offer", 1, None);
+            fake.deliver(SPAM, &raw);
+        }
+    });
+    let filter = harness.store.junk_filter();
+    assert_eq!(filter.count(Class::Junk), 500);
+    assert_eq!(filter.trained(&key_of("j519")), Some(Class::Junk));
+    assert_eq!(filter.trained(&key_of("j20")), Some(Class::Junk));
+    assert_eq!(filter.trained(&key_of("j19")), None);
+}
+
+#[test]
+fn first_training_leaves_out_warned_blocked_and_unsettled_inbox_mail() {
+    let harness = Harness::new(Fake::new(PASSWORD), account());
+    without_junk_folder(&harness.server);
+    for (id, from, arrived) in [
+        ("ok1", "ana@example.org", long_ago()),
+        ("ok2", "bo@example.org", long_ago()),
+        ("warned", "PayPal <help@billing.example.net>", long_ago()),
+        ("blocked", "pest@example.net", long_ago()),
+        (
+            "unsettled",
+            "cy@example.org",
+            chrono::Utc::now() - chrono::TimeDelta::hours(1),
+        ),
+    ] {
+        let raw = mail(id, from, "Hello", 1, None);
+        harness.server.deliver_arrived(INBOX, &raw, arrived);
+    }
+    harness.server.fail("train", true);
+    harness.sign_in(PASSWORD).expect("a sign-in");
+    harness
+        .store
+        .block(&harness.key(), "pest@example.net", true);
+    harness.server.fail("train", false);
+    refreshed(&harness);
+    let filter = harness.store.junk_filter();
+    assert_eq!(filter.count(Class::Good), 2);
+    assert_eq!(filter.trained(&key_of("ok1")), Some(Class::Good));
+    assert_eq!(filter.trained(&key_of("ok2")), Some(Class::Good));
+    for left_out in ["warned", "blocked", "unsettled"] {
+        assert_eq!(filter.trained(&key_of(left_out)), None, "{left_out}");
+    }
+}
+
+#[test]
+fn first_training_without_a_junk_folder_trains_good_only_once() {
+    let harness = Harness::new(Fake::new(PASSWORD), account());
+    without_junk_folder(&harness.server);
+    let raw = mail("g1", "ana@example.org", "Lunch", 1, None);
+    harness.server.deliver_arrived(INBOX, &raw, long_ago());
+    harness.sign_in(PASSWORD).expect("a sign-in");
+    assert_eq!(harness.store.junk_filter().count(Class::Good), 1);
+    let first = harness.server.take_log();
+    assert!(first.contains(&format!("train {INBOX}")));
+    refreshed(&harness);
+    assert!(
+        !harness
+            .server
+            .take_log()
+            .iter()
+            .any(|entry| entry.starts_with("train"))
+    );
+}
+
+#[test]
+fn first_training_fetches_do_not_join_the_inbox_cache() {
+    let harness = signed_in(|fake| {
+        fake.deliver(SPAM, &mail("j1", "pest@example.net", "Offer", 1, None));
+        let raw = mail("g1", "ana@example.org", "Lunch", 2, None);
+        fake.deliver_arrived(INBOX, &raw, long_ago());
+    });
+    assert_eq!(harness.store.junk_filter().count(Class::Junk), 1);
+    let titles: Vec<String> = harness
+        .store
+        .conversations()
+        .iter()
+        .map(|conversation| conversation.title.clone())
+        .collect();
+    assert_eq!(titles, ["Lunch"]);
+    assert!(harness.held(&Scope::AllInboxes).len() == 1);
+}
+
+#[test]
+fn a_corrupt_filter_file_starts_empty_and_retrains() {
+    let harness = signed_in(|fake| {
+        fake.deliver(SPAM, &mail("j1", "pest@example.net", "Offer", 1, None));
+    });
+    assert_eq!(harness.store.junk_filter().count(Class::Junk), 1);
+    std::fs::write(
+        harness.dir.join("cache").join("junk-filter.json"),
+        "{\"junk\":",
+    )
+    .expect("a corrupted filter file");
+    harness.server.fail("train", true);
+    let reopened = Store::with_server(
+        harness.dir.join("config"),
+        harness.dir.join("cache"),
+        harness.server.clone(),
+        || {},
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _ = reopened.commands.send(crate::Command::Settle(sender));
+    receiver.recv_timeout(WAIT).expect("the worker to settle");
+    assert_eq!(reopened.junk_filter().count(Class::Junk), 0);
+    harness.server.fail("train", false);
+    reopened.refresh();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _ = reopened.commands.send(crate::Command::Settle(sender));
+    receiver.recv_timeout(WAIT).expect("the worker to settle");
+    assert_eq!(reopened.junk_filter().count(Class::Junk), 1);
+}
+
+#[test]
+fn first_training_resumes_after_a_restart_when_it_did_not_finish() {
+    let harness = Harness::new(Fake::new(PASSWORD), account());
+    harness
+        .server
+        .deliver(SPAM, &mail("j1", "pest@example.net", "Offer", 1, None));
+    harness.server.fail("train", true);
+    harness.sign_in(PASSWORD).expect("a sign-in");
+    assert_eq!(harness.store.junk_filter().count(Class::Junk), 0);
+    harness.server.fail("train", false);
+    refreshed(&harness);
+    assert_eq!(harness.store.junk_filter().count(Class::Junk), 1);
+}

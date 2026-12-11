@@ -60,6 +60,12 @@ pub(crate) trait Session: Sized + Send {
         mailbox: &mut Mailbox,
         terms: &[String],
     ) -> impl Future<Output = Result<usize, String>> + Send;
+    fn fetch_newest(
+        &mut self,
+        host: &str,
+        mailbox: &mut Mailbox,
+        newest: usize,
+    ) -> impl Future<Output = Result<(), String>> + Send;
     fn watch(
         self,
         host: &str,

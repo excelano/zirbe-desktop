@@ -1,14 +1,16 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::host;
+use crate::model::{Account, Message};
 use crate::trackers::hex;
+use crate::warnings;
 
 pub(crate) const TEXT_CAP: usize = 32 * 1024;
 pub(crate) const WORD_LENGTHS: std::ops::RangeInclusive<usize> = 3..=24;
@@ -20,6 +22,8 @@ pub(crate) const MOST_TOKENS: usize = 150;
 pub(crate) const MIN_STRENGTH: f64 = 0.1;
 pub(crate) const STRENGTH: f64 = 1.0;
 pub(crate) const UNKNOWN: f64 = 0.5;
+pub(crate) const FIRST_TRAINING: usize = 500;
+pub(crate) const SETTLED: TimeDelta = TimeDelta::days(1);
 const TRAILING_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
 pub struct Facts {
@@ -395,6 +399,51 @@ impl Filter {
 
     pub fn trained(&self, key: &str) -> Option<Class> {
         self.trained.get(key).copied()
+    }
+
+    pub(crate) fn train_first(
+        &mut self,
+        account: &Account,
+        blocked: &BTreeSet<String>,
+        junk: &[Message],
+        inbox: &[Message],
+        now: DateTime<Utc>,
+    ) {
+        let theirs = |message: &Message| {
+            !message
+                .from
+                .as_ref()
+                .is_some_and(|from| account.owns(&from.address))
+        };
+        for message in junk.iter().filter(|message| theirs(message)) {
+            self.train_new(message, Class::Junk);
+        }
+        let warned = warnings::sender_warned(inbox, account);
+        for (message, warned) in inbox.iter().zip(warned) {
+            let blocked = message
+                .from
+                .as_ref()
+                .is_some_and(|from| blocked.contains(&from.address.to_lowercase()));
+            let settled = message.arrived.is_some_and(|at| now - at >= SETTLED);
+            if theirs(message) && !warned && !blocked && settled {
+                self.train_new(message, Class::Good);
+            }
+        }
+    }
+
+    fn train_new(&mut self, message: &Message, class: Class) {
+        let key = message.junk_key();
+        if !self.trained.contains_key(&key) {
+            self.train(&key, &message.junk_tokens, class);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(&self, class: Class) -> u32 {
+        match class {
+            Class::Junk => self.junk,
+            Class::Good => self.good,
+        }
     }
 
     pub fn ready(&self) -> bool {
