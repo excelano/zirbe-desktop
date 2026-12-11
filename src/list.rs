@@ -73,7 +73,9 @@ pub fn row_title(conversation: &Conversation) -> String {
         .own_messages()
         .iter()
         .any(|message| !message.warnings.is_empty());
-    if warned {
+    if conversation.likely_junk {
+        format!("Likely junk · {}", title(conversation))
+    } else if warned {
         format!("⚠ {}", title(conversation))
     } else {
         title(conversation)
@@ -421,6 +423,13 @@ mod tests {
         assert_eq!(row_title(&fake), "⚠ Lunch");
         let plain = conversation(vec![warned(Vec::new())]);
         assert_eq!(row_title(&plain), "Lunch");
+    }
+
+    #[test]
+    fn a_likely_junk_conversation_s_row_says_so_instead_of_its_warning() {
+        let mut junk = conversation(vec![warned(vec![Warning::FakeReply])]);
+        junk.likely_junk = true;
+        assert_eq!(row_title(&junk), "Likely junk · Lunch");
     }
 
     #[test]

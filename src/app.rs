@@ -1862,6 +1862,14 @@ impl App {
         self.in_role(Role::Trash)
     }
 
+    fn offers_not_junk(&self, conversations: &[Conversation]) -> bool {
+        !conversations.is_empty()
+            && (self.in_role(Role::Junk)
+                || conversations
+                    .iter()
+                    .all(|conversation| conversation.likely_junk))
+    }
+
     fn in_role(&self, role: Role) -> bool {
         let Scope::Mailbox { account, name } = &self.scope else {
             return false;
@@ -1974,6 +1982,10 @@ impl App {
             chosen = Some(Change::Junk);
             ui.close();
         }
+        if self.offers_not_junk(targets) && ui.button("Not Junk").clicked() {
+            chosen = Some(Change::NotJunk);
+            ui.close();
+        }
         let trash = if self.in_trash() {
             "Delete Forever…"
         } else {
@@ -1999,7 +2011,17 @@ impl App {
             self.confirm_delete = Some(targets);
             return;
         }
+        let offer = if change == Change::Junk {
+            let trust = self.trust();
+            block_offer(&targets, &trust, &self.source.mail().accounts())
+                .map(|sender| (targets[0].account.clone(), sender))
+        } else {
+            None
+        };
         self.commit(targets, change);
+        if offer.is_some() {
+            self.confirm_block = offer;
+        }
     }
 
     fn commit(&mut self, targets: Vec<Conversation>, change: Change) {
@@ -4771,6 +4793,31 @@ fn alert_for(conversations: &[Conversation], arrival: &Arrival) -> Alert {
         .map_or(Alert::Default, |conversation| conversation.alert)
 }
 
+fn block_offer(
+    conversations: &[Conversation],
+    trust: &Trust,
+    accounts: &[Account],
+) -> Option<Person> {
+    let starters: Vec<&Person> = conversations
+        .iter()
+        .map(|conversation| {
+            conversation
+                .own_messages()
+                .first()
+                .and_then(|message| message.from.as_ref())
+        })
+        .collect::<Option<_>>()?;
+    let first = *starters.first()?;
+    let one_account = conversations
+        .iter()
+        .all(|conversation| conversation.account == conversations[0].account);
+    let one_sender = starters
+        .iter()
+        .all(|starter| starter.address.eq_ignore_ascii_case(&first.address));
+    let own = accounts.iter().any(|account| account.owns(&first.address));
+    (one_account && one_sender && !own && !trust.knows(&first.address)).then(|| first.clone())
+}
+
 fn likely_junk(conversations: &[Conversation], arrival: &Arrival) -> bool {
     conversation_of(conversations, arrival).is_some_and(|conversation| conversation.likely_junk)
 }
@@ -4791,7 +4838,7 @@ mod tests {
 
     use super::{
         App, Asking, Attached, Fetching, Origin, Pane, Purpose, Reading, Source, Unsubscribing,
-        Work, alert_for, badged, favorite_refusal, known_refusal, likely_junk, offers,
+        Work, alert_for, badged, block_offer, favorite_refusal, known_refusal, likely_junk, offers,
         opens_in_web_view,
     };
     use crate::bubbles::Choice;
@@ -4809,7 +4856,7 @@ mod tests {
     use crate::web_bubble::{Pressed, Shown, WebBubble};
     use std::cell::RefCell;
     use std::rc::Rc;
-    use zirbe_store::Group;
+    use zirbe_store::{Group, Scope};
 
     fn conversation(message_id: &str, alert: Alert) -> Conversation {
         Conversation {
@@ -4836,6 +4883,62 @@ mod tests {
                 flagged: false,
             }],
         }
+    }
+
+    fn started_by(address: &str) -> Conversation {
+        holding(vec![unread(address, &[])], Alert::Default)
+    }
+
+    #[test]
+    fn junk_offers_to_block_one_unknown_sender() {
+        let trust = Trust::new(&Settings::default(), &[]);
+        let one = [
+            started_by("promo@shop.example"),
+            started_by("PROMO@shop.example"),
+        ];
+        assert_eq!(
+            block_offer(&one, &trust, &me()).map(|sender| sender.address),
+            Some("promo@shop.example".to_string())
+        );
+        let two = [
+            started_by("promo@shop.example"),
+            started_by("other@shop.example"),
+        ];
+        assert_eq!(block_offer(&two, &trust, &me()), None);
+        assert_eq!(block_offer(&[], &trust, &me()), None);
+        assert_eq!(
+            block_offer(&[started_by("me@example.com")], &trust, &me()),
+            None
+        );
+    }
+
+    #[test]
+    fn junk_offers_no_block_for_a_known_sender() {
+        let mut settings = Settings::default();
+        settings.know("promo@shop.example").unwrap();
+        let trust = Trust::new(&settings, &[]);
+        assert_eq!(
+            block_offer(&[started_by("promo@shop.example")], &trust, &me()),
+            None
+        );
+    }
+
+    #[test]
+    fn not_junk_is_offered_in_the_junk_folder_and_on_likely_junk() {
+        let mut app = demo_app();
+        let ordinary = started_by("ana@example.org");
+        let mut marked = started_by("promo@shop.example");
+        marked.likely_junk = true;
+        assert!(!app.offers_not_junk(std::slice::from_ref(&ordinary)));
+        assert!(app.offers_not_junk(std::slice::from_ref(&marked)));
+        assert!(!app.offers_not_junk(&[ordinary.clone(), marked]));
+        assert!(!app.offers_not_junk(&[]));
+        let account = app.source.mail().accounts()[0].key();
+        app.scope = Scope::Mailbox {
+            account,
+            name: "Junk".into(),
+        };
+        assert!(app.offers_not_junk(&[ordinary]));
     }
 
     #[test]

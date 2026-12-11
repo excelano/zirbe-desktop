@@ -11,7 +11,7 @@ use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Copy, Draft, FolderInfo, Kind, MailSource,
     Message, Person, Reply, Role, Scope, Status, is_audio, is_video,
 };
-use zirbe_store::{Attendee, Filter, Invite, Method, Moment, mark_cards};
+use zirbe_store::{Attendee, Class, Filter, Invite, Method, Moment, mark_cards};
 
 use crate::settings::Settings;
 
@@ -22,7 +22,7 @@ pub struct Demo {
     conversations: Mutex<Arc<Vec<Conversation>>>,
     account: Mutex<Account>,
     blocked: Mutex<Vec<String>>,
-    filter: Arc<Filter>,
+    filter: Mutex<Arc<Filter>>,
 }
 
 fn person(name: &str, address: &str) -> Person {
@@ -175,6 +175,24 @@ fn kinds_of(message: &Message) -> Vec<Kind> {
     kinds.sort();
     kinds.dedup();
     kinds
+}
+
+fn junk_words() -> Vec<String> {
+    ["winner", "prize", "claim", "urgent", "lucky"]
+        .map(String::from)
+        .into()
+}
+
+fn trained_filter() -> Filter {
+    let good: Vec<String> = ["meeting", "agenda", "lunch", "hike", "garden"]
+        .map(String::from)
+        .into();
+    let mut filter = Filter::default();
+    for i in 0..TRAINED_EACH {
+        filter.train(&format!("demo-junk-{i}"), &junk_words(), Class::Junk);
+        filter.train(&format!("demo-good-{i}"), &good, Class::Good);
+    }
+    filter
 }
 
 fn settle(conversation: &mut Conversation) {
@@ -460,6 +478,7 @@ impl Demo {
         );
         let statement = person("notices@glenmoor-pay.example", "mail@quillmoor.example");
         let freight = person("Corin Vale", "corin@vale-freight.example");
+        let prize = person("Prize Desk", "winner@prize-desk.example");
         let conversations = vec![
             conversation(
                 "hike",
@@ -632,6 +651,19 @@ impl Demo {
                     },
                 ],
             ),
+            conversation(
+                "prize",
+                PRIZE,
+                vec![prize.clone()],
+                vec![Line {
+                    seen: false,
+                    ..line(
+                        prize.clone(),
+                        at(1, 16, 20),
+                        "Congratulations, you are our lucky winner. Claim your prize today, this urgent offer ends soon.",
+                    )
+                }],
+            ),
             archived(conversation(
                 "books",
                 "Book club: November",
@@ -652,6 +684,9 @@ impl Demo {
         ];
         let mut conversations = conversations;
         conversations.extend(meetings());
+        if let Some(prize) = conversations.iter_mut().find(|c| c.key == "prize") {
+            prize.messages[0].junk_tokens = junk_words();
+        }
         if let Some(hike) = conversations.iter_mut().find(|c| c.key == "hike") {
             hike.messages[0].invite = Some(zirbe_store::Invite {
                 method: zirbe_store::Method::Request,
@@ -688,7 +723,7 @@ impl Demo {
             conversations: Mutex::new(Arc::new(conversations)),
             account: Mutex::new(demo_account()),
             blocked: Mutex::new(Vec::new()),
-            filter: Arc::default(),
+            filter: Mutex::new(Arc::new(trained_filter())),
         }
     }
 }
@@ -735,7 +770,7 @@ impl MailSource for Demo {
     }
 
     fn junk_filter(&self) -> Arc<Filter> {
-        Arc::clone(&self.filter)
+        Arc::clone(&self.filter.lock().expect("demo lock"))
     }
 
     fn folders(&self, _account: &str) -> Vec<FolderInfo> {
@@ -861,6 +896,21 @@ impl MailSource for Demo {
                 Change::Move(name) => Some(name.clone()),
                 _ => None,
             };
+            if change == Change::NotJunk {
+                for message in conversation
+                    .messages
+                    .iter_mut()
+                    .filter(|message| scope.shows(&message.mailbox))
+                {
+                    message.mailbox = "INBOX".to_string();
+                    let mut filter = self.filter.lock().expect("demo lock");
+                    Arc::make_mut(&mut filter).train(
+                        &message.junk_key(),
+                        &message.junk_tokens,
+                        Class::Good,
+                    );
+                }
+            }
             let latest_received = conversation
                 .messages
                 .iter()
@@ -1013,6 +1063,8 @@ impl MailSource for Demo {
     }
 }
 
+const PRIZE: &str = "You have won a prize";
+const TRAINED_EACH: u32 = 20;
 const NEWSLETTER: &str = "Trail notes: December";
 const BUTTON_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAGAAAAAcCAIAAAARGi3VAAAAQElEQVR42u3QMQ0AAAgDsPlBCzrw7wAHPLxNqqCpaQ5RIEiQIEGCBAkShCBBggQJEiRIEIIECRIkSJAgQQgS9LPgVyYIBm+ZEAAAAABJRU5ErkJggg==";
 const LINKS: &str = "Spring offers at Lindenmoor";
@@ -1311,6 +1363,34 @@ mod tests {
             .iter()
             .flat_map(|message| message.warnings.clone())
             .collect()
+    }
+
+    #[test]
+    fn only_the_prize_conversation_is_likely_junk_and_not_junk_clears_it() {
+        let demo = Demo::new();
+        let judged = |demo: &Demo| {
+            let mut trust = Trust::new(&Settings::default(), &[]);
+            judge(
+                &demo.conversations(),
+                &mut trust,
+                &demo.accounts(),
+                &demo.junk_filter(),
+            )
+        };
+        let marked: Vec<String> = judged(&demo)
+            .into_iter()
+            .filter(|conversation| conversation.likely_junk)
+            .map(|conversation| conversation.key)
+            .collect();
+        assert_eq!(marked, ["prize"]);
+        let prize: Vec<Conversation> = demo
+            .conversations()
+            .iter()
+            .filter(|conversation| conversation.key == "prize")
+            .cloned()
+            .collect();
+        demo.change(&prize, &Scope::AllInboxes, Change::NotJunk);
+        assert!(judged(&demo).iter().all(|c| !c.likely_junk));
     }
 
     #[test]
