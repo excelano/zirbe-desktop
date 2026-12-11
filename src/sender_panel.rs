@@ -368,6 +368,7 @@ mod tests {
             pinned: false,
             alert: Alert::Default,
             known: false,
+            likely_junk: false,
             copies: Vec::new(),
         }
     }
@@ -386,6 +387,7 @@ mod tests {
             ],
             &mut trust,
             &accounts,
+            &zirbe_store::Filter::default(),
         );
         let greeting = &judged[1].messages[0];
         assert!(greeting.warnings.is_empty());

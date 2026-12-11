@@ -370,6 +370,7 @@ pub struct Conversation {
     pub alert: Alert,
     pub copies: Vec<Copy>,
     pub known: bool,
+    pub likely_junk: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

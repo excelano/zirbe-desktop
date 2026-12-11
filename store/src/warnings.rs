@@ -252,6 +252,7 @@ pub fn sender_warned(messages: &[Message], account: &Account) -> Vec<bool> {
                 alert: Alert::default(),
                 copies: Vec::new(),
                 known: false,
+                likely_junk: false,
             };
             warnings(&alone, &judge)
                 .remove(0)

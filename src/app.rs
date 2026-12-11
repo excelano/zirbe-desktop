@@ -13,9 +13,10 @@ use eframe::egui::{
     ScrollArea, TextEdit, Ui, UiBuilder, pos2,
 };
 use zirbe_store::{
-    Account, Alert, Arrival, Change, Conversation, Draft, FolderInfo, Group, INBOX, Invite, Kind,
-    Link, MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope, Status, Store, Verdict,
-    Warning, address_domain, by_bytes, shown_address, shown_name, too_broad_sender,
+    Account, Alert, Arrival, Change, Conversation, Draft, Filter as JunkFilter, FolderInfo, Group,
+    INBOX, Invite, Kind, Link, MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope,
+    Status, Store, Verdict, Warning, address_domain, by_bytes, shown_address, shown_name,
+    too_broad_sender,
 };
 
 use crate::audio::{self, Audio};
@@ -497,6 +498,7 @@ struct LinkPanel {
 
 struct Judged {
     source: Arc<Vec<Conversation>>,
+    junk_filter: Arc<JunkFilter>,
     trust: Arc<Trust>,
     view: Arc<Vec<Conversation>>,
 }
@@ -681,10 +683,10 @@ impl App {
 
     fn judged(&mut self) -> &Judged {
         let source = self.source.mail().conversations();
-        let current = self
-            .judged
-            .as_ref()
-            .is_some_and(|judged| Arc::ptr_eq(&judged.source, &source));
+        let junk_filter = self.source.mail().junk_filter();
+        let current = self.judged.as_ref().is_some_and(|judged| {
+            Arc::ptr_eq(&judged.source, &source) && Arc::ptr_eq(&judged.junk_filter, &junk_filter)
+        });
         if self.rejudge || !current {
             let people = self
                 .settings
@@ -698,9 +700,15 @@ impl App {
                 .collect();
             self.source.mail().set_people(people);
             let mut trust = Trust::new(&self.settings, self.contacts.people());
-            let view = trust::judge(&source, &mut trust, &self.source.mail().accounts());
+            let view = trust::judge(
+                &source,
+                &mut trust,
+                &self.source.mail().accounts(),
+                &junk_filter,
+            );
             self.judged = Some(Judged {
                 source,
+                junk_filter,
                 trust: Arc::new(trust),
                 view: Arc::new(view),
             });
@@ -1484,15 +1492,16 @@ impl App {
         let arrivals: Vec<Arrival> = arrivals
             .into_iter()
             .filter(|arrival| {
-                self.settings.notifies(
-                    &arrival.kinds,
-                    arrival.address.as_deref(),
-                    alert_for(&conversations, arrival),
-                    arrival
-                        .address
-                        .as_deref()
-                        .is_some_and(|address| trust.knows(address)),
-                )
+                !likely_junk(&conversations, arrival)
+                    && self.settings.notifies(
+                        &arrival.kinds,
+                        arrival.address.as_deref(),
+                        alert_for(&conversations, arrival),
+                        arrival
+                            .address
+                            .as_deref()
+                            .is_some_and(|address| trust.knows(address)),
+                    )
             })
             .collect();
         let arrivals: Vec<Arrival> = arrivals
@@ -4690,7 +4699,10 @@ fn badged(
     trust: &Trust,
 ) -> u32 {
     let mut count = 0;
-    for conversation in conversations {
+    for conversation in conversations
+        .iter()
+        .filter(|conversation| !conversation.likely_junk)
+    {
         let account = accounts
             .iter()
             .find(|account| account.key() == conversation.account);
@@ -4740,20 +4752,27 @@ fn in_web_bubble(conversation: &Conversation) -> Option<&Message> {
     opens_in_web_view(conversation).filter(|message| message.invite.is_none())
 }
 
+fn conversation_of<'a>(
+    conversations: &'a [Conversation],
+    arrival: &Arrival,
+) -> Option<&'a Conversation> {
+    let id = arrival.message_id.as_ref()?;
+    conversations.iter().find(|conversation| {
+        conversation.account == arrival.account
+            && conversation
+                .copies
+                .iter()
+                .any(|copy| copy.message_id.as_ref() == Some(id))
+    })
+}
+
 fn alert_for(conversations: &[Conversation], arrival: &Arrival) -> Alert {
-    arrival
-        .message_id
-        .as_ref()
-        .and_then(|id| {
-            conversations.iter().find(|conversation| {
-                conversation.account == arrival.account
-                    && conversation
-                        .copies
-                        .iter()
-                        .any(|copy| copy.message_id.as_ref() == Some(id))
-            })
-        })
+    conversation_of(conversations, arrival)
         .map_or(Alert::Default, |conversation| conversation.alert)
+}
+
+fn likely_junk(conversations: &[Conversation], arrival: &Arrival) -> bool {
+    conversation_of(conversations, arrival).is_some_and(|conversation| conversation.likely_junk)
 }
 
 #[cfg(test)]
@@ -4772,7 +4791,8 @@ mod tests {
 
     use super::{
         App, Asking, Attached, Fetching, Origin, Pane, Purpose, Reading, Source, Unsubscribing,
-        Work, alert_for, badged, favorite_refusal, known_refusal, offers, opens_in_web_view,
+        Work, alert_for, badged, favorite_refusal, known_refusal, likely_junk, offers,
+        opens_in_web_view,
     };
     use crate::bubbles::Choice;
     use crate::composer::Composer;
@@ -4806,6 +4826,7 @@ mod tests {
             pinned: false,
             alert,
             known: false,
+            likely_junk: false,
             copies: vec![Copy {
                 mailbox: "INBOX".into(),
                 uid: 1,
@@ -4990,6 +5011,39 @@ mod tests {
                 &settings,
                 &Trust::new(&settings, &[])
             ),
+            1
+        );
+    }
+
+    #[test]
+    fn a_likely_junk_arrival_does_not_notify() {
+        let mut junk = conversation("<a@x>", Alert::Default);
+        junk.likely_junk = true;
+        let conversations = [junk, conversation("<b@x>", Alert::Default)];
+        assert!(likely_junk(&conversations, &arrival(Some("<a@x>"))));
+        assert!(!likely_junk(&conversations, &arrival(Some("<b@x>"))));
+        assert!(!likely_junk(&conversations, &arrival(Some("<c@x>"))));
+        assert!(!likely_junk(&conversations, &arrival(None)));
+        let mut elsewhere = conversation("<a@x>", Alert::Default);
+        elsewhere.likely_junk = true;
+        elsewhere.account = "other@example.com".into();
+        assert!(!likely_junk(&[elsewhere], &arrival(Some("<a@x>"))));
+    }
+
+    #[test]
+    fn badge_leaves_out_likely_junk() {
+        let settings = Settings::default();
+        let mut junk = holding(
+            vec![unread("a@x.example", &[Kind::PlainText])],
+            Alert::Default,
+        );
+        junk.likely_junk = true;
+        let kept = holding(
+            vec![unread("b@x.example", &[Kind::PlainText])],
+            Alert::Default,
+        );
+        assert_eq!(
+            badged(&me(), &[junk, kept], &settings, &Trust::new(&settings, &[])),
             1
         );
     }
@@ -5938,7 +5992,12 @@ mod tests {
         let mut greeting = conversation("<b@x>", Alert::Default);
         greeting.messages = vec![unread("y@vendor.example", &[])];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        crate::trust::judge(&[signing, greeting], &mut trust, &me());
+        crate::trust::judge(
+            &[signing, greeting],
+            &mut trust,
+            &me(),
+            &zirbe_store::Filter::default(),
+        );
         trust
     }
 

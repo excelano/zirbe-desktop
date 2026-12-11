@@ -100,6 +100,7 @@ mod tests {
             pinned: false,
             alert: crate::model::Alert::Default,
             known: false,
+            likely_junk: false,
             copies: messages.iter().map(crate::model::Copy::of).collect(),
             messages,
             starts_with_context: false,

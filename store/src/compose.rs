@@ -360,6 +360,7 @@ mod tests {
             pinned: false,
             alert: crate::model::Alert::Default,
             known: false,
+            likely_junk: false,
             copies: Vec::new(),
         }
     }

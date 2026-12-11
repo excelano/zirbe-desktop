@@ -22,6 +22,7 @@ pub struct Demo {
     conversations: Mutex<Arc<Vec<Conversation>>>,
     account: Mutex<Account>,
     blocked: Mutex<Vec<String>>,
+    filter: Arc<Filter>,
 }
 
 fn person(name: &str, address: &str) -> Person {
@@ -137,6 +138,7 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
         pinned: false,
         alert: Alert::Default,
         known: false,
+        likely_junk: false,
         copies: Vec::new(),
     };
     settle(&mut found);
@@ -686,6 +688,7 @@ impl Demo {
             conversations: Mutex::new(Arc::new(conversations)),
             account: Mutex::new(demo_account()),
             blocked: Mutex::new(Vec::new()),
+            filter: Arc::default(),
         }
     }
 }
@@ -732,7 +735,7 @@ impl MailSource for Demo {
     }
 
     fn junk_filter(&self) -> Arc<Filter> {
-        Arc::default()
+        Arc::clone(&self.filter)
     }
 
     fn folders(&self, _account: &str) -> Vec<FolderInfo> {
@@ -1291,7 +1294,12 @@ mod tests {
     fn judged() -> Vec<Conversation> {
         let demo = Demo::new();
         let mut trust = Trust::new(&Settings::default(), &[]);
-        judge(&demo.conversations(), &mut trust, &demo.accounts())
+        judge(
+            &demo.conversations(),
+            &mut trust,
+            &demo.accounts(),
+            &zirbe_store::Filter::default(),
+        )
     }
 
     fn warnings_of(judged: &[Conversation], key: &str) -> Vec<Warning> {

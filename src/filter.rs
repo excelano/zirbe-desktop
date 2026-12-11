@@ -273,6 +273,7 @@ mod tests {
             pinned: false,
             alert: Alert::Default,
             known: false,
+            likely_junk: false,
             copies: Vec::new(),
         }
     }
