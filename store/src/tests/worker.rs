@@ -8,7 +8,8 @@ use chrono::TimeZone;
 use super::fake::{DRAFTS, Fake, Folder, SENT, SPAM, TRASH};
 use super::harness::{Harness, WAIT};
 use crate::{
-    Account, Alert, Arrival, Change, Draft, INBOX, Kind, MailSource, Person, Scope, Status, Store,
+    Account, Alert, Arrival, Change, Class, Draft, INBOX, Kind, MailSource, Person, Scope, Status,
+    Store,
 };
 
 const PASSWORD: &str = "right";
@@ -1345,4 +1346,128 @@ fn a_cache_written_before_tokens_loads() {
     let message: crate::Message = serde_json::from_value(value).expect("an old message");
     assert!(message.junk_tokens.is_empty());
     assert_eq!(message.arrived, None);
+}
+
+fn keys_of(harness: &Harness<Fake>, title: &str) -> Vec<(String, bool)> {
+    let conversation = harness
+        .store
+        .conversations()
+        .iter()
+        .find(|conversation| conversation.title == title)
+        .cloned()
+        .expect("the conversation");
+    conversation
+        .messages
+        .iter()
+        .map(|message| {
+            let own = message.from.as_ref().is_some_and(|from| from.address == ME);
+            (message.junk_key(), own)
+        })
+        .collect()
+}
+
+fn change(harness: &Harness<Fake>, scope: &Scope, title: &str, change: Change) {
+    let conversation = harness
+        .held(scope)
+        .into_iter()
+        .find(|conversation| conversation.title == title)
+        .expect("the conversation");
+    harness.store.change(&[conversation], scope, change);
+    harness.settle();
+}
+
+#[test]
+fn junk_trains_the_conversations_messages_from_others_as_junk() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "pest@example.net", "Offer", 1, None));
+        fake.deliver(INBOX, &mail("b", ME, "Offer", 2, Some("a")));
+    });
+    let keys = keys_of(&harness, "Offer");
+    assert_eq!(keys.len(), 2);
+    change(&harness, &Scope::AllInboxes, "Offer", Change::Junk);
+    let filter = harness.store.junk_filter();
+    for (key, own) in keys {
+        let expected = if own { None } else { Some(Class::Junk) };
+        assert_eq!(filter.trained(&key), expected);
+    }
+}
+
+#[test]
+fn not_junk_in_the_junk_folder_moves_back_to_inbox_and_trains_good() {
+    let harness = signed_in(|fake| {
+        fake.deliver(SPAM, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    let junk = harness.folder(SPAM);
+    harness.store.open(&junk);
+    harness.settle();
+    let keys = keys_of(&harness, "Lunch");
+    harness.server.take_log();
+    change(&harness, &junk, "Lunch", Change::NotJunk);
+    assert!(
+        harness
+            .server
+            .take_log()
+            .contains(&"move INBOX.spam [1] -> INBOX".to_string())
+    );
+    harness.store.refresh();
+    harness.settle();
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Lunch"]);
+    let filter = harness.store.junk_filter();
+    assert_eq!(filter.trained(&keys[0].0), Some(Class::Good));
+}
+
+#[test]
+fn not_junk_in_the_inbox_trains_good_and_moves_nothing() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    let keys = keys_of(&harness, "Lunch");
+    harness.server.take_log();
+    change(&harness, &Scope::AllInboxes, "Lunch", Change::NotJunk);
+    let log = harness.server.take_log();
+    assert!(
+        log.iter()
+            .all(|line| !line.starts_with("move") && !line.starts_with("copy")),
+        "{log:?}"
+    );
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Lunch"]);
+    assert_eq!(harness.unread(INBOX), 1);
+    let filter = harness.store.junk_filter();
+    assert_eq!(filter.trained(&keys[0].0), Some(Class::Good));
+}
+
+#[test]
+fn the_filter_survives_a_restart() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "pest@example.net", "Offer", 1, None));
+    });
+    let keys = keys_of(&harness, "Offer");
+    change(&harness, &Scope::AllInboxes, "Offer", Change::Junk);
+    let reopened = Store::with_server(
+        harness.dir.join("config"),
+        harness.dir.join("cache"),
+        harness.server.clone(),
+        || {},
+    );
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _ = reopened.commands.send(crate::Command::Settle(sender));
+    receiver.recv_timeout(WAIT).expect("the worker to settle");
+    assert_eq!(
+        reopened.junk_filter().trained(&keys[0].0),
+        Some(Class::Junk)
+    );
+}
+
+#[test]
+fn blocking_moves_do_not_train() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "pest@example.net", "Offer", 1, None));
+    });
+    let keys = keys_of(&harness, "Offer");
+    harness
+        .store
+        .block(&harness.key(), "pest@example.net", true);
+    harness.settle();
+    assert_eq!(harness.server.uids(SPAM).len(), 1);
+    assert_eq!(harness.store.junk_filter().trained(&keys[0].0), None);
 }

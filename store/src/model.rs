@@ -128,6 +128,7 @@ pub enum Change {
     Archive,
     Trash,
     Junk,
+    NotJunk,
     Move(String),
     Delete,
     Flag(bool),

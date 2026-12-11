@@ -11,7 +11,7 @@ use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Copy, Draft, FolderInfo, Kind, MailSource,
     Message, Person, Reply, Role, Scope, Status, is_audio, is_video,
 };
-use zirbe_store::{Attendee, Invite, Method, Moment, mark_cards};
+use zirbe_store::{Attendee, Filter, Invite, Method, Moment, mark_cards};
 
 use crate::settings::Settings;
 
@@ -729,6 +729,10 @@ impl MailSource for Demo {
 
     fn conversations(&self) -> Arc<Vec<Conversation>> {
         Arc::clone(&self.conversations.lock().expect("demo lock"))
+    }
+
+    fn junk_filter(&self) -> Arc<Filter> {
+        Arc::default()
     }
 
     fn folders(&self, _account: &str) -> Vec<FolderInfo> {

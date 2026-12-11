@@ -10,6 +10,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::junk::Filter;
 use crate::model::{Account, Alert, FolderInfo, Message};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -265,6 +266,14 @@ pub(crate) fn save_data(
     write_text(path, &text)?;
     *written = Some(fingerprint);
     Ok(())
+}
+
+pub(crate) fn load_filter(path: &Path) -> Filter {
+    read(path).unwrap_or_default()
+}
+
+pub(crate) fn save_filter(path: &Path, filter: &Filter) -> Result<(), String> {
+    write(path, filter)
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {

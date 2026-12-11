@@ -14,11 +14,14 @@ pub(crate) fn targets(
         .iter()
         .filter(|copy| copy.uid != 0 && !copy.mailbox.is_empty());
     let chosen: Vec<_> = match change {
-        Change::Archive | Change::Trash | Change::Junk | Change::Move(_) | Change::Delete => {
-            on_server
-                .filter(|copy| scope.shows(&copy.mailbox))
-                .collect()
-        }
+        Change::Archive
+        | Change::Trash
+        | Change::Junk
+        | Change::NotJunk
+        | Change::Move(_)
+        | Change::Delete => on_server
+            .filter(|copy| scope.shows(&copy.mailbox))
+            .collect(),
         Change::Flag(true) => {
             let all: Vec<_> = on_server.collect();
             let latest = all.iter().rev().find(|copy| scope.shows(&copy.mailbox));

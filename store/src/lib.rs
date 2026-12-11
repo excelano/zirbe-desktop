@@ -276,6 +276,7 @@ pub trait MailSource {
     fn status(&self) -> Status;
     fn accounts(&self) -> Vec<Account>;
     fn conversations(&self) -> Arc<Vec<Conversation>>;
+    fn junk_filter(&self) -> Arc<Filter>;
     fn folders(&self, account: &str) -> Vec<FolderInfo>;
     fn loaded(&self, scope: &Scope) -> bool;
     fn open(&self, scope: &Scope);
@@ -365,6 +366,7 @@ struct Snapshot {
     fetched: HashMap<String, BTreeSet<String>>,
     locked: BTreeSet<String>,
     blocked: HashMap<String, Vec<String>>,
+    junk_filter: Arc<Filter>,
 }
 
 enum Command {
@@ -495,6 +497,7 @@ impl Store {
             size_limits: HashMap::new(),
             arrived: Vec::new(),
             people: HashSet::new(),
+            filter: Arc::default(),
         };
         std::thread::Builder::new()
             .name("mail sync".into())
@@ -565,6 +568,17 @@ impl MailSource for Store {
                 .read()
                 .expect("published lock")
                 .conversations,
+        )
+    }
+
+    fn junk_filter(&self) -> Arc<Filter> {
+        Arc::clone(
+            &self
+                .shared
+                .published
+                .read()
+                .expect("published lock")
+                .junk_filter,
         )
     }
 
@@ -722,7 +736,8 @@ impl MailSource for Store {
             if targets.is_empty() && !matches!(change, Change::Pin(_) | Change::Alert(_)) {
                 continue;
             }
-            if change.leaves() {
+            let moves_out = change.leaves() || (change == Change::NotJunk && !scope.shows(INBOX));
+            if moves_out {
                 self.shared.hide(account, &keys);
             }
             let _ = self.commands.send(Command::Change {
@@ -1037,6 +1052,7 @@ struct Worker<S: Server> {
     size_limits: HashMap<String, u64>,
     arrived: Vec<Arrival>,
     people: HashSet<String>,
+    filter: Arc<Filter>,
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -1060,6 +1076,8 @@ impl<S: Server> Worker<S> {
             let data = blocking(move || cache::load_data(&path)).await;
             self.data.insert(account.key(), data);
         }
+        let path = self.filter_path();
+        self.filter = Arc::new(blocking(move || cache::load_filter(&path)).await);
         self.publish();
         for account in self.accounts.clone() {
             self.watch(account);
@@ -1412,9 +1430,22 @@ impl<S: Server> Worker<S> {
             fetched,
             locked: self.locked.clone(),
             blocked,
+            junk_filter: Arc::clone(&self.filter),
         };
         drop(published);
         (self.shared.notify)();
+    }
+
+    fn filter_path(&self) -> PathBuf {
+        self.cache_dir.join("junk-filter.json")
+    }
+
+    fn save_filter(&self) {
+        if let Err(error) = cache::save_filter(&self.filter_path(), &self.filter) {
+            self.set_status(Status::Failed(format!(
+                "The junk filter was not saved: {error}"
+            )));
+        }
     }
 
     fn save_accounts(&self) {
@@ -1841,7 +1872,7 @@ impl<S: Server> Worker<S> {
         change: Change,
         targets: Vec<Target>,
     ) {
-        if change.leaves() {
+        if change.leaves() || change == Change::NotJunk {
             self.shared.unhide(account, &keys);
         }
         let Some(known) = self.account(account) else {
@@ -1874,9 +1905,18 @@ impl<S: Server> Worker<S> {
                     }
                 }
             }
+            Change::NotJunk => actions::role_folder(&data.folders, Role::Junk)
+                .filter(|junk| targets.iter().any(|(name, _)| name == junk))
+                .map(|_| Ok(INBOX.to_string())),
             Change::Move(name) => Some(Ok(name.clone())),
             _ => None,
         };
+        let class = match &change {
+            Change::Junk => Some(Class::Junk),
+            Change::NotJunk => Some(Class::Good),
+            _ => None,
+        };
+        let mut trained = false;
         let mut by_mailbox: BTreeMap<String, Vec<u32>> = BTreeMap::new();
         for (name, uid) in &targets {
             let Some(mailbox) = data.mailbox_mut(name) else {
@@ -1887,9 +1927,22 @@ impl<S: Server> Worker<S> {
                 continue;
             };
             let was_unread = !message.seen;
+            if let Some(class) = class
+                && !message
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| known.owns(&from.address))
+            {
+                trained |= Arc::make_mut(&mut self.filter).train(
+                    &message.junk_key(),
+                    &message.junk_tokens,
+                    class,
+                );
+            }
             match &change {
                 Change::Flag(on) => message.flagged = *on,
                 Change::Read(on) => message.seen = *on,
+                Change::NotJunk if destination.is_none() => {}
                 _ => {
                     mailbox.messages.remove(uid);
                 }
@@ -1899,6 +1952,7 @@ impl<S: Server> Worker<S> {
                 Change::Read(true) if was_unread => -1,
                 Change::Read(false) if !was_unread => 1,
                 Change::Flag(_) | Change::Read(_) | Change::Pin(_) | Change::Alert(_) => 0,
+                Change::NotJunk if destination.is_none() => 0,
                 _ if was_unread => -1,
                 _ => 0,
             };
@@ -1906,7 +1960,7 @@ impl<S: Server> Worker<S> {
                 folder.unread = (folder.unread as i64 + unread_change).max(0) as u32;
             }
         }
-        if change.leaves() {
+        if change.leaves() || (change == Change::NotJunk && destination.is_some()) {
             for id in &ids {
                 data.started.remove(id);
             }
@@ -1953,6 +2007,9 @@ impl<S: Server> Worker<S> {
             }
         }
         self.save_data(account);
+        if trained {
+            self.save_filter();
+        }
         self.publish();
         if !owed {
             return;
