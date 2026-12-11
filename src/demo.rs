@@ -81,6 +81,8 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
                     .collect()
             };
             Message {
+                junk_tokens: Vec::new(),
+                arrived: None,
                 mailbox: if mine { "Sent" } else { "INBOX" }.to_string(),
                 uid: index as u32 + 1,
                 message_id: Some(format!("<{key}.{index}@example.com>")),
@@ -766,6 +768,8 @@ impl MailSource for Demo {
             })
             .map(|conversation| conversation.key.clone());
         let message = Message {
+            junk_tokens: Vec::new(),
+            arrived: None,
             mailbox: "Sent".into(),
             uid: 0,
             message_id: Some(format!(

@@ -4855,6 +4855,8 @@ mod tests {
 
     fn unread(from: &str, kinds: &[Kind]) -> Message {
         Message {
+            junk_tokens: Vec::new(),
+            arrived: None,
             mailbox: "INBOX".into(),
             uid: 1,
             message_id: None,

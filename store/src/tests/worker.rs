@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use chrono::TimeZone;
+
 use super::fake::{DRAFTS, Fake, Folder, SENT, SPAM, TRASH};
 use super::harness::{Harness, WAIT};
 use crate::{
@@ -1274,4 +1276,73 @@ fn a_reply_not_yet_filed_in_sent_is_the_users() {
     assert!(harness.server.uids(SENT).is_empty());
     let conversations = harness.store.conversations();
     assert!(conversations[0].messages[0].in_sent);
+}
+
+fn held_message(harness: &Harness<Fake>, id: &str) -> crate::Message {
+    harness
+        .held(&harness.folder(INBOX))
+        .into_iter()
+        .flat_map(|conversation| conversation.messages)
+        .find(|message| message.message_id.as_deref() == Some(&format!("<{id}@example.org>")))
+        .expect("the message")
+}
+
+#[test]
+fn a_synced_message_holds_its_filter_tokens_and_arrival() {
+    let arrived = chrono::Utc
+        .with_ymd_and_hms(2026, 11, 16, 10, 30, 0)
+        .unwrap();
+    let raw = format!(
+        "From: ana@example.org\r\nTo: {ME}\r\nSubject: Lunch\r\n\
+         Date: Mon, 16 Nov 2026 10:01:00 +0000\r\nMessage-ID: <p1@example.org>\r\n\
+         X-Spam-Flag: YES\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nPineapple pizza today.\r\n"
+    );
+    let harness = signed_in(|fake| {
+        fake.deliver_arrived(INBOX, &raw, arrived);
+    });
+    let message = held_message(&harness, "p1");
+    assert!(message.junk_tokens.contains(&"spam-flag:yes".to_string()));
+    assert!(message.junk_tokens.contains(&"pineapple".to_string()));
+    assert_eq!(message.arrived, Some(arrived));
+}
+
+#[test]
+fn an_html_only_message_is_tokenized_from_its_html() {
+    let raw = format!(
+        "From: news@example.org\r\nTo: {ME}\r\nSubject: News\r\n\
+         Date: Mon, 16 Nov 2026 10:05:00 +0000\r\nMessage-ID: <h1@example.org>\r\n\
+         Content-Type: text/html; charset=utf-8\r\n\r\n\
+         <script>trackingscript()</script><p>Visit <a href=\"https://shop.example.net/sale\">our sale</a></p>\r\n"
+    );
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &raw);
+    });
+    let message = held_message(&harness, "h1");
+    assert!(
+        message
+            .junk_tokens
+            .iter()
+            .any(|token| token.starts_with("url:"))
+    );
+    assert!(message.junk_tokens.contains(&"sale".to_string()));
+    assert!(
+        !message
+            .junk_tokens
+            .iter()
+            .any(|token| token.contains("trackingscript"))
+    );
+}
+
+#[test]
+fn a_cache_written_before_tokens_loads() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("old", "ana@example.org", "Old", 1, None));
+    });
+    let mut value = serde_json::to_value(held_message(&harness, "old")).expect("json");
+    let fields = value.as_object_mut().expect("an object");
+    fields.remove("junk_tokens");
+    fields.remove("arrived");
+    let message: crate::Message = serde_json::from_value(value).expect("an old message");
+    assert!(message.junk_tokens.is_empty());
+    assert_eq!(message.arrived, None);
 }

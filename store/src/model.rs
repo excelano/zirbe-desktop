@@ -216,6 +216,10 @@ pub struct Message {
     pub waiting: bool,
     #[serde(default)]
     pub kinds: Vec<Kind>,
+    #[serde(default)]
+    pub junk_tokens: Vec<String>,
+    #[serde(default)]
+    pub arrived: Option<DateTime<Utc>>,
     #[serde(skip)]
     pub card: Option<Card>,
     #[serde(skip)]
@@ -318,6 +322,15 @@ impl Invite {
 }
 
 impl Message {
+    pub fn junk_key(&self) -> String {
+        crate::junk::message_key(
+            self.message_id.as_deref(),
+            self.from.as_ref().map(|from| from.address.as_str()),
+            self.date,
+            &self.subject,
+        )
+    }
+
     pub fn in_inbox(&self) -> bool {
         self.mailbox.eq_ignore_ascii_case(INBOX)
     }

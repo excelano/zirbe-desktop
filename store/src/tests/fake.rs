@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use tokio::sync::Notify;
 
 use crate::cache::Mailbox;
@@ -25,6 +25,7 @@ pub(crate) struct Stored {
     pub raw: Vec<u8>,
     pub seen: bool,
     pub flagged: bool,
+    pub arrived: Option<DateTime<Utc>>,
 }
 
 pub(crate) struct Folder {
@@ -53,6 +54,7 @@ impl Folder {
                 raw,
                 seen,
                 flagged: false,
+                arrived: None,
             },
         );
         uid
@@ -145,6 +147,18 @@ impl Fake {
         if folder == INBOX {
             self.news.notify_one();
         }
+        uid
+    }
+
+    pub(crate) fn deliver_arrived(&self, folder: &str, raw: &str, arrived: DateTime<Utc>) -> u32 {
+        let uid = self.deliver(folder, raw);
+        self.state()
+            .folder(folder)
+            .expect("a folder to deliver to")
+            .messages
+            .get_mut(&uid)
+            .expect("the delivered message")
+            .arrived = Some(arrived);
         uid
     }
 
@@ -317,7 +331,7 @@ fn parse(name: &str, uid: u32, stored: &Stored) -> Option<crate::model::Message>
         seen: stored.seen,
         header: &stored.raw,
         body: Body::Whole,
-        arrived: Some(Utc::now()),
+        arrived: Some(stored.arrived.unwrap_or_else(Utc::now)),
     })?;
     message.flagged = stored.flagged;
     Some(message)

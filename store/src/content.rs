@@ -81,6 +81,27 @@ fn inline_plain_text(part: &MessagePart<'_>) -> bool {
             .is_some_and(|disposition| disposition.ctype().eq_ignore_ascii_case("attachment"))
 }
 
+/// The text the junk filter reads: the first plain text part in MIME order,
+/// else the first HTML part, and whether it is HTML.
+pub(crate) fn filter_source(message: &mail_parser::Message<'_>) -> (String, bool) {
+    let found = |kind: &str| {
+        message
+            .parts()
+            .filter(|part| part.is_content_type("text", kind))
+            .filter(|part| {
+                part.attachment_name().is_none()
+                    && !part.content_disposition().is_some_and(|disposition| {
+                        disposition.ctype().eq_ignore_ascii_case("attachment")
+                    })
+            })
+            .find_map(|part| part_text(&part).map(Cow::into_owned))
+    };
+    match found("plain") {
+        Some(text) => (text, false),
+        None => (found("html").unwrap_or_default(), true),
+    }
+}
+
 /// Pieces of body text in order, each trimmed at its end, blank ones left
 /// out, a blank line between them.
 pub(crate) fn joined(pieces: impl IntoIterator<Item = impl AsRef<str>>) -> String {

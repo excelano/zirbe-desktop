@@ -10,7 +10,9 @@ use std::borrow::Cow;
 use mail_parser::decoders::charsets::charset_decoder;
 use mail_parser::{AddressList, HeaderName, MessageParser};
 
+use crate::attachments;
 use crate::content::{self, Listed};
+use crate::junk;
 use crate::kinds::{self, Part};
 use crate::model::{Message, Person};
 
@@ -42,11 +44,12 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
     let parser = MessageParser::default();
     let headers = parser.parse(fetched.header)?;
     let mut invite = None;
-    let (text, listed, partial, html, facts, designed) = match &fetched.body {
+    let (text, listed, partial, html, facts, designed, source) = match &fetched.body {
         Body::Whole => {
             let text = content::text_of(&headers);
             let facts = content::facts(&headers, &text);
             let designed = facts.html && content::designed(&headers);
+            let source = content::filter_source(&headers);
             (
                 text,
                 content::listed_files(&headers),
@@ -54,6 +57,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
                 facts.html,
                 facts,
                 designed,
+                source,
             )
         }
         Body::FirstPart {
@@ -69,9 +73,11 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         } => {
             let mut raw = mime.unwrap_or(b"Content-Type: text/plain\r\n\r\n").to_vec();
             raw.extend_from_slice(data);
-            let first = parser
-                .parse(&raw)
-                .map(|part| content::text_of(&part))
+            let leaf = parser.parse(&raw);
+            let first = leaf.as_ref().map(content::text_of).unwrap_or_default();
+            let source = leaf
+                .as_ref()
+                .map(content::filter_source)
                 .unwrap_or_default();
             let text = content::joined(std::iter::once(&first).chain(trailing));
             let mut facts = content::facts(&headers, &text);
@@ -91,7 +97,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
                 .filter(|file| !(readable && file.embedded))
                 .cloned()
                 .collect();
-            (text, listed, true, *html, facts, false)
+            (text, listed, true, *html, facts, false, source)
         }
     };
     let date = headers
@@ -99,6 +105,51 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         .and_then(|date| Utc.timestamp_opt(date.to_timestamp(), 0).single())
         .or(fetched.arrived)
         .unwrap_or_else(Utc::now);
+    let from = headers
+        .from()
+        .and_then(|list| people(list).into_iter().next());
+    let reply_to = headers.reply_to().map(people).unwrap_or_default();
+    let list = headers.headers().iter().any(|header| {
+        matches!(
+            header.name(),
+            HeaderName::ListId | HeaderName::ListUnsubscribe
+        )
+    });
+    let subject = headers.subject().unwrap_or_default().trim().to_string();
+    let spam = headers
+        .headers()
+        .iter()
+        .map(|header| {
+            (
+                header.name().to_string(),
+                String::from_utf8_lossy(header.raw_value()).into_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let (spam_flag, spam_score) = junk::spam_facts(&spam);
+    let mut attachment_groups: Vec<String> = listed
+        .iter()
+        .map(|file| {
+            attachments::by_name(&file.name, &file.mime)
+                .group
+                .name()
+                .to_string()
+        })
+        .collect();
+    attachment_groups.sort();
+    attachment_groups.dedup();
+    let (source_text, source_html) = source;
+    let junk_tokens = junk::tokens(&junk::Facts {
+        from: from.as_ref().map(|from| from.address.clone()),
+        reply_to: reply_to.first().map(|person| person.address.clone()),
+        subject: subject.clone(),
+        text: junk::filter_text(&source_text, source_html),
+        html,
+        list,
+        attachment_groups,
+        spam_flag,
+        spam_score,
+    });
     Some(Message {
         mailbox: fetched.mailbox.to_string(),
         uid: fetched.uid,
@@ -110,13 +161,11 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
             .references()
             .map(|list| list.iter().map(bracketed).collect())
             .unwrap_or_default(),
-        from: headers
-            .from()
-            .and_then(|list| people(list).into_iter().next()),
+        from,
         to: headers.to().map(people).unwrap_or_default(),
         cc: headers.cc().map(people).unwrap_or_default(),
-        reply_to: headers.reply_to().map(people).unwrap_or_default(),
-        subject: headers.subject().unwrap_or_default().trim().to_string(),
+        reply_to,
+        subject,
         date,
         quoted: content::folds_quote(&text),
         transcript: None,
@@ -128,12 +177,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         partial,
         html,
         designed: designed || facts.newsletter,
-        list: headers.headers().iter().any(|header| {
-            matches!(
-                header.name(),
-                HeaderName::ListId | HeaderName::ListUnsubscribe
-            )
-        }),
+        list,
         mailing_list: content::mailing_list(&headers),
         flagged: false,
         reaction: content::reaction(&headers),
@@ -145,6 +189,8 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         warnings: Vec::new(),
         first_from: false,
         kinds: kinds::classify(&facts),
+        junk_tokens,
+        arrived: fetched.arrived,
     })
 }
 
@@ -664,6 +710,45 @@ Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
         assert_eq!(message.attachments, ["beach.jpg"]);
         assert!(message.partial);
         assert!(!message.html);
+    }
+
+    #[test]
+    fn a_large_message_is_tokenized_from_its_first_part() {
+        let header = b"From: a@example.com\r\nSubject: Photos\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n";
+        let tokenized = |mime: &'static [u8], data: &'static [u8]| {
+            parse(&Fetched {
+                mailbox: "INBOX",
+                uid: 1,
+                seen: true,
+                header,
+                body: Body::FirstPart {
+                    mime: Some(mime),
+                    data,
+                    attachments: Vec::new(),
+                    html: false,
+                    parts: Vec::new(),
+                    encrypted: false,
+                    notice: false,
+                    calendar: None,
+                    trailing: Vec::new(),
+                },
+                arrived: None,
+            })
+            .expect("a message")
+            .junk_tokens
+        };
+        let plain = tokenized(
+            b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
+            b"Pineapple =E2=80=94 pizza.",
+        );
+        assert!(plain.contains(&"pineapple".to_string()));
+        let html = tokenized(
+            b"Content-Type: text/html; charset=utf-8\r\n\r\n",
+            b"<p>Visit <a href=\"https://shop.example.net/x\">sale</a></p>",
+        );
+        assert!(html.iter().any(|token| token.starts_with("url:")));
+        let picture = tokenized(b"Content-Type: image/jpeg\r\n\r\n", b"pineapple");
+        assert!(!picture.contains(&"pineapple".to_string()));
     }
 
     #[test]

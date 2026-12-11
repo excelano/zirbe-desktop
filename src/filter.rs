@@ -216,6 +216,8 @@ mod tests {
 
     fn message(from: &str, html: bool, list: bool) -> Message {
         Message {
+            junk_tokens: Vec::new(),
+            arrived: None,
             mailbox: "INBOX".into(),
             uid: 1,
             message_id: None,

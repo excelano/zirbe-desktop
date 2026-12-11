@@ -312,6 +312,8 @@ mod tests {
 
     fn meeting_message(from: &str, invite: Invite) -> Message {
         Message {
+            junk_tokens: Vec::new(),
+            arrived: None,
             mailbox: "INBOX".into(),
             uid: 1,
             message_id: None,

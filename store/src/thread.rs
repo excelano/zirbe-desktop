@@ -738,6 +738,8 @@ pub(crate) mod tests {
 
     pub(crate) fn message(id: &str, refs: &[&str], from: &str, minute: u32) -> Message {
         Message {
+            junk_tokens: Vec::new(),
+            arrived: None,
             mailbox: "INBOX".into(),
             uid: minute,
             message_id: Some(format!("<{id}>")),

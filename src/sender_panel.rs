@@ -318,6 +318,8 @@ mod tests {
             claimed: None,
         };
         let message = Message {
+            junk_tokens: Vec::new(),
+            arrived: None,
             mailbox: "INBOX".into(),
             uid: 1,
             message_id: Some(format!("<{key}>")),

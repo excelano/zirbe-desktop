@@ -339,6 +339,17 @@ pub enum Group {
     Program,
 }
 
+impl Group {
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Ordinary => "ordinary",
+            Group::Risky => "risky",
+            Group::WebPage => "webPage",
+            Group::Program => "program",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
     WindowsProgram,

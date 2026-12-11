@@ -296,7 +296,7 @@ fn lower_camel(name: String) -> String {
 }
 
 fn attachment_group(group: Group) -> String {
-    lower_camel(format!("{group:?}"))
+    group.name().to_string()
 }
 
 fn hex_bytes(bytes: &[u8]) -> String {
