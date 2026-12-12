@@ -216,6 +216,11 @@ pub mod parity {
     };
     pub use crate::broad::FREE_MAIL;
     pub use crate::host::{host_of, is_public_suffix};
+    pub use crate::junk::{
+        ENTITIES, FIRST_TRAINING, JUNK_THRESHOLD, LONG_PREFIX_CHARS, MIN_STRENGTH, MIN_TRAINED,
+        MOST_TOKENS, SETTLED, SPAM_SCORE_HIGH, STRENGTH, TEXT_CAP, TRAILING_PUNCTUATION, UNKNOWN,
+        WORD_LENGTHS,
+    };
     pub use crate::links::{SAFE_LINKS, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WORDPRESS_FOLDERS};
     pub use crate::model::List;
     pub use crate::subject::{FORWARD, REPLY, is_reply};

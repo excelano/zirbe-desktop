@@ -12,19 +12,19 @@ use crate::model::{Account, Message};
 use crate::trackers::hex;
 use crate::warnings;
 
-pub(crate) const TEXT_CAP: usize = 32 * 1024;
-pub(crate) const WORD_LENGTHS: std::ops::RangeInclusive<usize> = 3..=24;
-pub(crate) const LONG_PREFIX_CHARS: usize = 4;
-pub(crate) const SPAM_SCORE_HIGH: f64 = 5.0;
-pub(crate) const JUNK_THRESHOLD: f64 = 0.8;
-pub(crate) const MIN_TRAINED: u32 = 20;
-pub(crate) const MOST_TOKENS: usize = 150;
-pub(crate) const MIN_STRENGTH: f64 = 0.1;
-pub(crate) const STRENGTH: f64 = 1.0;
-pub(crate) const UNKNOWN: f64 = 0.5;
-pub(crate) const FIRST_TRAINING: usize = 500;
-pub(crate) const SETTLED: TimeDelta = TimeDelta::days(1);
-const TRAILING_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
+pub const TEXT_CAP: usize = 32 * 1024;
+pub const WORD_LENGTHS: std::ops::RangeInclusive<usize> = 3..=24;
+pub const LONG_PREFIX_CHARS: usize = 4;
+pub const SPAM_SCORE_HIGH: f64 = 5.0;
+pub const JUNK_THRESHOLD: f64 = 0.8;
+pub const MIN_TRAINED: u32 = 20;
+pub const MOST_TOKENS: usize = 150;
+pub const MIN_STRENGTH: f64 = 0.1;
+pub const STRENGTH: f64 = 1.0;
+pub const UNKNOWN: f64 = 0.5;
+pub const FIRST_TRAINING: usize = 500;
+pub const SETTLED: TimeDelta = TimeDelta::days(1);
+pub const TRAILING_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
 pub struct Facts {
     pub from: Option<String>,
@@ -549,7 +549,7 @@ pub fn message_key(
     format!("sha256:{}", hex(&Sha256::digest(identity.as_bytes())))
 }
 
-pub(crate) const ENTITIES: &[(&str, char)] = &[
+pub const ENTITIES: &[(&str, char)] = &[
     ("AElig", '\u{c6}'),
     ("Aacute", '\u{c1}'),
     ("Acirc", '\u{c2}'),

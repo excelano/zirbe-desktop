@@ -18,22 +18,25 @@ use url::form_urlencoded::byte_serialize;
 use zirbe_store::parity::{
     ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, BYTE_ORDER_MARK, COMMAND_EXTENSIONS, COMPOUND_FILE,
     CONTENT_TYPES, DESKTOP_ENTRY, DEVICE_NUMBERS, DEVICES, EMAIL_EXTENSIONS, EMAIL_TYPES,
-    EMPTY_NAME, END_SEARCH, FORMAT, FORWARD, FREE_MAIL, Folded, HIDDEN_DECLARATIONS,
-    HIDDEN_EXTENSION, HIDDEN_TYPE, HTML_STARTS, LONGEST_FILE_NAME, LONGEST_NAME, List,
-    MACRO_EXTENSIONS, MIMETYPE, MOST_ENTRIES, NUMBERED_DEVICES, ODF_MACRO_FOLDERS,
-    PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, REPLY, RESERVED, SAFE_LINKS,
-    SHORTEST_EDITED, SIGNATURES, SIZE_PROPERTIES, TRACKING_PARAMETERS, TRUSTED_EXTENSIONS,
-    UNWRAPPED_LEVELS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, WORDPRESS_FOLDERS, ZIP_STARTS,
+    EMPTY_NAME, END_SEARCH, ENTITIES, FIRST_TRAINING, FORMAT, FORWARD, FREE_MAIL, Folded,
+    HIDDEN_DECLARATIONS, HIDDEN_EXTENSION, HIDDEN_TYPE, HTML_STARTS, JUNK_THRESHOLD,
+    LONG_PREFIX_CHARS, LONGEST_FILE_NAME, LONGEST_NAME, List, MACRO_EXTENSIONS, MIMETYPE,
+    MIN_STRENGTH, MIN_TRAINED, MOST_ENTRIES, MOST_TOKENS, NUMBERED_DEVICES, ODF_MACRO_FOLDERS,
+    PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, REPLY, RESERVED, SAFE_LINKS, SETTLED,
+    SHORTEST_EDITED, SIGNATURES, SIZE_PROPERTIES, SPAM_SCORE_HIGH, STRENGTH, TEXT_CAP,
+    TRACKING_PARAMETERS, TRAILING_PUNCTUATION, TRUSTED_EXTENSIONS, UNKNOWN, UNWRAPPED_LEVELS,
+    VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, WORD_LENGTHS, WORDPRESS_FOLDERS, ZIP_STARTS,
     brand_names, host_of, invisible, is_public_suffix, is_reply, list_title, mixed_script,
     one_edit,
 };
 use zirbe_store::{
-    Account, BRANDS, Broad, CLICK_TRACKERS, Group, Judge, Link, LinkWarning, Message, Reason,
-    Recipient, SHARED_HOSTS, Sites, Targets, Tracker, Warning, address_domain, approvable_site,
-    brand_named, by_bytes, by_name, by_url, declared, destination, disk_name, hidden_type,
-    is_click_tracker, is_shared_host, judge, misleading, name_warnings, names_site, real_extension,
-    registrable, shown_address, shown_host, shown_name, site_matches, subject_of, thread,
-    too_broad_sender, too_broad_site, tracker_hosts, visible, warnings,
+    Account, BRANDS, Broad, CLICK_TRACKERS, Class, Facts, Filter, Group, Judge, Link, LinkWarning,
+    Message, Reason, Recipient, SHARED_HOSTS, Sites, Targets, Tracker, Warning, address_domain,
+    approvable_site, brand_named, by_bytes, by_name, by_url, declared, destination, disk_name,
+    filter_text, hidden_type, is_click_tracker, is_shared_host, judge, misleading, name_warnings,
+    names_site, real_extension, registrable, shown_address, shown_host, shown_name, site_matches,
+    spam_facts, subject_of, thread, tokens, too_broad_sender, too_broad_site, tracker_hosts,
+    visible, warnings,
 };
 
 const ME: &str = "me@example.org";
@@ -250,6 +253,24 @@ fn rule_tables() -> String {
         lines("attachmentWebTypes", owned(WEB_TYPES)),
         lines("attachmentArchiveTypes", owned(ARCHIVE_TYPES)),
         lines("attachmentEmailTypes", owned(EMAIL_TYPES)),
+        constant("junkTextCap", TEXT_CAP),
+        constant("junkShortestWord", WORD_LENGTHS.start()),
+        constant("junkLongestWord", WORD_LENGTHS.end()),
+        constant("junkLongPrefixChars", LONG_PREFIX_CHARS),
+        string(
+            "junkTrailingPunctuation",
+            &TRAILING_PUNCTUATION.iter().collect::<String>(),
+        ),
+        constant("junkSpamScoreHigh", format!("{SPAM_SCORE_HIGH:?}")),
+        constant("junkThreshold", format!("{JUNK_THRESHOLD:?}")),
+        constant("junkMinTrained", MIN_TRAINED),
+        constant("junkMostTokens", MOST_TOKENS),
+        constant("junkMinStrength", format!("{MIN_STRENGTH:?}")),
+        constant("junkStrength", format!("{STRENGTH:?}")),
+        constant("junkUnknown", format!("{UNKNOWN:?}")),
+        constant("junkFirstTraining", FIRST_TRAINING),
+        constant("junkSettledSeconds", SETTLED.num_seconds()),
+        lines("junkEntities", junk_table_lines()),
     ];
     swift_file("GeneratedTables", &[&tables[..], &reasons[..]].concat())
 }
@@ -657,6 +678,11 @@ fn vectors() -> String {
     cases.insert("attachments_by_bytes", attachments_by_bytes());
     cases.insert("trackers_declared", trackers_declared());
     cases.insert("trackers_by_url", trackers_by_url());
+    cases.insert("junk_text", junk_text());
+    cases.insert("junk_tokens", junk_tokens_json());
+    cases.insert("junk_spam_facts", junk_spam_facts());
+    cases.insert("junk_training", junk_training_json());
+    cases.insert("junk_scores", junk_scores());
     let fields: Vec<String> = cases
         .iter()
         .map(|(key, value)| format!("{}: {}", compact(&json!(key)), one_case_a_line(value)))
@@ -4637,6 +4663,623 @@ fn attachments_by_bytes() -> Value {
         .collect()
 }
 
+fn junk_facts(text: &str) -> Facts {
+    Facts {
+        from: None,
+        reply_to: None,
+        subject: String::new(),
+        text: text.to_string(),
+        html: false,
+        list: false,
+        attachment_groups: Vec::new(),
+        spam_flag: false,
+        spam_score: None,
+    }
+}
+
+fn junk_table_lines() -> Vec<String> {
+    ENTITIES
+        .iter()
+        .map(|(name, character)| format!("{name} {:04X}", *character as u32))
+        .collect()
+}
+
+fn junk_text_inputs() -> Vec<(bool, String)> {
+    let page = |html: &str| (true, html.to_string());
+    let cap = TEXT_CAP;
+    let mut inputs = vec![
+        (
+            false,
+            "plain <b>stays</b> &amp; stays http://plain.example/".to_string(),
+        ),
+        (false, String::new()),
+        page(""),
+        page("<p>Hello <b>world</b></p>"),
+        page("<div><p>nested <span>tags <em>deep</em></span></p></div>"),
+        page("<DIV>Upper <B>case</B></DIV>"),
+        page("plain < not a tag 1<2 and a<b"),
+        page("a<>b </> c <3 d <-e"),
+        page("a<"),
+        page("<a"),
+        page("</p>x"),
+        page("<p"),
+        page("<br/>a<br />b<br>c"),
+        page("before<!-- unclosed comment <p>after</p>"),
+        page("a<!-- c -->b<!-- d --><p>c</p>"),
+        page("<!-- --!> still comment --> after"),
+        page("<!---->empty comment"),
+        page("<!DOCTYPE html><html><head><title>T</title></head><body>x</body></html>"),
+        page("<?xml version=\"1.0\"?><p>x</p>"),
+        page("<!doctype html"),
+        page("<script>var x = '<p>evil</p>';</script>visible"),
+        page("<SCRIPT>evil()</SCRIPT >ok"),
+        page("<style>p { color: red }</style>text<style>q{}</STYLE>more"),
+        page("<script>never closed <p>gone</p>"),
+        page("<script></script>x<script src=\"http://s.example/a.js\"></script>y"),
+        page("<scripted>word</scripted> <styles>other</styles>"),
+        page("<script>a</scrip>b</script>c"),
+        page("<p class=\"a>b\">q</p>"),
+        page("<p class='a>b'>q</p>"),
+        page("<a title=x \"y>z\">w</a>"),
+        page("<a title=x 'y>z'>w</a>"),
+        page("<a title = \"y>z\">w</a>"),
+        page("<a title=\"1\"\"y>z\">w</a>"),
+        page("<a x=\"'\" href=\"http://quote.example/\">k</a>"),
+        page("<a b=\"1\"c=\"2\" href=\"http://glued.example/\">g</a>"),
+        page("<a title=\"unterminated>text"),
+        page("<a href=\"http://Upper.Example.COM/Path\">l</a>"),
+        page("<a HREF='HTTPS://UP.example.com/x'>l</a>"),
+        page("<a href = \"http://spaced.example/a b\">l</a>"),
+        page("<a href=http://unquoted.example/path>l</a>"),
+        page("<a href=http://unquoted.example/p/>l</a>"),
+        page(
+            "<img src=\"https://img.example.com/p.png\" alt=\"x\"><img SRC=http://bare.example/p.png>",
+        ),
+        page(
+            "<a href=\"mailto:a@b.example\">m</a><a href=\"ftp://f.example/\">f</a><a href=\"/relative\">r</a>",
+        ),
+        page("<a href=\"&#104;ttp://entity.example/\">e</a>"),
+        page("<a href=\"http://a.example/?x=1&amp;y=2\">e</a>"),
+        page("<a href=\"https://a.example/?x=1&y=2&copy=3\">e</a>"),
+        page("<a href>x</a><a href=>y</a><a href=\"\">z</a>"),
+        page("<a data-href=\"http://data.example/\" srcset=\"http://set.example/\">d</a>"),
+        page("<a/href=\"http://slash.example/\">s</a>"),
+        page("<a\nhref=\"http://newline.example/\"\n>n</a>"),
+        page("<a href=\"http://one.example/\"><img src=\"http://two.example/\"></a>text"),
+        page("<a href=\"http://dup.example/\">a</a><a href=\"http://dup.example/\">b</a>"),
+        page("<p é=\"é\">é</p><é>x</é><aé>y</aé>"),
+        page("<p>Ünïcode İstanbul 日本語 𐐀𐐨</p>"),
+        page("&amp; &lt; &gt; &quot; &apos; &nbsp; &copy; &eacute; &euro; &hellip;"),
+        page("&AMP; &Amp; &LT; &Eacute; &eacute;"),
+        page("&#65;&#x41;&#X41;&#97;&#x1F600;"),
+        page("&#0; &#x0; &#00;"),
+        page("&#xD800; &#xDFFF; &#x110000; &#99999999999; &#xFFFFFFFFF;"),
+        page("&#; &#x; &; & amp; a & b && &&amp;"),
+        page("&amp &ampx; &eacute &unknown; &#65 &#xZZ; &#12a; &#-5; &#x-5;"),
+        page("&amp;amp; &#38;amp;"),
+        page("fish &chips; &amp;&lt;"),
+        page("<p title=\"&quot;q&quot;\">t&nbsp;u</p>"),
+    ];
+    let filler = |unit: &str, count: usize| unit.repeat(count);
+    inputs.push((
+        true,
+        format!(
+            "{}<a href=\"http://past.example/\">past</a>",
+            filler("x ", cap / 2)
+        ),
+    ));
+    inputs.push((
+        true,
+        format!(
+            "<a href=\"http://inside.example/\">in</a>{}<a href=\"http://past.example/\">past</a>",
+            filler("y ", cap / 2)
+        ),
+    ));
+    inputs.push((
+        true,
+        format!(
+            "{}<a href=\"http://cut.example/\">tag",
+            filler("z", cap - 12)
+        ),
+    ));
+    inputs.push((true, format!("{}<!-- comment past", filler("c", cap - 3))));
+    inputs.push((false, format!("{}é", filler("a", cap - 1))));
+    inputs.push((false, format!("{}é", filler("a", cap - 2))));
+    inputs.push((false, format!("{}日", filler("a", cap - 1))));
+    inputs.push((true, format!("{}𐐨tail", filler("b", cap - 2))));
+    inputs.push((true, filler("é", cap / 2 + 1)));
+    inputs
+}
+
+fn junk_text() -> Value {
+    junk_text_inputs()
+        .into_iter()
+        .map(|(html, input)| {
+            let output = filter_text(&input, html);
+            json!({"html": html, "input": input, "output": output})
+        })
+        .collect()
+}
+
+fn junk_token_cases() -> Vec<Facts> {
+    let from = |address: &str| Facts {
+        from: Some(address.to_string()),
+        ..junk_facts("")
+    };
+    let reply = |address: &str, reply_to: &str| Facts {
+        from: Some(address.to_string()),
+        reply_to: Some(reply_to.to_string()),
+        ..junk_facts("")
+    };
+    let subject = |text: &str| Facts {
+        subject: text.to_string(),
+        ..junk_facts("")
+    };
+    let spam = |flag: bool, score: Option<f64>| Facts {
+        spam_flag: flag,
+        spam_score: score,
+        ..junk_facts("")
+    };
+    let page = "<p>Win <a href=\"http://Prize.Example.com/claim?id=1&amp;x=2\">now</a></p><img src=\"https://cdn.example.net/p.png\">";
+    let mut cases = vec![
+        junk_facts(""),
+        from("Promo@Mail.Example.COM"),
+        from("  spaced@example.org  "),
+        from("u@bücher.example"),
+        from("u@xn--bcher-kva.example"),
+        from("user@ÉCOLE.fr"),
+        from("a@example.com."),
+        from("a@sub.example.co.uk"),
+        from("a@sub.example.github.io"),
+        from("no-at-sign"),
+        from("İ@example.com"),
+        from("a@github.io"),
+        from("a@B\u{FC}CHER.example"),
+        from(""),
+        reply("a@example.com", "a@example.com"),
+        reply("a@example.com", "b@Example.COM"),
+        reply("a@mail.example.com", "b@www.example.com"),
+        reply("a@example.com", "r@other.example.org"),
+        reply("a@example.com", "r@bücher.example"),
+        reply("a@example.com", "r@xn--bcher-kva.example"),
+        Facts {
+            reply_to: Some("r@other.example".to_string()),
+            ..junk_facts("")
+        },
+        subject("Re: Hello, WORLD! 123 ab 日本語のテキスト Ünïcode İstanbul ǅ ß"),
+        subject("supercalifragilisticexpialidocious abc ab abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwxy"),
+        subject("ABCDEFGHIJKLMNOPQRSTUVWX ABCDEFGHIJKLMNOPQRSTUVWXY"),
+        subject("İİİİİİİİİİİİİ İİİİİİİİ İİİ"),
+        subject("1234567890123456789012345 123456789012345678901234 12 123"),
+        subject("𐐨𐐨𐐨 𐐀𐐀𐐀 ｘyz ａbc ＡＢＣ"),
+        subject("x² ½ ⅷ ٣٤٥ a_b-c.d e+f"),
+        subject("repeat Repeat REPEAT other other"),
+        subject("ｘyz 𐐨yz zzz yyy ÿÿÿ \u{FF5A}zz"),
+        subject("ǅungla ǆ ΣΑΣ ΟΔΟΣ ΑΣ"),
+        subject("tab\tsep\nnewline\u{A0}nbsp\u{3000}ideographic word"),
+        subject("   "),
+        Facts {
+            text: "see http://Example.COM/path, and (https://sub.Example.co.uk:8080/a?b=c). HTTP://UP.EXAMPLE.ORG! done"
+                .to_string(),
+            ..junk_facts("")
+        },
+        junk_facts("https:// alone and http:// space and http://. dot and http:///path empty"),
+        junk_facts("http://[::1]/x http://127.0.0.1/ http://10.0.0.1:8080/a"),
+        junk_facts("http://bücher.example/x http://BÜCHER.example/y http://xn--bcher-kva.example/z"),
+        junk_facts("http://EXAMPLE.com.:80/ http://www.example.co.uk./p"),
+        junk_facts("xhttp://glued.example/ ahttps://glued2.example/ http://a.example/http://b.example/"),
+        junk_facts("http://a.example/<b>x</b> \"http://quote.example/\"x <http://angle.example/>"),
+        junk_facts("http://paren.example/x). http://brack.example/y]; http://q.example/z?!"),
+        junk_facts("http://nospace.example/a,http://second.example/b"),
+        junk_facts("HtTpS://MiXeD.example/ HTTP://UPPER.EXAMPLE/"),
+        junk_facts("http://user:pw@auth.example/ http://ex ample.com http://%65xample.com/"),
+        junk_facts("http://github.io/x http://foo.github.io/y http://co.uk/z"),
+        junk_facts("http://İstanbul.example/ http://ǅ.example/ http://exa_mple.com/"),
+        junk_facts("hhttp://double.example/ hh h http ttp://no.example/ https:/missing.example/"),
+        junk_facts("Hello there. Hello again, hello once more: HELLO!"),
+        junk_facts("aaa bbb ccc ab a 12 123 日本 日本語 ｘyz 𐐨yz ÿÿÿ \u{FF5A}zz"),
+        Facts {
+            text: filter_text(page, true),
+            html: true,
+            ..junk_facts("")
+        },
+        Facts {
+            text: filter_text("<style>.x{}</style><script>evilword()</script><!-- hidden --><p>caf&eacute; &amp; more</p>", true),
+            html: true,
+            ..junk_facts("")
+        },
+        Facts {
+            list: true,
+            ..junk_facts("")
+        },
+        Facts {
+            html: true,
+            ..junk_facts("")
+        },
+        Facts {
+            attachment_groups: vec!["document".into(), "archive".into(), "document".into()],
+            ..junk_facts("")
+        },
+        spam(true, None),
+        spam(false, Some(5.0)),
+        spam(false, Some(4.99)),
+        spam(false, Some(-3.0)),
+        spam(true, Some(5.0000001)),
+        spam(false, Some(100.0)),
+        Facts {
+            from: Some("Sender@Mail.Example.com".into()),
+            reply_to: Some("reply@evil.example".into()),
+            subject: "FREE Prize: claim now".into(),
+            text: "Dear winner, visit http://evil.example/claim now".into(),
+            html: true,
+            list: true,
+            attachment_groups: vec!["program".into()],
+            spam_flag: true,
+            spam_score: Some(9.5),
+        },
+    ];
+    cases.push(junk_facts(&format!(
+        "{} http://past.example/",
+        "word ".repeat(TEXT_CAP / 5)
+    )));
+    cases
+}
+
+fn junk_tokens_json() -> Value {
+    junk_token_cases()
+        .into_iter()
+        .map(|facts| {
+            let found = tokens(&facts);
+            json!({
+                "from": facts.from,
+                "reply_to": facts.reply_to,
+                "subject": facts.subject,
+                "text": facts.text,
+                "html": facts.html,
+                "list": facts.list,
+                "attachment_groups": facts.attachment_groups,
+                "spam_flag": facts.spam_flag,
+                "spam_score": facts.spam_score,
+                "tokens": found,
+            })
+        })
+        .collect()
+}
+
+fn one_header<'a>(name: &'a str, value: &'a str) -> Vec<(&'a str, &'a str)> {
+    vec![(name, value)]
+}
+
+fn junk_spam_facts() -> Value {
+    let status = |value| one_header("X-Spam-Status", value);
+    let score = |value| one_header("X-Spam-Score", value);
+    let level = |value| one_header("X-Spam-Level", value);
+    let flag = |value| one_header("X-Spam-Flag", value);
+    let headers: Vec<Vec<(&str, &str)>> = vec![
+        vec![],
+        vec![("Subject", "no spam headers")],
+        flag("yes"),
+        flag("YES"),
+        flag("  Yes  "),
+        flag("no"),
+        flag("Yes, hits=9"),
+        flag(""),
+        vec![("x-spam-flag", "yes")],
+        status("Yes, score=7.2 required=5.0 tests=A,B"),
+        status("No, score=-1.5 required=5.0"),
+        status("No, score=+3 required=5.0"),
+        status("No, score=.5 required=5.0"),
+        status("No, score=5. required=5.0"),
+        status("No, score=-0.0 required=5.0"),
+        status("No, score=1e3 required=5.0"),
+        status("No, score=  4.0"),
+        status("No, score= required=5.0"),
+        status("No, score=1.2.3 required=5.0"),
+        status("No, score=abc"),
+        status("No, score=-"),
+        status("No, score=."),
+        status("No, score=--1"),
+        status("No, SCORE=5"),
+        status("No, hits=2.0 required=5"),
+        status("No, autolearn=no score=3.0 score=9.0"),
+        status("Yes,\r\n\tscore=7.2\r\n required=5"),
+        status("No,\r\n score=\r\n 7.2"),
+        status("   No, score=2.5   "),
+        status("score=6.5"),
+        status("No, score=٣"),
+        vec![("x-spam-status", "No, score=2.0")],
+        [status("Yes, score=7.2"), score("1.0")].concat(),
+        [status("No, hits=1"), score("2.5")].concat(),
+        [status("No, score=bad"), score("2.5")].concat(),
+        [status("No, score=bad"), score("bad"), level("***")].concat(),
+        [score("1.0"), status("No, score=7.2")].concat(),
+        [status("No, score=1.0"), status("No, score=2.0")].concat(),
+        score("6.1"),
+        score(" 6.1 "),
+        score("6.1abc"),
+        score("1e3"),
+        score("-2"),
+        score("+2.5"),
+        score(".5"),
+        score("5."),
+        score("."),
+        score("-"),
+        score("+"),
+        score("--1"),
+        score("1.2.3"),
+        score("٣"),
+        score("5 points"),
+        score("1,5"),
+        score(""),
+        score("00012.50"),
+        vec![("x-spam-score", "3.5")],
+        [score("bad"), level("****")].concat(),
+        level("******"),
+        level("ab*c*"),
+        level(""),
+        level("   "),
+        level("**\r\n **"),
+        level("*****"),
+        [level("**"), level("*****")].concat(),
+        [flag("yes"), status("Yes, score=8.0"), level("*")].concat(),
+        [flag("no"), score("5.0")].concat(),
+    ];
+    headers
+        .into_iter()
+        .map(|headers| {
+            let owned: Vec<(String, String)> = headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            let (flag, score) = spam_facts(&owned);
+            json!({"headers": headers, "flag": flag, "score": score})
+        })
+        .collect()
+}
+
+const WIDE_JUNK_ONLY: usize = 75;
+const WIDE_GOOD_ONLY: usize = 74;
+const TIE_JUNK: &str = "\u{FF41}bc";
+const TIE_GOOD: &str = "\u{10428}bc";
+
+struct Training {
+    key: String,
+    class: Class,
+    tokens: Vec<String>,
+    small: bool,
+}
+
+fn token_list(items: &[String]) -> Vec<String> {
+    let mut list = items.to_vec();
+    list.sort();
+    list.dedup();
+    list
+}
+
+fn junk_training() -> Vec<Training> {
+    let junk_pool = strings(&[
+        "subject:winner",
+        "subject:free",
+        "subject:prize",
+        "subject:urgent",
+        "subject:offer",
+        "subject:claim",
+        "prize",
+        "claim",
+        "winner",
+        "click",
+        "bonus",
+        "cash",
+        "limited",
+        "lottery",
+        "casino",
+        "congratulations",
+        "free",
+        "money",
+        "html:yes",
+        "list:yes",
+        "url:spamhost.example",
+        "url:cheap-pills.example",
+        "from-domain:spamhost.example",
+        "from-domain:promo-mail.example",
+        "attachment:archive",
+        "spam-flag:yes",
+        "spam-score:high",
+        "reply-to-domain:other.example",
+    ]);
+    let good_pool = strings(&[
+        "subject:lunch",
+        "subject:meeting",
+        "subject:agenda",
+        "subject:invoice",
+        "subject:thanks",
+        "subject:review",
+        "meeting",
+        "tomorrow",
+        "lunch",
+        "draft",
+        "attached",
+        "thanks",
+        "schedule",
+        "project",
+        "budget",
+        "free",
+        "money",
+        "html:yes",
+        "list:yes",
+        "url:docs.work.example",
+        "from-domain:work.example",
+        "from-domain:family.example",
+        "attachment:document",
+        "hello",
+        "regards",
+        "weekend",
+        "dinner",
+        "photos",
+    ]);
+    let mut training = Vec::new();
+    for (class, label, pool, step) in [
+        (Class::Junk, "junk", &junk_pool, 3),
+        (Class::Good, "good", &good_pool, 5),
+    ] {
+        for index in 0..25 {
+            let mut items: Vec<String> = (0..7)
+                .map(|offset| pool[(index * step + offset * 4) % pool.len()].clone())
+                .collect();
+            if index < 24 {
+                let (prefix, count, tie) = match class {
+                    Class::Junk => ("tj", WIDE_JUNK_ONLY, TIE_JUNK),
+                    Class::Good => ("tg", WIDE_GOOD_ONLY, TIE_GOOD),
+                };
+                for token in 0..count {
+                    if (0..3).any(|member| (token * 3 + member) % 24 == index) {
+                        items.push(format!("{prefix}{token:03}"));
+                    }
+                }
+                if (5..8).contains(&index) {
+                    items.push(tie.to_string());
+                }
+            }
+            if (0..10).contains(&index) {
+                items.push("shared-a".to_string());
+            }
+            if (10..20).contains(&index) {
+                items.push("shared-b".to_string());
+            }
+            training.push(Training {
+                key: format!("id:{label}-{index}"),
+                class,
+                tokens: token_list(&items),
+                small: index < 10,
+            });
+        }
+    }
+    training
+}
+
+fn trained(training: &[Training], small: bool) -> Filter {
+    let mut filter = Filter::default();
+    for step in training.iter().filter(|step| !small || step.small) {
+        filter.train(&step.key, &step.tokens, step.class);
+    }
+    filter
+}
+
+fn full_filter(training: &[Training]) -> Filter {
+    let mut filter = trained(training, false);
+    let junk = &training[24];
+    filter.train(&junk.key, &junk.tokens, Class::Good);
+    filter.train(&junk.key, &junk.tokens, Class::Good);
+    filter
+}
+
+fn junk_training_json() -> Value {
+    let training = junk_training();
+    let mut cases: Vec<Value> = training
+        .iter()
+        .map(|step| {
+            json!({
+                "key": step.key,
+                "class": class_name(step.class),
+                "tokens": step.tokens,
+                "small": step.small,
+                "changed": true,
+            })
+        })
+        .collect();
+    let junk = &training[24];
+    for changed in [true, false] {
+        cases.push(json!({
+            "key": junk.key,
+            "class": class_name(Class::Good),
+            "tokens": junk.tokens,
+            "small": false,
+            "changed": changed,
+        }));
+    }
+    cases.into()
+}
+
+fn class_name(class: Class) -> &'static str {
+    match class {
+        Class::Junk => "junk",
+        Class::Good => "good",
+    }
+}
+
+fn wide_tokens() -> Vec<String> {
+    let mut wide: Vec<String> = (0..WIDE_JUNK_ONLY).map(|n| format!("tj{n:03}")).collect();
+    wide.extend((0..WIDE_GOOD_ONLY).map(|n| format!("tg{n:03}")));
+    wide.push(TIE_JUNK.to_string());
+    wide.push(TIE_GOOD.to_string());
+    token_list(&wide)
+}
+
+fn junk_scores() -> Value {
+    let training = junk_training();
+    let full = full_filter(&training);
+    let small = trained(&training, true);
+    let own = |index: usize| training[index].tokens.clone();
+    let list = |items: &[&str]| strings(items);
+    let messages: Vec<(&str, &str, Vec<String>)> = vec![
+        (
+            "full",
+            "id:new-1",
+            list(&["claim", "prize", "subject:prize", "winner"]),
+        ),
+        (
+            "full",
+            "id:new-2",
+            list(&["lunch", "meeting", "subject:agenda", "thanks"]),
+        ),
+        (
+            "full",
+            "id:new-3",
+            list(&["claim", "lunch", "prize", "thanks"]),
+        ),
+        ("full", "id:new-4", list(&["never-seen", "unknown-token"])),
+        ("full", "id:new-5", vec![]),
+        ("full", "id:new-6", list(&["shared-a", "shared-b"])),
+        ("full", "id:new-7", list(&["winner", "winner", "winner"])),
+        (
+            "full",
+            "id:new-8",
+            list(&["casino", "never-seen", "tomorrow"]),
+        ),
+        ("full", "id:wide", wide_tokens()),
+        (
+            "full",
+            "id:ties",
+            list(&[TIE_JUNK, TIE_GOOD, "tg000", "tj000"]),
+        ),
+        ("full", "id:ties-only", list(&[TIE_JUNK, TIE_GOOD])),
+        ("full", "id:junk-24", own(24)),
+        ("full", "id:junk-5", own(5)),
+        ("full", "id:good-3", own(28)),
+        ("full", "id:new-9", own(1)),
+        (
+            "small",
+            "id:new-1",
+            list(&["claim", "prize", "subject:prize", "winner"]),
+        ),
+        ("small", "id:junk-5", own(5)),
+    ];
+    messages
+        .into_iter()
+        .map(|(which, key, tokens)| {
+            let filter = if which == "full" { &full } else { &small };
+            let score = filter.score(&tokens);
+            json!({
+                "filter": which,
+                "key": key,
+                "tokens": tokens,
+                "score": format!("{score:.16e}"),
+                "judges_junk": filter.judges_junk(key, &tokens),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4744,7 +5387,7 @@ mod tests {
             .filter_map(Value::as_array)
             .map(Vec::len)
             .sum();
-        assert!(lines < all + 60, "{lines} lines for {all} cases");
+        assert!(lines < all + 80, "{lines} lines for {all} cases");
     }
 
     #[test]
@@ -4941,6 +5584,11 @@ mod tests {
             "list_conversations",
             "trackers_declared",
             "trackers_by_url",
+            "junk_text",
+            "junk_tokens",
+            "junk_spam_facts",
+            "junk_training",
+            "junk_scores",
         ] {
             assert!(
                 cases[rule].as_array().is_some_and(|all| !all.is_empty()),
@@ -5025,5 +5673,35 @@ mod tests {
             "a list naming two brands, one posted",
         );
         assert_eq!(titles["titles"], json!(["gmail.com"]));
+    }
+
+    #[test]
+    fn the_junk_cases_pin_the_utf_8_tie_order_and_the_quote_rule() {
+        let cases: Value = serde_json::from_str(&vectors()).unwrap();
+        let wide = cases["junk_scores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["key"] == "id:wide")
+            .unwrap();
+        let all = wide["tokens"].as_array().unwrap();
+        assert!(all.len() > MOST_TOKENS);
+        let training = junk_training();
+        let filter = full_filter(&training);
+        let without = |dropped: &str| {
+            let kept: Vec<String> = wide_tokens()
+                .into_iter()
+                .filter(|token| token != dropped)
+                .collect();
+            format!("{:.16e}", filter.score(&kept))
+        };
+        assert_eq!(wide["score"], without(TIE_GOOD));
+        assert_ne!(wide["score"], without(TIE_JUNK));
+        let text = cases["junk_text"].as_array().unwrap();
+        let output = |input: &str| {
+            text.iter().find(|case| case["input"] == input).unwrap()["output"].clone()
+        };
+        assert_eq!(output("<a title=x \"y>z\">w</a>"), " z\">w ");
+        assert_eq!(output("<a title = \"y>z\">w</a>"), " w ");
     }
 }
