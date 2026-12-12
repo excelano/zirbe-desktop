@@ -4838,6 +4838,23 @@ fn design_cases() -> Value {
         "<img src = 'https://x.example.com/a.png'>",
         "<div style=\"width: 600px\"><div bgcolor=\"#112233\"></div><div style=\"background-color:#445566\"></div></div>",
         "<table width=\"600\" style=\"padding:20px\"><tr><td>x</td></tr></table>",
+        "<p>\u{212A}elvin</p><img src=\"https://cdn.example.com/\u{212A}.jpg\" width=\"600\">",
+        "<TABLE WIDTH=\"600\"><TR><TD BGCOLOR=\"#\u{0130}\u{0130}\u{0130}\">A</TD><TD BGCOLOR=\"#F1F3F4\">B</TD></TR></TABLE>",
+        "<div style=\"width:600px\"><a href=\"https://e.example\" style=\"background:#0a7\">Go</a></div>",
+        "<div style=\"width\u{00A0}:\u{00A0}600px\"><a href=\"https://e.example\" style=\"background:#0a7\">Go</a></div>",
+        "<p>Hi.</p><img src\u{00A0}=\u{00A0}\"https://x.example.com/a.png\">",
+        "<p>Hi.</p><img src=\"https://x.example.com/a.png\" width=\"+1\">",
+        "<p>Hi.</p><img src=\"https://x.example.com/a.png\" width=\"+\">",
+        "<p>Hi.</p><img src=\"https://x.example.com/a.png\" width=\"1pxpx\">",
+        "<p>Hi.</p><img src=\"https://x.example.com/a.png\" width=\"px\">",
+        "<table width=\"00000000600\"><tr><td bgcolor=\"#123456\">a</td><td bgcolor=\"#654321\">b</td></tr></table>",
+        "<table width=\"99999999999\"><tr><td bgcolor=\"#123456\">a</td><td bgcolor=\"#654321\">b</td></tr></table>",
+        "<p>Hi.</p><img/src=\"https://x.example.com/a.png\">",
+        "<p>Hi.</p><img\u{00A0}src=\"https://x.example.com/a.png\">",
+        "<img src=\"https://x.example.com/a.png\"><blockquote>q</blockquote><div class=\"gmail_quote\">g</div>",
+        "<p>Ok.</p><div class=\"gmail_quote\">g</div><img src=\"https://x.example.com/a.png\"><blockquote>q</blockquote>",
+        "<p>Ok.</p><blockquote>q</blockquote><div class=\"gmail_quote\">g</div><img src=\"https://x.example.com/a.png\">",
+        "<p>Ok.</p><div id=\"appendonsend\"></div><div class=\"moz-cite-prefix\"></div><img src=\"https://x.example.com/a.png\">",
     ];
     inputs
         .into_iter()
