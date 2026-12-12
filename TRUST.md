@@ -523,7 +523,8 @@ blocking, never by the filter's verdict.
 
 The filter is one per device, shared by every account, and is never synced. A
 message's tokens are its sender address, the registrable domain of the sender
-and of a different Reply-To address, the words of its subject, the words of its
+and of a different Reply-To address (an address without an `@` has no domain),
+the words of its subject, the words of its
 text, the registrable domain of each `http` or `https` address in its text or
 in an HTML message's `href` and `src` attributes, whether it is HTML, from a
 list, which attachment groups it holds, and the spam headers: a `yes` in
