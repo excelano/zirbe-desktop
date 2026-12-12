@@ -1,3 +1,19 @@
+zirbe (0.30.0) unstable; urgency=medium
+
+  * No sender tokens from an empty or bare address
+  * Junk filter tables and vectors
+  * Measure the junk filter and set its threshold
+  * Not Junk, a likely junk note and a block offer after Junk
+  * Mark likely junk and keep it quiet
+  * Train the junk filter on each account's junk folder and inbox
+  * Junk and Not Junk train the device's junk filter
+  * Keep filter tokens and arrival time on each message
+  * Junk filter training and scoring
+  * Strip HTML with a purpose-written stripper for the junk filter
+  * Filter text and tokens for the junk filter
+
+ -- David M. Anderson <david.anderson@excelano.com>  Fri, 11 Dec 2026 20:59:14 -0600
+
 zirbe (0.29.1) unstable; urgency=medium
 
   * Always Show Images does not offer your own address or its domain
