@@ -60,10 +60,13 @@ Each account's password, in the system keyring (the Secret Service on Linux,
 Credential Manager on Windows), never on disk by Zirbe itself. The account's address, name, label, color and
 servers, in `~/.config/zirbe/accounts.json`, and the display and notification
 settings in `~/.config/zirbe/settings.json`. The account's folder list, its
-blocked senders, and the newest messages of its inbox, its Sent folder and each
-folder the user has opened, with the transcripts of received voice and video
-messages, in `~/.cache/zirbe`, written readable by their owner only. An
-attachment the user opens is written to a private folder under
+blocked senders, the addresses the user has written to, and the newest messages
+of its inbox, its Sent folder and each folder the user has opened, with the
+transcripts of received voice and video messages, in `~/.cache/zirbe`, written
+readable by their owner only. The junk filter, the words and addresses it has
+learned from the user's mail and the Message-IDs of the messages it learned
+from, is one file in the same folder, deleted when the last account signs out.
+An attachment the user opens is written to a private folder under
 `$XDG_RUNTIME_DIR/zirbe`, which Zirbe empties each time it starts and the
 system clears at logout. A recording being encoded or transcribed, and a video
 whose first frame is being drawn, sit in the same folder until the work is

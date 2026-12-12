@@ -188,6 +188,8 @@ address without its tracking parameters. Apart from those images, the only
 connections are to your own IMAP and SMTP servers. The microphone is open only
 while a voice message is recording, and transcription, on Linux, runs on this
 computer, so a recording and its transcript go nowhere but into the message.
+The junk filter's file, which holds words and addresses from your mail, stays
+on this computer and is deleted when the last account signs out.
 [SECURITY.md](SECURITY.md#what-zirbe-can-access) says what else Zirbe reads,
 and [What Zirbe stores](SECURITY.md#what-zirbe-stores) where it keeps your
 mail, settings and password.

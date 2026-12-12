@@ -76,7 +76,11 @@ the user asked for. Each account keeps one connection for downloads, checked
 with NOOP before it is used again and closed after three idle minutes; a
 download that finds it busy opens its own and closes it after. A sent message's
 raw text stays in the cache until its copy is seen in the Sent folder, and every
-sync retries saving it there. The app crate is the window: `app.rs` lays it out,
+sync retries saving it there. An account's first junk training, and the one
+read of every address its whole Sent folder was written to, run on a task of
+their own beside the sync, on a connection of their own, and hand each batch to
+the worker to apply; a task that fails is reported and not tried again until
+Zirbe next starts. The app crate is the window: `app.rs` lays it out,
 `list.rs` draws the conversation rows, `filter.rs` the list's filter and its
 Known and Unknown views, `bubbles.rs` the messages, the address each came from
 with its warnings, and their attachment chips, `sender_panel.rs` the panel
