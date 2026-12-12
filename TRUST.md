@@ -510,3 +510,45 @@ adds nothing to these lists.
 
 Blocked senders are kept per account, by address. When an account syncs, mail in
 its inbox from a blocked address moves to its junk folder.
+
+## Junk
+
+Junk moves a conversation's messages to the account's junk folder and teaches
+the device's junk filter that their tokens are junk, unless the sender is the
+user's own address. After Junk, a conversation whose first sender is one
+address, not the user's own and not known, offers to block that sender. Not Junk
+teaches the filter that the messages are good and, in a junk folder, moves them
+back to the inbox. Zirbe moves mail on the server only for Junk, Not Junk and
+blocking, never by the filter's verdict.
+
+The filter is one per device, shared by every account, and is never synced. A
+message's tokens are its sender address, the registrable domain of the sender
+and of a different Reply-To address, the words of its subject, the words of its
+text, the registrable domain of each `http` or `https` address in its text or
+in an HTML message's `href` and `src` attributes, whether it is HTML, from a
+list, which attachment groups it holds, and the spam headers: a `yes` in
+X-Spam-Flag, and a score from X-Spam-Status, else X-Spam-Score, else the stars
+of X-Spam-Level, at or above 5. A word is a run of letters and digits, lowercase,
+three to 24 characters; a longer run is the token `long:` and its first four
+characters. At most the first 32 KB of a message's text is read. HTML is reduced
+to text by Zirbe's own reader, which drops scripts, styles and comments and
+decodes entities.
+
+On first sight of an account the filter learns from the newest 500 messages of
+its junk folder, except mail from the user's own addresses, and of its inbox:
+inbox mail counts as good only when it arrived at least a day ago, has no sender
+warning and is not from a blocked sender. Each message is learned once, and a
+later Junk or Not Junk replaces what it was learned as.
+
+A message scores from 0 to 1 by combining its most telling tokens, at most 150
+of those whose chance of being junk is at least 0.1 away from 0.5, each chance
+tempered toward 0.5 by how rarely the token has been seen. The filter judges a
+message junk at a score of 0.8 or more, and judges nothing until it has learned
+from at least 20 junk and 20 good messages. A conversation is marked Likely junk
+when its newest inbox message is judged junk. It is never marked when it is
+known, when the user wrote in it, when its newest inbox message is from an
+address the user has written to and has no sender warning, or when the user
+taught the filter that message as good. A marked conversation notifies nothing.
+
+Each device learns on its own, so two devices can disagree about the same
+message.

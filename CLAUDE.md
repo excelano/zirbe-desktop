@@ -42,8 +42,12 @@ ordinary, from its name, MIME type, first bytes and ZIP listing, the name it is
 shown under, and the name it is judged and written under), `search.rs`
 (word-start matching that ignores case and accents), `invite.rs` (the
 text/calendar reader behind invitation cards), `kinds.rs` (the kinds a message
-is, from its parts and headers, that notification rules match), `thread.rs` (the
-conversation rules, as connected components over the threading headers, and a
+is, from its parts and headers, that notification rules match), `junk.rs` (the
+local junk filter: a message's tokens from its sender, subject, text, links,
+attachments and spam headers, an HTML stripper that keeps link addresses, and a
+Bayes filter that Junk, Not Junk and each account's first folders train and
+whose score marks a conversation likely junk), `thread.rs` (the conversation
+rules, as connected components over the threading headers, and a
 list's title, its sender's domain when the list names itself after a brand its
 sender is not), `compose.rs` (reply recipients and the outgoing message),
 `secrets.rs` (keyring-core), `cache.rs`, and `server.rs`, the `Server` and
@@ -166,15 +170,19 @@ example signs in, syncs, prints the conversations and signs out again in a
 scratch profile. The `signals` example reads folders of `.eml` files, threads
 them with the newest sent messages, and prints how often each sender warning
 fires in the inbox and in spam, with examples, and a tracker candidates section
-listing image hosts that look like trackers. The `junk` example reads a folder of inbox and spam `.eml` files, runs 10-fold cross-validation of the junk filter alone, and prints the share of the inbox marked and of the spam caught at each threshold from 0.80 to 0.99. The `parity` example writes what
-zirbe-ios checks its trust rules against: `tables` writes `Tables.swift`,
-`UnicodeData.swift` and `IDNAData.swift` (the brand, free mail, shared host,
-click tracker, attachment and other rule tables, the Unicode skeleton, script,
-letter, space, normalization and lowercase data the rules use, and the UTS 46
-mapping, bidirectional classes, joining types and marks the idna crate turns
-hosts into ASCII with) into a directory, and `vectors` writes a JSON file of
-inputs with the answers this crate's rules give them, one case to a line.
-Neither names a commit, so the output changes only when a table or case does.
+listing image hosts that look like trackers. The `junk` example reads a folder
+of inbox and spam `.eml` files, runs 10-fold cross-validation of the junk filter
+alone, and prints the share of the inbox marked and of the spam caught at each
+threshold from 0.80 to 0.99. The `parity` example writes what zirbe-ios checks
+its trust rules against: `tables` writes `Tables.swift`, `UnicodeData.swift` and
+`IDNAData.swift` (the brand, free mail, shared host, click tracker, attachment,
+junk filter constants and HTML entities, and other rule tables, the Unicode
+skeleton, script, letter, space, normalization and lowercase data the rules use,
+and the UTS 46 mapping, bidirectional classes, joining types and marks the idna
+crate turns hosts into ASCII with) into a directory, and `vectors` writes a JSON
+file of inputs (the junk filter's among them, with its training set) with the
+answers this crate's rules give them, one case to a line. Neither names a
+commit, so the output changes only when a table or case does.
 The example reaches items this crate keeps internal through the hidden
 `zirbe_store::parity` module. After a change to any table or rule, rerun both
 and bring the output to zirbe-ios before its next build. Point `XDG_CONFIG_HOME`

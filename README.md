@@ -83,7 +83,7 @@ show none to three lines of each conversation's latest message. Block, in a
 conversation's menu, moves that sender's mail to Junk now and at every check
 for mail after, until the sender is unblocked in Settings; Trash All from the
 same menu moves every conversation in the folder shown whose mail comes only
-from that sender to Trash. Unsubscribe, in the menu of a conversation from a
+from that sender to Trash. Zirbe also learns from what you send to Junk and what you mark Not Junk, and marks mail from people you do not know that looks like your junk as Likely junk in the list, without a notification; the filter learns only on your device and never moves mail by itself. Unsubscribe, in the menu of a conversation from a
 mailing list, sends the list's unsubscribe request through your own mail
 server after asking, or opens the list's unsubscribe page in your browser when
 that is all it offers. If the copy of a sent message cannot be
