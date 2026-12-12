@@ -1,6 +1,7 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::Duration;
 
@@ -66,6 +67,12 @@ pub(crate) trait Session: Sized + Send {
         mailbox: &mut Mailbox,
         newest: usize,
     ) -> impl Future<Output = Result<(), String>> + Send;
+    fn written_to(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+        account: &Account,
+    ) -> impl Future<Output = Result<BTreeSet<String>, String>> + Send;
     fn watch(
         self,
         host: &str,

@@ -84,7 +84,7 @@ pub(crate) struct Listing {
     pub at: i64,
 }
 
-const FORMAT: u32 = 8;
+const FORMAT: u32 = 9;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -101,6 +101,8 @@ pub(crate) struct AccountData {
     pub unsent: Vec<UnsentCopy>,
     pub blocked: BTreeSet<String>,
     pub junk_trained: bool,
+    pub written_to: BTreeSet<String>,
+    pub written_to_seeded: bool,
     pub transcripts: BTreeMap<String, String>,
     pub owed: crate::owed::Owed,
 }
@@ -394,6 +396,26 @@ mod tests {
         let data = load_data(&path);
         let _ = std::fs::remove_file(&path);
         assert!(data.inbox.messages.is_empty());
+    }
+
+    #[test]
+    fn messages_cached_before_their_filter_tokens_are_fetched_again() {
+        let json = format!(
+            r#"{{"format":8,"junk_trained":true,"inbox":{{"name":"INBOX","uid_validity":1,"messages":{{"1":{}}}}}}}"#,
+            old_message(1)
+        );
+        let path = std::env::temp_dir().join(format!(
+            "zirbe-tokens-format-test-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, json).expect("a written cache");
+        let data = load_data(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(data.inbox.messages.is_empty());
+        assert_eq!(data.inbox.uid_validity, 0);
+        assert!(data.junk_trained);
+        assert!(data.written_to.is_empty());
+        assert!(!data.written_to_seeded);
     }
 
     #[test]

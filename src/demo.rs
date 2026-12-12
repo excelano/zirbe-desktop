@@ -25,6 +25,9 @@ pub struct Demo {
     filter: Mutex<Arc<Filter>>,
 }
 
+static WRITTEN_TO: std::sync::LazyLock<Arc<HashSet<String>>> =
+    std::sync::LazyLock::new(Arc::default);
+
 fn person(name: &str, address: &str) -> Person {
     Person {
         name: Some(name.to_string()),
@@ -773,6 +776,10 @@ impl MailSource for Demo {
         Arc::clone(&self.filter.lock().expect("demo lock"))
     }
 
+    fn written_to(&self) -> Arc<HashSet<String>> {
+        Arc::clone(&WRITTEN_TO)
+    }
+
     fn folders(&self, _account: &str) -> Vec<FolderInfo> {
         let unread = self
             .conversations()
@@ -1351,6 +1358,7 @@ mod tests {
             &mut trust,
             &demo.accounts(),
             &zirbe_store::Filter::default(),
+            &HashSet::new(),
         )
     }
 
@@ -1375,6 +1383,7 @@ mod tests {
                 &mut trust,
                 &demo.accounts(),
                 &demo.junk_filter(),
+                &demo.written_to(),
             )
         };
         let marked: Vec<String> = judged(&demo)

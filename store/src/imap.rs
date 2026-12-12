@@ -26,6 +26,7 @@ use crate::server::Session;
 const WINDOW: u32 = 300;
 const WHOLE_UP_TO: u32 = 2 * 1024 * 1024;
 const BATCH: usize = 25;
+const HEADER_BATCH: u32 = 500;
 const SEARCH_LIMIT: usize = 50;
 const TIMEOUT: Duration = Duration::from_secs(30);
 const FLAGS_EVERY: i64 = 10 * 60;
@@ -542,6 +543,36 @@ impl Session for Connection {
             self.fetch_listed(host, mailbox, &uids).await?;
         }
         Ok(())
+    }
+
+    async fn written_to(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+        account: &Account,
+    ) -> Result<BTreeSet<String>, String> {
+        let selected = self.session.examine(mailbox).await.map_err(failed(host))?;
+        let mut addresses = BTreeSet::new();
+        let mut first = 1;
+        while first <= selected.exists {
+            let last = first.saturating_add(HEADER_BATCH - 1).min(selected.exists);
+            let fetched: Vec<Fetch> = self
+                .session
+                .fetch(
+                    format!("{first}:{last}"),
+                    "BODY.PEEK[HEADER.FIELDS (FROM TO CC BCC)]",
+                )
+                .await
+                .map_err(failed(host))?
+                .try_collect()
+                .await
+                .map_err(failed(host))?;
+            for header in fetched.iter().filter_map(Fetch::header) {
+                addresses.extend(mime::written_to(header, |address| account.owns(address)));
+            }
+            first = last + 1;
+        }
+        Ok(addresses)
     }
 
     async fn search_into(

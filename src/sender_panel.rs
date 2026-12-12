@@ -388,6 +388,7 @@ mod tests {
             &mut trust,
             &accounts,
             &zirbe_store::Filter::default(),
+            &std::collections::HashSet::new(),
         );
         let greeting = &judged[1].messages[0];
         assert!(greeting.warnings.is_empty());

@@ -521,6 +521,24 @@ fn bracketed(id: &str) -> String {
     )
 }
 
+pub(crate) fn written_to(header: &[u8], owns: impl Fn(&str) -> bool) -> Vec<String> {
+    let Some(headers) = MessageParser::default().parse_headers(header) else {
+        return Vec::new();
+    };
+    let from = headers
+        .from()
+        .and_then(|list| people(list).into_iter().next());
+    if !from.is_some_and(|from| owns(&from.address)) {
+        return Vec::new();
+    }
+    [headers.to(), headers.cc(), headers.bcc()]
+        .into_iter()
+        .flatten()
+        .flat_map(people)
+        .map(|person| person.address.to_lowercase())
+        .collect()
+}
+
 fn people(list: AddressList<'_>) -> Vec<Person> {
     list.mailboxes()
         .filter_map(|mailbox| {

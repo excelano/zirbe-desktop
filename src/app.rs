@@ -499,6 +499,7 @@ struct LinkPanel {
 struct Judged {
     source: Arc<Vec<Conversation>>,
     junk_filter: Arc<JunkFilter>,
+    written_to: Arc<HashSet<String>>,
     trust: Arc<Trust>,
     view: Arc<Vec<Conversation>>,
 }
@@ -684,8 +685,11 @@ impl App {
     fn judged(&mut self) -> &Judged {
         let source = self.source.mail().conversations();
         let junk_filter = self.source.mail().junk_filter();
+        let written_to = self.source.mail().written_to();
         let current = self.judged.as_ref().is_some_and(|judged| {
-            Arc::ptr_eq(&judged.source, &source) && Arc::ptr_eq(&judged.junk_filter, &junk_filter)
+            Arc::ptr_eq(&judged.source, &source)
+                && Arc::ptr_eq(&judged.junk_filter, &junk_filter)
+                && Arc::ptr_eq(&judged.written_to, &written_to)
         });
         if self.rejudge || !current {
             let people = self
@@ -705,10 +709,12 @@ impl App {
                 &mut trust,
                 &self.source.mail().accounts(),
                 &junk_filter,
+                &written_to,
             );
             self.judged = Some(Judged {
                 source,
                 junk_filter,
+                written_to,
                 trust: Arc::new(trust),
                 view: Arc::new(view),
             });
@@ -6100,6 +6106,7 @@ mod tests {
             &mut trust,
             &me(),
             &zirbe_store::Filter::default(),
+            &std::collections::HashSet::new(),
         );
         trust
     }

@@ -97,6 +97,7 @@ pub(crate) struct Fake {
     state: Arc<Mutex<State>>,
     news: Arc<Notify>,
     paused: Arc<(Mutex<bool>, Condvar)>,
+    training_paused: Arc<Mutex<bool>>,
 }
 
 impl Fake {
@@ -115,6 +116,7 @@ impl Fake {
             })),
             news: Arc::new(Notify::new()),
             paused: Arc::default(),
+            training_paused: Arc::default(),
         }
     }
 
@@ -128,6 +130,10 @@ impl Fake {
         while *self.paused.0.lock().expect("pause lock") {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    pub(crate) fn pause_training(&self, on: bool) {
+        *self.training_paused.lock().expect("pause lock") = on;
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
@@ -423,6 +429,9 @@ impl Session for FakeSession {
         mailbox: &mut Mailbox,
         newest: usize,
     ) -> Result<(), String> {
+        while *self.fake.training_paused.lock().expect("pause lock") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let mut state = self.state();
         state.attempt("train", format!("train {}", mailbox.name))?;
         let folder = state.folder(&mailbox.name)?;
@@ -432,6 +441,22 @@ impl Session for FakeSession {
             }
         }
         Ok(())
+    }
+
+    async fn written_to(
+        &mut self,
+        _host: &str,
+        mailbox: &str,
+        account: &Account,
+    ) -> Result<BTreeSet<String>, String> {
+        let mut state = self.state();
+        state.attempt("written_to", format!("written_to {mailbox}"))?;
+        Ok(state
+            .folder(mailbox)?
+            .messages
+            .values()
+            .flat_map(|stored| mime::written_to(&stored.raw, |address| account.owns(address)))
+            .collect())
     }
 
     async fn watch(

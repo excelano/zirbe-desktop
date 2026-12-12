@@ -19,6 +19,17 @@ pub(crate) struct Harness<S> {
 }
 
 impl<S: Server + Clone> Harness<S> {
+    pub(crate) fn reopened(&self) -> Store {
+        let store = Store::with_server(
+            self.dir.join("config"),
+            self.dir.join("cache"),
+            self.server.clone(),
+            || {},
+        );
+        learned(&store);
+        store
+    }
+
     pub(crate) fn new(server: S, account: Account) -> Harness<S> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -44,14 +55,16 @@ impl<S> Harness<S> {
             .sign_in(self.account.clone(), password.into())
             .recv_timeout(WAIT)
             .expect("a sign-in reply");
-        self.settle();
+        self.learned();
         result
     }
 
     pub(crate) fn settle(&self) {
-        let (sender, receiver) = reply::channel();
-        let _ = self.store.commands.send(Command::Settle(sender));
-        receiver.recv_timeout(WAIT).expect("the worker to settle");
+        settle(&self.store);
+    }
+
+    pub(crate) fn learned(&self) {
+        learned(&self.store);
     }
 
     pub(crate) fn key(&self) -> String {
@@ -84,6 +97,25 @@ impl<S> Harness<S> {
             .into_iter()
             .find(|folder| folder.name == name)
             .map_or(0, |folder| folder.unread)
+    }
+}
+
+pub(crate) fn settle(store: &Store) {
+    let (sender, receiver) = reply::channel();
+    let _ = store.commands.send(Command::Settle(sender));
+    receiver.recv_timeout(WAIT).expect("the worker to settle");
+}
+
+pub(crate) fn learned(store: &Store) {
+    let started = std::time::Instant::now();
+    loop {
+        let (sender, receiver) = reply::channel();
+        let _ = store.commands.send(Command::Learning(sender));
+        if !receiver.recv_timeout(WAIT).expect("the worker to answer") {
+            return;
+        }
+        assert!(started.elapsed() < WAIT, "learning did not finish");
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

@@ -399,6 +399,9 @@ pub struct Filter {
 
 impl Filter {
     pub fn train(&mut self, key: &str, tokens: &[String], class: Class) -> bool {
+        if tokens.is_empty() {
+            return false;
+        }
         match self.trained.get(key).copied() {
             Some(current) if current == class => return false,
             Some(current) => self.adjust(tokens, current, false),
@@ -902,6 +905,17 @@ mod tests {
         let mut filter = trained_filter(1, 1);
         let before = serde_json::to_value(&filter).unwrap();
         assert!(!filter.train("j0", &strings(&["viagra", "cheap"]), Class::Junk));
+        assert_eq!(serde_json::to_value(&filter).unwrap(), before);
+    }
+
+    #[test]
+    fn a_message_without_tokens_is_not_trained() {
+        let mut filter = trained_filter(1, 1);
+        let before = serde_json::to_value(&filter).unwrap();
+        assert!(!filter.train("k", &[], Class::Junk));
+        assert!(!filter.train("g0", &[], Class::Junk));
+        assert_eq!(filter.trained("k"), None);
+        assert_eq!(filter.trained("g0"), Some(Class::Good));
         assert_eq!(serde_json::to_value(&filter).unwrap(), before);
     }
 

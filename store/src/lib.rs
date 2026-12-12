@@ -282,6 +282,7 @@ pub trait MailSource {
     fn accounts(&self) -> Vec<Account>;
     fn conversations(&self) -> Arc<Vec<Conversation>>;
     fn junk_filter(&self) -> Arc<Filter>;
+    fn written_to(&self) -> Arc<HashSet<String>>;
     fn folders(&self, account: &str) -> Vec<FolderInfo>;
     fn loaded(&self, scope: &Scope) -> bool;
     fn open(&self, scope: &Scope);
@@ -372,6 +373,15 @@ struct Snapshot {
     locked: BTreeSet<String>,
     blocked: HashMap<String, Vec<String>>,
     junk_filter: Arc<Filter>,
+    written_to: Arc<HashSet<String>>,
+}
+
+enum Learned {
+    WrittenTo(BTreeSet<String>),
+    Junk(Vec<Message>),
+    Inbox(Vec<Message>),
+    Done,
+    Failed(String),
 }
 
 enum Command {
@@ -450,8 +460,14 @@ enum Command {
         name: String,
         reply: reply::Sender<Result<Vec<u8>, String>>,
     },
+    Learned {
+        account: String,
+        learned: Learned,
+    },
     #[cfg(test)]
     Settle(reply::Sender<()>),
+    #[cfg(test)]
+    Learning(reply::Sender<bool>),
 }
 
 impl Store {
@@ -503,6 +519,8 @@ impl Store {
             arrived: Vec::new(),
             people: HashSet::new(),
             filter: Arc::default(),
+            learning: HashMap::new(),
+            learning_failed: HashSet::new(),
         };
         std::thread::Builder::new()
             .name("mail sync".into())
@@ -584,6 +602,17 @@ impl MailSource for Store {
                 .read()
                 .expect("published lock")
                 .junk_filter,
+        )
+    }
+
+    fn written_to(&self) -> Arc<HashSet<String>> {
+        Arc::clone(
+            &self
+                .shared
+                .published
+                .read()
+                .expect("published lock")
+                .written_to,
         )
     }
 
@@ -1058,6 +1087,8 @@ struct Worker<S: Server> {
     arrived: Vec<Arrival>,
     people: HashSet<String>,
     filter: Arc<Filter>,
+    learning: HashMap<String, tokio::task::JoinHandle<()>>,
+    learning_failed: HashSet<String>,
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -1314,11 +1345,19 @@ impl<S: Server> Worker<S> {
                 if let Some(watcher) = self.watchers.remove(&account) {
                     watcher.abort();
                 }
+                if let Some(learning) = self.learning.remove(&account) {
+                    learning.abort();
+                }
+                self.learning_failed.remove(&account);
                 let _ = self.server.forget_password(&account).await;
                 self.accounts.retain(|known| known.key() != account);
                 self.data.remove(&account);
                 let _ = std::fs::remove_file(self.data_path(&account));
                 self.written.lock().expect("written lock").remove(&account);
+                if self.accounts.is_empty() {
+                    self.filter = Arc::default();
+                    let _ = std::fs::remove_file(self.filter_path());
+                }
                 self.save_accounts();
                 self.publish();
                 if self.accounts.is_empty() {
@@ -1364,9 +1403,14 @@ impl<S: Server> Worker<S> {
                 };
                 let _ = reply.send(file);
             }
+            Command::Learned { account, learned } => self.learned(&account, learned).await,
             #[cfg(test)]
             Command::Settle(reply) => {
                 let _ = reply.send(());
+            }
+            #[cfg(test)]
+            Command::Learning(reply) => {
+                let _ = reply.send(!self.learning.is_empty());
             }
         }
     }
@@ -1434,6 +1478,11 @@ impl<S: Server> Worker<S> {
             .iter()
             .map(|(account, data)| (account.clone(), data.blocked.iter().cloned().collect()))
             .collect();
+        let written_to = self
+            .data
+            .values()
+            .flat_map(|data| data.written_to.iter().cloned())
+            .collect();
         let mut published = self.shared.published.write().expect("published lock");
         *published = Snapshot {
             accounts: self.accounts.clone(),
@@ -1443,6 +1492,7 @@ impl<S: Server> Worker<S> {
             locked: self.locked.clone(),
             blocked,
             junk_filter: Arc::clone(&self.filter),
+            written_to: Arc::new(written_to),
         };
         drop(published);
         (self.shared.notify)();
@@ -1661,6 +1711,18 @@ impl<S: Server> Worker<S> {
             self.arrived.append(&mut fresh);
             if let Some(sent) = data.sent.as_mut() {
                 connection.sync(&host, sent).await?;
+                let written_to = sent
+                    .messages
+                    .values()
+                    .filter(|message| {
+                        message
+                            .from
+                            .as_ref()
+                            .is_some_and(|from| account.owns(&from.address))
+                    })
+                    .flat_map(|message| message.to.iter().chain(&message.cc))
+                    .map(|person| person.address.to_lowercase());
+                data.written_to.extend(written_to);
             }
             if let Some(mailbox) = open.and_then(|name| data.other_mut(&name)) {
                 connection.sync(&host, mailbox).await?;
@@ -1709,7 +1771,7 @@ impl<S: Server> Worker<S> {
         }
         self.data.insert(account.key(), data);
         if result.is_ok() {
-            self.train_first(account, &host, &mut connection).await;
+            self.learn(account);
         }
         connection.close().await;
         result.and(match (owed_changes, owed_sends, unsaved) {
@@ -1722,46 +1784,127 @@ impl<S: Server> Worker<S> {
         })
     }
 
-    async fn train_first(&mut self, account: &Account, host: &str, connection: &mut S::Session) {
+    fn learn(&mut self, account: &Account) {
         let key = account.key();
-        let Some(data) = self.data.get(&key).filter(|data| !data.junk_trained) else {
+        if self.learning_failed.contains(&key) || self.learning.contains_key(&key) {
+            return;
+        }
+        let Some(data) = self.data.get(&key) else {
             return;
         };
-        let blocked = data.blocked.clone();
-        let mut junk = actions::role_folder(&data.folders, Role::Junk).map(|name| Mailbox {
-            name,
-            ..Mailbox::default()
+        let seed = !data.written_to_seeded;
+        let sent = data.sent_name().map(str::to_string);
+        let junk = actions::role_folder(&data.folders, Role::Junk);
+        let train = !data.junk_trained;
+        if !seed && !train {
+            return;
+        }
+        let server = Arc::clone(&self.server);
+        let own = self.own.clone();
+        let account = account.clone();
+        let learning = tokio::spawn(async move {
+            let tell = |learned| {
+                let _ = own.send(Command::Learned {
+                    account: account.key(),
+                    learned,
+                });
+            };
+            let host = account.imap_host.trim().to_string();
+            let opened = match server.password(&account.key()).await {
+                Ok(password) => server.connect(&account, &password).await,
+                Err(error) => Err(error),
+            };
+            let mut connection = match opened {
+                Ok(connection) => connection,
+                Err(error) => return tell(Learned::Failed(error)),
+            };
+            let result = async {
+                if seed {
+                    let written_to = match &sent {
+                        Some(sent) => connection.written_to(&host, sent, &account).await?,
+                        None => BTreeSet::new(),
+                    };
+                    tell(Learned::WrittenTo(written_to));
+                }
+                if train {
+                    for (name, inbox) in junk
+                        .into_iter()
+                        .map(|name| (name, false))
+                        .chain([(INBOX.to_string(), true)])
+                    {
+                        let mut scratch = Mailbox {
+                            name,
+                            ..Mailbox::default()
+                        };
+                        connection
+                            .fetch_newest(&host, &mut scratch, junk::FIRST_TRAINING)
+                            .await?;
+                        let messages = scratch.messages.into_values().collect();
+                        tell(if inbox {
+                            Learned::Inbox(messages)
+                        } else {
+                            Learned::Junk(messages)
+                        });
+                    }
+                }
+                Ok::<(), String>(())
+            }
+            .await;
+            connection.close().await;
+            tell(match result {
+                Ok(()) => Learned::Done,
+                Err(error) => Learned::Failed(error),
+            });
         });
-        let mut inbox = Mailbox {
-            name: INBOX.into(),
-            ..Mailbox::default()
+        self.learning.insert(key, learning);
+    }
+
+    async fn learned(&mut self, key: &str, learned: Learned) {
+        let Some(account) = self.account(key) else {
+            return;
         };
-        for scratch in junk.iter_mut().chain([&mut inbox]) {
-            if connection
-                .fetch_newest(host, scratch, junk::FIRST_TRAINING)
-                .await
-                .is_err()
-            {
+        let Some(data) = self.data.get_mut(key) else {
+            return;
+        };
+        let (junk, inbox, finished) = match learned {
+            Learned::WrittenTo(written_to) => {
+                data.written_to.extend(written_to);
+                data.written_to_seeded = true;
+                self.save_data(key);
+                self.publish();
                 return;
             }
-        }
-        let account = account.clone();
+            Learned::Done => {
+                self.learning.remove(key);
+                return;
+            }
+            Learned::Failed(error) => {
+                self.learning.remove(key);
+                self.learning_failed.insert(key.to_string());
+                self.set_status(Status::Failed(format!(
+                    "{}: the junk filter could not learn from this account's mail ({error}); Zirbe will try again when it next starts",
+                    account.address
+                )));
+                return;
+            }
+            Learned::Junk(junk) => (junk, Vec::new(), false),
+            Learned::Inbox(inbox) => (Vec::new(), inbox, true),
+        };
+        let blocked = data.blocked.clone();
         let mut filter = (*self.filter).clone();
         self.filter = Arc::new(
             blocking(move || {
-                let junk: Vec<Message> = junk
-                    .map(|mailbox| mailbox.messages.into_values().collect())
-                    .unwrap_or_default();
-                let inbox: Vec<Message> = inbox.messages.into_values().collect();
                 filter.train_first(&account, &blocked, &junk, &inbox, Utc::now());
                 filter
             })
             .await,
         );
         self.save_filter();
-        if let Some(data) = self.data.get_mut(&key) {
+        if finished && let Some(data) = self.data.get_mut(key) {
             data.junk_trained = true;
         }
+        self.save_data(key);
+        self.publish();
     }
 
     async fn sync_folder(&mut self, account: &Account, name: &str) -> Result<(), String> {
@@ -1860,6 +2003,9 @@ impl<S: Server> Worker<S> {
             if draft.in_reply_to.is_none() {
                 data.started.insert(id.clone());
             }
+            let written_to = draft.to.iter().chain(&draft.cc).chain(&draft.bcc);
+            data.written_to
+                .extend(written_to.map(|person| person.address.trim().to_lowercase()));
             data.unfiled.extend(local);
             if waiting.is_some() {
                 data.owed.sends.push(OwedSend {

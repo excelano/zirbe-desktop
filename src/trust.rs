@@ -173,6 +173,7 @@ pub fn judge(
     trust: &mut Trust,
     accounts: &[Account],
     filter: &Filter,
+    written_to_ever: &HashSet<String>,
 ) -> Vec<Conversation> {
     let own = |address: &str| accounts.iter().any(|account| account.owns(address));
     let mine = |message: &Message| by_user(message, own);
@@ -255,7 +256,10 @@ pub fn judge(
                     let acquainted = message
                         .from
                         .as_ref()
-                        .is_some_and(|from| written_to.contains(&key(&from.address)));
+                        .map(|from| key(&from.address))
+                        .is_some_and(|from| {
+                            written_to.contains(&from) || written_to_ever.contains(&from)
+                        });
                     !(acquainted && message.warnings.is_empty())
                         && filter.judges_junk(&message.junk_key(), &message.junk_tokens)
                 });
@@ -325,6 +329,8 @@ pub fn sender_of(arrival: &Arrival, trust: &Trust) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use chrono::{Duration, Utc};
     use zirbe_store::{
         Account, Alert, Arrival, Attendee, Class, Conversation, Invite, Message, Person, Warning,
@@ -464,7 +470,13 @@ mod tests {
             vec![person(Some("Sam"), "me@example.com")],
         ))];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         let from = judged[0].messages[0].from.as_ref().unwrap();
         assert_eq!(from.name, None);
         assert_eq!(from.claimed.as_deref(), Some("DocuSign"));
@@ -493,6 +505,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         let message = &judged[0].messages[0];
         assert_eq!(message.from.as_ref().unwrap().display(), "Ana Lopez");
@@ -514,6 +527,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         let message = &judged[0].messages[0];
         assert_eq!(message.from.as_ref().unwrap().display(), "Sam Rivera");
@@ -548,6 +562,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         let invite = judged[0].messages[0].invite.as_ref().unwrap();
         let organizer = invite.organizer.as_ref().unwrap();
@@ -645,14 +660,26 @@ mod tests {
             1,
         ))];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert_eq!(judged[0].messages[0].warnings, vec![Warning::FakeReply]);
         assert!(!judged[0].known);
 
         let mut settings = Settings::default();
         settings.know("billing@vendor.example").unwrap();
         let mut trust = Trust::new(&settings, &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(judged[0].messages[0].warnings.is_empty());
         assert!(judged[0].known);
     }
@@ -670,7 +697,13 @@ mod tests {
         next.subject = "New quote".into();
         let conversations = [answered, keyed(conversation(next), "<b@x>")];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(judged[0].known);
         assert!(judged[1].messages[0].warnings.is_empty());
         assert!(!judged[1].known);
@@ -686,7 +719,13 @@ mod tests {
             conversation(reply_from("ana@vendor.example", "Re: Invoice", 1)),
         ];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(judged[1].messages[0].warnings.is_empty());
         assert!(!judged[1].known);
     }
@@ -702,6 +741,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert_eq!(
             judged[0].messages[0].warnings,
@@ -723,6 +763,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert_eq!(
             judged[0].messages[0].warnings,
@@ -747,6 +788,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert_eq!(
             judged[0].messages[0].warnings,
@@ -767,7 +809,13 @@ mod tests {
             ),
         ];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(!judged[0].messages[0].first_from);
         assert!(judged[1].messages[0].first_from);
     }
@@ -779,7 +827,13 @@ mod tests {
         same.date = earlier.date;
         let conversations = [conversation(earlier), keyed(conversation(same), "<b@x>")];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(judged[0].messages[0].first_from);
         assert!(judged[1].messages[0].first_from);
     }
@@ -792,7 +846,13 @@ mod tests {
         private.messages.insert(0, post);
         private.starts_with_context = true;
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&[private], &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &[private],
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(judged[0].messages[1].warnings.is_empty());
         assert!(!judged[0].known);
     }
@@ -807,7 +867,13 @@ mod tests {
         private.messages.insert(0, post);
         private.starts_with_context = true;
         let mut trust = Trust::new(&settings, &[]);
-        let judged = judge(&[private], &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &[private],
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(!judged[0].known);
     }
 
@@ -819,7 +885,13 @@ mod tests {
             .messages
             .push(sent("ana@comtoso.example", "Re: Invoice", 2));
         let mut trust = Trust::new(&Settings::default(), &book);
-        let judged = judge(&[answered], &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &[answered],
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(!judged[0].messages[0].warnings.is_empty());
         assert!(!judged[0].known);
     }
@@ -848,6 +920,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert!(!judged[0].known);
         assert_eq!(
@@ -868,6 +941,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert!(judged[0].known);
         assert!(judged[0].messages[0].warnings.is_empty());
@@ -917,6 +991,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert!(judged[1].messages[0].warnings.is_empty());
         assert_eq!(
@@ -938,6 +1013,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert!(trust.warnings_for("ana@vendor.example").is_empty());
         assert!(trust.warnings_for("vendor.example").is_empty());
@@ -960,7 +1036,13 @@ mod tests {
             ),
         ];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(judged[0].known);
         assert_eq!(judged[1].messages[0].warnings, vec![Warning::FakeReply]);
     }
@@ -978,7 +1060,13 @@ mod tests {
         draft.date = Utc::now() - Duration::days(1);
         stranger.messages.push(draft);
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&[stranger], &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &[stranger],
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(!judged[0].known);
     }
 
@@ -995,6 +1083,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         assert!(!judged[0].messages[0].first_from);
     }
@@ -1031,7 +1120,13 @@ mod tests {
 
     fn shows_all(settings: &Settings, conversations: &[Conversation], shown: bool) -> bool {
         let mut trust = Trust::new(settings, &[]);
-        let judged = judge(conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         let message = judged[0].messages.first().expect("a message");
         image_policy(settings, message, &trust, "me@example.com", shown).all
     }
@@ -1066,7 +1161,13 @@ mod tests {
         let clean = from("billing@vendor.example");
         assert!(shows_all(&settings, &clean, false));
         let mut trust = Trust::new(&settings, &[]);
-        let judged = judge(&clean, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &clean,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         let warned = Message {
             warnings: vec![Warning::Invisible],
             ..judged[0].messages[0].clone()
@@ -1094,6 +1195,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         let warned = Message {
             warnings: vec![Warning::Invisible],
@@ -1123,6 +1225,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         let warned = Message {
             warnings: vec![Warning::Invisible],
@@ -1139,7 +1242,13 @@ mod tests {
             .push(sent("ana@vendor.example", "Re: Quote", 2));
         let settings = images(ImagesFrom::KnownSenders);
         let mut trust = Trust::new(&settings, &[]);
-        let judged = judge(&[answered], &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &[answered],
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(judged[0].known);
         let theirs = &judged[0].messages[0];
         assert!(!image_policy(&settings, theirs, &trust, "me@example.com", false).all);
@@ -1155,6 +1264,7 @@ mod tests {
             &mut trust,
             &accounts(),
             &Filter::default(),
+            &HashSet::new(),
         );
         let policy = image_policy(
             &settings,
@@ -1202,10 +1312,16 @@ mod tests {
 
     fn likely_junk(conversations: &[Conversation], settings: &Settings) -> Vec<bool> {
         let mut trust = Trust::new(settings, &[]);
-        judge(conversations, &mut trust, &accounts(), &junk_filter())
-            .iter()
-            .map(|conversation| conversation.likely_junk)
-            .collect()
+        judge(
+            conversations,
+            &mut trust,
+            &accounts(),
+            &junk_filter(),
+            &HashSet::new(),
+        )
+        .iter()
+        .map(|conversation| conversation.likely_junk)
+        .collect()
     }
 
     #[test]
@@ -1218,7 +1334,13 @@ mod tests {
     fn a_conversation_without_a_ready_filter_is_not_likely_junk() {
         let conversations = [conversation(junky("promo@shop.example", 1))];
         let mut trust = Trust::new(&Settings::default(), &[]);
-        let judged = judge(&conversations, &mut trust, &accounts(), &Filter::default());
+        let judged = judge(
+            &conversations,
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
         assert!(!judged[0].likely_junk);
     }
 
@@ -1260,6 +1382,15 @@ mod tests {
     }
 
     #[test]
+    fn a_sender_written_to_before_the_synced_sent_mail_is_not_marked() {
+        let plain = conversation(junky("promo@shop.example", 1));
+        let mut trust = Trust::new(&Settings::default(), &[]);
+        let ever = HashSet::from(["promo@shop.example".to_string()]);
+        let judged = judge(&[plain], &mut trust, &accounts(), &junk_filter(), &ever);
+        assert!(!judged[0].likely_junk);
+    }
+
+    #[test]
     fn a_forged_known_address_with_a_warning_can_be_marked() {
         let mut settings = Settings::default();
         settings.know("promo@shop.example").unwrap();
@@ -1268,7 +1399,13 @@ mod tests {
         let mut mixed = conversation(reply_from("promo@shop.example", "Cheap offers", 2));
         mixed.messages.push(forged);
         let mut trust = Trust::new(&settings, &[]);
-        let judged = judge(&[mixed], &mut trust, &accounts(), &junk_filter());
+        let judged = judge(
+            &[mixed],
+            &mut trust,
+            &accounts(),
+            &junk_filter(),
+            &HashSet::new(),
+        );
         assert!(!judged[0].messages[1].warnings.is_empty());
         assert!(!judged[0].known);
         assert!(judged[0].likely_junk);
