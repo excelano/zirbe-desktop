@@ -4834,6 +4834,14 @@ fn junk_token_cases() -> Vec<Facts> {
         from("no-at-sign"),
         from("İ@example.com"),
         from("a@github.io"),
+        from("  "),
+        from("Bare"),
+        from("a@"),
+        reply("a@example.com", ""),
+        reply("a@example.com", "bare"),
+        reply("bare", "r@other.example"),
+        reply("", "r@other.example"),
+        reply("bare", "bare"),
         from("a@B\u{FC}CHER.example"),
         from(""),
         reply("a@example.com", "a@example.com"),
@@ -5258,6 +5266,24 @@ fn junk_scores() -> Value {
         ("full", "id:good-3", own(28)),
         ("full", "id:new-9", own(1)),
         (
+            "full",
+            "id:below",
+            list(&[
+                "claim",
+                "prize",
+                "winner",
+                "casino",
+                "subject:prize",
+                "lunch",
+                "meeting",
+            ]),
+        ),
+        (
+            "full",
+            "id:above",
+            list(&["claim", "prize", "casino", "lunch"]),
+        ),
+        (
             "small",
             "id:new-1",
             list(&["claim", "prize", "subject:prize", "winner"]),
@@ -5678,6 +5704,17 @@ mod tests {
     #[test]
     fn the_junk_cases_pin_the_utf_8_tie_order_and_the_quote_rule() {
         let cases: Value = serde_json::from_str(&vectors()).unwrap();
+        let scored = |key: &str| {
+            cases["junk_scores"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|case| case["key"] == key)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(scored("id:below")["judges_junk"], false);
+        assert_eq!(scored("id:above")["judges_junk"], true);
         let wide = cases["junk_scores"]
             .as_array()
             .unwrap()

@@ -280,20 +280,32 @@ fn lower(text: &str) -> String {
     text.chars().flat_map(char::to_lowercase).collect()
 }
 
+fn sender_domain(address: &str) -> Option<String> {
+    let address = address.trim();
+    address
+        .contains('@')
+        .then(|| host::address_domain(address))
+        .filter(|domain| !domain.is_empty())
+}
+
 pub fn tokens(facts: &Facts) -> Vec<String> {
     let mut tokens = Vec::new();
-    let from_domain = facts.from.as_deref().map(host::address_domain);
-    if let Some(from) = &facts.from {
-        tokens.push(format!("from:{}", lower(from.trim())));
+    let from = facts
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|from| !from.is_empty());
+    let from_domain = from.and_then(sender_domain);
+    if let Some(from) = from {
+        tokens.push(format!("from:{}", lower(from)));
     }
     if let Some(domain) = &from_domain {
         tokens.push(format!("from-domain:{domain}"));
     }
-    if let Some(reply_to) = &facts.reply_to {
-        let domain = host::address_domain(reply_to);
-        if from_domain.as_ref() != Some(&domain) {
-            tokens.push(format!("reply-to-domain:{domain}"));
-        }
+    if let Some(domain) = facts.reply_to.as_deref().and_then(sender_domain)
+        && from_domain.as_ref() != Some(&domain)
+    {
+        tokens.push(format!("reply-to-domain:{domain}"));
     }
     words(&facts.subject, |word| {
         tokens.push(format!("subject:{word}"))
@@ -985,6 +997,22 @@ mod tests {
             "subject:today",
         ];
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn an_empty_or_bare_address_gives_no_domain_token() {
+        let empty = tokens(&Facts {
+            from: Some("  ".to_string()),
+            reply_to: Some(String::new()),
+            ..facts("")
+        });
+        assert!(empty.is_empty());
+        let bare = tokens(&Facts {
+            from: Some("Bare".to_string()),
+            reply_to: Some("other".to_string()),
+            ..facts("")
+        });
+        assert_eq!(bare, vec!["from:bare"]);
     }
 
     #[test]
