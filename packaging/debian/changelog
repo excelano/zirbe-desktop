@@ -1,3 +1,9 @@
+zirbe (0.30.1) unstable; urgency=medium
+
+  * The junk filter learns from mail cached before 0.30.0, learns in the background, never marks anyone you ever wrote to, and is erased with the last account
+
+ -- David M. Anderson <david.anderson@excelano.com>  Sat, 12 Dec 2026 06:52:06 -0600
+
 zirbe (0.30.0) unstable; urgency=medium
 
   * No sender tokens from an empty or bare address
