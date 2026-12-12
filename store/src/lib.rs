@@ -215,6 +215,7 @@ pub mod parity {
         TRUSTED_EXTENSIONS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, ZIP_STARTS,
     };
     pub use crate::broad::FREE_MAIL;
+    pub use crate::design::{BUTTON_PADDING, LAYOUT_WIDTHS, QUOTE_STARTS, designed};
     pub use crate::host::{host_of, is_public_suffix};
     pub use crate::junk::{
         ENTITIES, FIRST_TRAINING, JUNK_THRESHOLD, LONG_PREFIX_CHARS, MIN_STRENGTH, MIN_TRAINED,

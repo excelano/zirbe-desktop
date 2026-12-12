@@ -1,9 +1,9 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-const LAYOUT_WIDTHS: std::ops::Range<u32> = 500..900;
-const BUTTON_PADDING: u32 = 10;
-const QUOTE_STARTS: [&str; 6] = [
+pub const LAYOUT_WIDTHS: std::ops::Range<u32> = 500..900;
+pub const BUTTON_PADDING: u32 = 10;
+pub const QUOTE_STARTS: [&str; 6] = [
     "class=\"gmail_quote",
     "<blockquote",
     "id=\"divrplyfwdmsg",
@@ -12,7 +12,7 @@ const QUOTE_STARTS: [&str; 6] = [
     "id=\"mail-editor-reference-message-container",
 ];
 
-pub(crate) fn designed(html: &str) -> bool {
+pub fn designed(html: &str) -> bool {
     let html = html.to_ascii_lowercase();
     let own = QUOTE_STARTS
         .iter()

@@ -16,18 +16,18 @@ use unicode_security::mixed_script::AugmentedScriptSet;
 use unicode_security::{MixedScript, skeleton};
 use url::form_urlencoded::byte_serialize;
 use zirbe_store::parity::{
-    ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, BYTE_ORDER_MARK, COMMAND_EXTENSIONS, COMPOUND_FILE,
-    CONTENT_TYPES, DESKTOP_ENTRY, DEVICE_NUMBERS, DEVICES, EMAIL_EXTENSIONS, EMAIL_TYPES,
-    EMPTY_NAME, END_SEARCH, ENTITIES, FIRST_TRAINING, FORMAT, FORWARD, FREE_MAIL, Folded,
-    HIDDEN_DECLARATIONS, HIDDEN_EXTENSION, HIDDEN_TYPE, HTML_STARTS, JUNK_THRESHOLD,
-    LONG_PREFIX_CHARS, LONGEST_FILE_NAME, LONGEST_NAME, List, MACRO_EXTENSIONS, MIMETYPE,
-    MIN_STRENGTH, MIN_TRAINED, MOST_ENTRIES, MOST_TOKENS, NUMBERED_DEVICES, ODF_MACRO_FOLDERS,
-    PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, REPLY, RESERVED, SAFE_LINKS, SETTLED,
-    SHORTEST_EDITED, SIGNATURES, SIZE_PROPERTIES, SPAM_SCORE_HIGH, STRENGTH, TEXT_CAP,
-    TRACKING_PARAMETERS, TRAILING_PUNCTUATION, TRUSTED_EXTENSIONS, UNKNOWN, UNWRAPPED_LEVELS,
-    VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, WORD_LENGTHS, WORDPRESS_FOLDERS, ZIP_STARTS,
-    brand_names, host_of, invisible, is_public_suffix, is_reply, list_title, mixed_script,
-    one_edit,
+    ARCHIVE_EXTENSIONS, ARCHIVE_TYPES, BUTTON_PADDING, BYTE_ORDER_MARK, COMMAND_EXTENSIONS,
+    COMPOUND_FILE, CONTENT_TYPES, DESKTOP_ENTRY, DEVICE_NUMBERS, DEVICES, EMAIL_EXTENSIONS,
+    EMAIL_TYPES, EMPTY_NAME, END_SEARCH, ENTITIES, FIRST_TRAINING, FORMAT, FORWARD, FREE_MAIL,
+    Folded, HIDDEN_DECLARATIONS, HIDDEN_EXTENSION, HIDDEN_TYPE, HTML_STARTS, JUNK_THRESHOLD,
+    LAYOUT_WIDTHS, LONG_PREFIX_CHARS, LONGEST_FILE_NAME, LONGEST_NAME, List, MACRO_EXTENSIONS,
+    MIMETYPE, MIN_STRENGTH, MIN_TRAINED, MOST_ENTRIES, MOST_TOKENS, NUMBERED_DEVICES,
+    ODF_MACRO_FOLDERS, PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, QUOTE_STARTS, REPLY,
+    RESERVED, SAFE_LINKS, SETTLED, SHORTEST_EDITED, SIGNATURES, SIZE_PROPERTIES, SPAM_SCORE_HIGH,
+    STRENGTH, TEXT_CAP, TRACKING_PARAMETERS, TRAILING_PUNCTUATION, TRUSTED_EXTENSIONS, UNKNOWN,
+    UNWRAPPED_LEVELS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, WORD_LENGTHS, WORDPRESS_FOLDERS,
+    ZIP_STARTS, brand_names, designed, host_of, invisible, is_public_suffix, is_reply, list_title,
+    mixed_script, one_edit,
 };
 use zirbe_store::{
     Account, BRANDS, Broad, CLICK_TRACKERS, Class, Facts, Filter, Group, Judge, Link, LinkWarning,
@@ -253,6 +253,10 @@ fn rule_tables() -> String {
         lines("attachmentWebTypes", owned(WEB_TYPES)),
         lines("attachmentArchiveTypes", owned(ARCHIVE_TYPES)),
         lines("attachmentEmailTypes", owned(EMAIL_TYPES)),
+        constant("designLayoutFirst", LAYOUT_WIDTHS.start),
+        constant("designLayoutEnd", LAYOUT_WIDTHS.end),
+        constant("designButtonPadding", BUTTON_PADDING),
+        lines("designQuoteStarts", owned(&QUOTE_STARTS)),
         constant("junkTextCap", TEXT_CAP),
         constant("junkShortestWord", WORD_LENGTHS.start()),
         constant("junkLongestWord", WORD_LENGTHS.end()),
@@ -678,6 +682,7 @@ fn vectors() -> String {
     cases.insert("attachments_by_bytes", attachments_by_bytes());
     cases.insert("trackers_declared", trackers_declared());
     cases.insert("trackers_by_url", trackers_by_url());
+    cases.insert("design", design_cases());
     cases.insert("junk_text", junk_text());
     cases.insert("junk_tokens", junk_tokens_json());
     cases.insert("junk_spam_facts", junk_spam_facts());
@@ -4789,6 +4794,55 @@ fn junk_text_inputs() -> Vec<(bool, String)> {
     inputs.push((true, format!("{}𐐨tail", filler("b", cap - 2))));
     inputs.push((true, filler("é", cap / 2 + 1)));
     inputs
+}
+
+fn design_cases() -> Value {
+    let inputs = [
+        "",
+        "<div dir=\"ltr\">See you at noon.<div><br></div><div>Ana</div><img src=\"cid:ii_logo\" width=\"120\" height=\"40\"></div>",
+        "<p>Our winter range is here.</p><img src=\"https://cdn.example.com/hero.jpg\" width=\"600\">",
+        "<p>Our range.</p><img src=\"http://cdn.example.com/hero.jpg\">",
+        "<p>Hi.</p><img src=\"//cdn.example.com/hero.jpg\">",
+        "<p>Hi Dana.</p><img src=\"https://t.example.com/o.gif\" width=\"1\" height=\"1\" alt=\"\">",
+        "<p>Hi.</p><img height='0' width='0' src='https://t.example.com/p'>",
+        "<p>Hi.</p><img src=https://t.example.com/p width=1px>",
+        "<p>Hi.</p><img src=\"https://t.example.com/p\" height=\"2\">",
+        "<table width=\"600\"><tr><td>Plain words in a fixed table.</td></tr></table>",
+        "<table width=\"499\"><tr><td bgcolor=\"#123456\">a</td></tr></table>",
+        "<table width=\"500\"><tr><td bgcolor=\"#123456\">a</td><td bgcolor=\"#654321\">b</td></tr></table>",
+        "<table width=\"899\"><tr><td bgcolor=\"#123456\">a</td><td bgcolor=\"#654321\">b</td></tr></table>",
+        "<table width=\"900\"><tr><td bgcolor=\"#123456\">a</td><td bgcolor=\"#654321\">b</td></tr></table>",
+        "<div style=\"max-width: 560px; margin: 0 auto\"><a href=\"https://example.com/verify\" style=\"background:#0a7;padding:12px 24px;color:#fff\">Verify</a></div>",
+        "<div style=\"width:600px\"><a href=\"https://example.com\" style=\"padding: 9px\">Link</a></div>",
+        "<div style=\"width:600px\"><a href=\"https://example.com\" style=\"padding: 10px\">Link</a></div>",
+        "<div style=\"width:600px\"><a href=\"https://example.com\" style=\"color:red\">Link</a></div>",
+        "<table width=\"600\"><tr><td bgcolor=\"#1a73e8\">Receipt</td></tr><tr><td style=\"background-color: #f1f3f4\">Total 12.00</td></tr></table>",
+        "<table><tr><td bgcolor=\"#1a73e8\">Receipt</td></tr><tr><td style=\"background-color: #f1f3f4\">Total</td></tr></table>",
+        "<table><tr><td bgcolor=\"#1a73e8\">Receipt</td></tr></table><a href=\"https://example.com\" style=\"background:#0a7\">Go</a>",
+        "<div style=\"background-color:#ffffff\"><p>White is no colour here.</p></div><td bgcolor=\"white\">Nor here.</td>",
+        "<div style=\"background-color:transparent\">a</div><div style=\"background-color:inherit\">b</div><div style=\"background: none\">c</div><div bgcolor=\"#fff\">d</div>",
+        "<div style=\"background-color:#abc !important\">a</div><div style=\"background-color: #def;\">b</div><div style=\"width:600px\">c</div>",
+        "<div style=\"background-color:-webkit-x\">a</div><div style=\"background-color:-moz-y\">b</div><div style=\"width:600px\">c</div>",
+        "<div dir=\"ltr\">Count me in.</div><br><div class=\"gmail_quote\"><img src=\"https://cdn.example.com/hero.jpg\" width=\"600\"></div>",
+        "<p>Sounds good.</p><div id=\"divRplyFwdMsg\"></div><table width=\"600\"><tr><td bgcolor=\"#123456\">a</td><td bgcolor=\"#654321\">b</td></tr></table>",
+        "<div>Yes.</div><blockquote type=\"cite\"><img src=\"https://x.example.com/a.png\"></blockquote>",
+        "<p>Ok.</p><div id=\"appendonsend\"></div><img src=\"https://x.example.com/a.png\">",
+        "<p>Ok.</p><div class=\"moz-cite-prefix\">On Monday</div><img src=\"https://x.example.com/a.png\">",
+        "<p>Ok.</p><div id=\"mail-editor-reference-message-container\"></div><img src=\"https://x.example.com/a.png\">",
+        "<img src=\"https://x.example.com/a.png\"><div class=\"gmail_quote\">quoted</div>",
+        "<P>OUR RANGE.</P><IMG SRC=\"HTTPS://CDN.EXAMPLE.COM/HERO.JPG\" WIDTH=\"600\">",
+        "<TABLE WIDTH=\"600\"><TR><TD BGCOLOR=\"#1A73E8\">A</TD><TD BGCOLOR=\"#F1F3F4\">B</TD></TR></TABLE>",
+        "<p>unclosed <img src=\"https://x.example.com/a.png\"",
+        "<img\nsrc=\"https://x.example.com/a.png\"\twidth=\"600\">",
+        "<img data-src=\"https://x.example.com/a.png\">",
+        "<img src = 'https://x.example.com/a.png'>",
+        "<div style=\"width: 600px\"><div bgcolor=\"#112233\"></div><div style=\"background-color:#445566\"></div></div>",
+        "<table width=\"600\" style=\"padding:20px\"><tr><td>x</td></tr></table>",
+    ];
+    inputs
+        .into_iter()
+        .map(|html| json!({"html": html, "output": designed(html)}))
+        .collect()
 }
 
 fn junk_text() -> Value {
