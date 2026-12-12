@@ -4,7 +4,7 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.30.0"
+version = "0.30.1"
 
 [locales."en-us"]
 whats-new = """
