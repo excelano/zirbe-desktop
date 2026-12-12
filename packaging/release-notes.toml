@@ -4,9 +4,11 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.29.1"
+version = "0.30.0"
 
 [locales."en-us"]
 whats-new = """
+Zirbe learns what junk looks like from your own mail. Junk moves a conversation to your junk folder and teaches the filter, and Not Junk moves it back and teaches it the other way. New mail the filter thinks is junk stays in your inbox marked Likely junk, without a notification or a count on the badge. Mail from people you know or have written to is never marked. The filter learns on each computer from that computer's junk folder and inbox, and nothing about your mail leaves it.
+
 Pictures in email load by who sent them. Settings has Never, From Known Senders and Always; senders and sites you pick with Always Show Images keep loading under any setting, and People and Sites lists them. Images Zirbe recognizes as trackers, such as a 1-pixel image or one that contains your address, are left out under every setting, and the image bar says how many. An approved site can no longer be a whole domain where anyone can publish, such as google.com; the specific host is offered instead.
 """
