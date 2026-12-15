@@ -21,7 +21,9 @@ The store crate, `store/` (`zirbe-store`), is the mail engine behind
 web page's), `folders.rs` (the folder list: special-use roles, modified UTF-7
 names, the order shown),
 `actions.rs` (which copies of a conversation's messages a change touches),
-`owed.rs` (work owed to the server: changes and sends it has not yet accepted,
+`received.rs` (how the user's mail server received a message, from its
+Received headers, whether from a sender signed in to it or not), `owed.rs`
+(work owed to the server: changes and sends it has not yet accepted,
 saved with the account's cache, settled before every sync and applied to the
 synced view until then), `design.rs` (whether an HTML message was laid out as
 designed mail, a newsletter or a receipt, rather than written in a mail
@@ -32,10 +34,12 @@ hosts where anyone can publish that Known senders, Favorites and Approved sites
 refuse to trust whole), `host.rs` (a host's registrable domain, public suffixes,
 and the readable or encoded form it is shown in), `warnings.rs` (the sender
 warnings: a name that claims a brand from another domain, invisible characters,
-another address in the name, and a reply sent to the user in a conversation the
-user never wrote in, a domain that imitates one the user knows, and an address
-whose local part or first domain label mixes alphabets), `brands.rs` (the brands
-and their domains that the brand and look-alike warnings check), `links.rs`
+another address in the name, a reply sent to the user in a conversation the
+user never wrote in, a domain that imitates one the user knows, an address
+whose local part or first domain label mixes alphabets, and mail from the
+account's own domain that its server received from a sender not signed in),
+`brands.rs` (the brands and their domains that the brand and look-alike
+warnings check), `links.rs`
 (where a link leads after unwrapping, whether its site is approved, and the link
 warnings), `attachments.rs` (an attachment's group, program, web page, risky or
 ordinary, from its name, MIME type, first bytes and ZIP listing, the name it is

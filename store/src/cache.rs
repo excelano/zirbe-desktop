@@ -84,7 +84,7 @@ pub(crate) struct Listing {
     pub at: i64,
 }
 
-const FORMAT: u32 = 9;
+const FORMAT: u32 = 10;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]

@@ -464,7 +464,7 @@ fn bracketed(value: &str) -> Vec<String> {
 fn from_html(html: &str) -> String {
     let text = html2text::config::plain_no_decorate()
         .raw_mode(true)
-        .string_from_read(html.as_bytes(), 10_000)
+        .string_from_read(crate::junk::without_hidden(html).as_bytes(), 10_000)
         .unwrap_or_default();
     let mut kept: Vec<&str> = Vec::new();
     for line in text.lines().map(str::trim_end) {
@@ -573,6 +573,13 @@ mod tests {
     fn reads_html_tables_and_rules_as_plain_lines() {
         let html = "<table><tr><td>Form</td><td>Due</td></tr></table><hr><p>Done.</p>";
         assert_eq!(super::from_html(html), "Form\nDue\n\nDone.");
+    }
+
+    #[test]
+    fn leaves_hidden_text_out() {
+        let html = "<p>W<font style=\"font-size: 0px;\">M.anderson&#8204;</font>eb\
+                    <span style=\"display:none\">M.anderson</span>mail</p><div hidden>away</div>";
+        assert_eq!(super::from_html(html), "Webmail");
     }
 
     #[test]

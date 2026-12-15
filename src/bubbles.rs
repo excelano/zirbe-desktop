@@ -1687,6 +1687,7 @@ mod tests {
     fn invitation(text: &str) -> Message {
         Message {
             junk_tokens: Vec::new(),
+            receipt: None,
             arrived: None,
             mailbox: "INBOX".into(),
             uid: 1,

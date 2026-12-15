@@ -52,6 +52,8 @@ pub const SHARED_HOSTS: &[&str] = &[
     "forms.gle",
     "storage.googleapis.com",
     "firebasestorage.googleapis.com",
+    "objectstorage.*.oraclecloud.com",
+    "customer-oci.com",
     "forms.office.com",
     "onedrive.live.com",
     "1drv.ms",
@@ -125,7 +127,7 @@ pub fn too_broad_site(host: &str) -> Option<Broad> {
         Some(Broad::Forwarder)
     } else if is_public_suffix(host) {
         Some(Broad::PublicSuffix)
-    } else if SHARED_HOSTS.iter().any(|shared| site_matches(host, shared)) {
+    } else if SHARED_HOSTS.iter().any(|shared| covers(host, shared)) {
         Some(Broad::SharedPart)
     } else {
         None
@@ -150,11 +152,19 @@ pub fn is_shared_host(host: &str) -> bool {
 }
 
 pub(crate) fn listed(table: &[&str], host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_lowercase();
-    table.iter().any(|entry| {
-        host.strip_suffix(entry)
-            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-    })
+    table.iter().any(|entry| covers(entry, host))
+}
+
+fn covers(outer: &str, inner: &str) -> bool {
+    let outer = outer.trim_end_matches('.').to_lowercase();
+    let inner = inner.trim_end_matches('.').to_lowercase();
+    let outer: Vec<&str> = outer.rsplit('.').collect();
+    let inner: Vec<&str> = inner.rsplit('.').collect();
+    outer.len() <= inner.len()
+        && outer
+            .iter()
+            .zip(&inner)
+            .all(|(a, b)| a == b || *a == "*" || *b == "*")
 }
 
 pub fn site_matches(entry: &str, host: &str) -> bool {
@@ -268,6 +278,32 @@ mod tests {
         assert!(is_shared_host("docs.google.com."));
         assert!(!is_shared_host("www.google.com"));
         assert!(!is_shared_host("example.com"));
+    }
+
+    #[test]
+    fn a_star_label_in_a_shared_host_matches_any_one_label() {
+        assert!(is_shared_host("objectstorage.us-ashburn-1.oraclecloud.com"));
+        assert!(is_shared_host(
+            "ObjectStorage.eu-frankfurt-1.OracleCloud.com."
+        ));
+        assert!(is_shared_host(
+            "ns.objectstorage.us-ashburn-1.oci.customer-oci.com"
+        ));
+        assert!(!is_shared_host("objectstorage.oraclecloud.com"));
+        assert!(!is_shared_host("console.us-ashburn-1.oraclecloud.com"));
+        assert_eq!(too_broad_site("oraclecloud.com"), Some(Broad::SharedPart));
+        assert_eq!(
+            too_broad_site("us-ashburn-1.oraclecloud.com"),
+            Some(Broad::SharedPart)
+        );
+        assert_eq!(
+            approvable_site("console.us-ashburn-1.oraclecloud.com"),
+            Ok("console.us-ashburn-1.oraclecloud.com".into())
+        );
+        assert_eq!(
+            approvable_site("objectstorage.us-ashburn-1.oraclecloud.com"),
+            Err(Broad::SharedHost)
+        );
     }
 
     #[test]

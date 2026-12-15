@@ -24,6 +24,7 @@ mod mime;
 mod model;
 mod owed;
 mod presets;
+mod received;
 mod search;
 mod secrets;
 mod server;
@@ -194,14 +195,14 @@ pub use links::{
 };
 pub use model::{
     Account, Alert, Arrival, Attendee, COLOURS, Card, CardState, Change, Conversation, Copy, Draft,
-    FolderInfo, INBOX, Invite, Message, Method, MyAnswer, Original, Outgoing, Person, Role, Scope,
-    Status,
+    FolderInfo, INBOX, Invite, Message, Method, MyAnswer, Original, Outgoing, Person, Receipt,
+    Role, Scope, Status,
 };
 pub use presets::{Preset, for_address};
 pub use search::Query;
 pub use subject::normalize as subject_of;
 pub use trackers::{Recipient, Tracker, by_url, declared, is_tracker_host, tracker_hosts};
-pub use warnings::{Judge, Targets, Warning, name_warnings, visible, warnings};
+pub use warnings::{Judge, Targets, Warning, home, name_warnings, visible, warnings};
 pub use zone::Moment;
 
 #[doc(hidden)]
@@ -218,12 +219,13 @@ pub mod parity {
     pub use crate::design::{BUTTON_PADDING, LAYOUT_WIDTHS, QUOTE_STARTS, designed};
     pub use crate::host::{host_of, is_public_suffix};
     pub use crate::junk::{
-        ENTITIES, FIRST_TRAINING, JUNK_THRESHOLD, LONG_PREFIX_CHARS, MIN_STRENGTH, MIN_TRAINED,
-        MOST_TOKENS, SETTLED, SPAM_SCORE_HIGH, STRENGTH, TEXT_CAP, TRAILING_PUNCTUATION, UNKNOWN,
-        WORD_LENGTHS,
+        ENTITIES, FIRST_TRAINING, JUNK_THRESHOLD, LONG_PREFIX_CHARS, MARKUP_CAP, MIN_STRENGTH,
+        MIN_TRAINED, MOST_TOKENS, SETTLED, SPAM_SCORE_HIGH, STRENGTH, TEXT_CAP,
+        TRAILING_PUNCTUATION, UNKNOWN, VOID_ELEMENTS, WORD_LENGTHS,
     };
     pub use crate::links::{SAFE_LINKS, TRACKING_PARAMETERS, UNWRAPPED_LEVELS, WORDPRESS_FOLDERS};
     pub use crate::model::List;
+    pub use crate::received::{SMTP_PROTOCOLS, receipt};
     pub use crate::subject::{FORWARD, REPLY, is_reply};
     pub use crate::thread::list_title;
     pub use crate::trackers::{HIDDEN_DECLARATIONS, SIZE_PROPERTIES};

@@ -2,7 +2,7 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -16,18 +16,19 @@ use mail_parser::MessageParser;
 use url::Url;
 use zirbe_store::{
     Account, BRANDS, Conversation, Judge, Link, LinkWarning, Message, Recipient, Sites, Targets,
-    Warning, address_domain, by_url, declared, is_tracker_host, registrable, shown_host,
+    Warning, address_domain, by_url, declared, home, is_tracker_host, registrable, shown_host,
 };
 
 const USAGE: &str =
     "usage: signals --me <address> --inbox <dir> [--sent <dir>] [--sent-limit 300] [--spam <dir>]";
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 7] = [
     "Brand",
     "Invisible",
     "Address in name",
     "Fake reply",
     "Look-alike",
     "Mixed script",
+    "Own domain from outside",
 ];
 const EXAMPLES: usize = 10;
 const LINK_KINDS: [&str; 9] = [
@@ -108,20 +109,28 @@ fn main() {
                 .as_ref()
                 .is_some_and(|from| account.owns(&from.address))
     };
-    let judge = Judge::new(&nobody, &own, &mine, &written_to, &targets);
     let folders = [
         ("inbox", Some(options.inbox.as_str()), "INBOX"),
         ("spam", options.spam.as_deref(), "Junk"),
     ];
+    let loaded: Vec<(&str, Vec<Mail>)> = folders
+        .into_iter()
+        .filter_map(|(label, dir, mailbox)| Some((label, load(dir?, mailbox))))
+        .collect();
+    let held = loaded
+        .iter()
+        .flat_map(|(_, mail)| mail.iter().map(|mail| &mail.message));
+    let homes: HashMap<String, Vec<String>> = home(&account, held)
+        .map(|domains| (account.key(), domains))
+        .into_iter()
+        .collect();
+    let judge = Judge::new(&nobody, &own, &mine, &written_to, &targets, &homes);
     let mut candidates = Vec::new();
-    for (label, dir, mailbox) in folders {
-        if let Some(dir) = dir {
-            let mail = load(dir, mailbox);
-            let messages = mail.iter().map(|mail| mail.message.clone()).collect();
-            measure(label, messages, &sent, &account, &judge);
-            measure_links(label, &mail, &sent, &written_to, &targets);
-            candidates.push((label, tracker_candidates(&mail, &options.me)));
-        }
+    for (label, mail) in &loaded {
+        let messages = mail.iter().map(|mail| mail.message.clone()).collect();
+        measure(label, messages, &sent, &account, &judge);
+        measure_links(label, mail, &sent, &written_to, &targets);
+        candidates.push((*label, tracker_candidates(mail, &options.me)));
     }
     report_candidates(&candidates);
 }
@@ -329,6 +338,7 @@ fn kind(warning: &Warning) -> usize {
         Warning::FakeReply => 3,
         Warning::LookAlike { .. } => 4,
         Warning::MixedScript { .. } => 5,
+        Warning::OwnDomain { .. } => 6,
     }
 }
 

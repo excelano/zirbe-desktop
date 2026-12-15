@@ -60,15 +60,20 @@ fn panel(
         }
     }
     let weighed = weighed?;
-    let clears = trust.warnings_for(&from.address);
+    let warned = trust.warnings_for(&from.address);
+    let clears: Vec<Warning> = warned
+        .iter()
+        .filter(|warning| warning.cleared_by_knowing())
+        .cloned()
+        .collect();
     let (accepting, adding) = offers(
         from,
-        clears,
+        warned,
         trust.knows(&from.address),
         trust.name(&from.address).as_deref(),
     );
     let asking = adding && clearing.asking(&from.address);
-    let listed = if asking { clears } else { weighed };
+    let listed = if asking { clears.as_slice() } else { weighed };
     if !listed.is_empty() {
         ui.add_space(4.0);
         if asking {
@@ -100,7 +105,7 @@ fn panel(
             act = Some(Act::Accept(from.address.clone(), name.to_string()));
         }
         if adding && ui.button("Add to Known senders").clicked() {
-            act = add(from, clears);
+            act = add(from, &clears);
             if act.is_none() {
                 let pause = ui
                     .ctx()
@@ -319,6 +324,7 @@ mod tests {
         };
         let message = Message {
             junk_tokens: Vec::new(),
+            receipt: None,
             arrived: None,
             mailbox: "INBOX".into(),
             uid: 1,

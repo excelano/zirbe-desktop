@@ -116,7 +116,28 @@ pub fn declared(
     style: Option<&str>,
     hidden: bool,
 ) -> Option<Tracker> {
-    let declarations: Vec<(String, String)> = style
+    let declarations = declarations(style);
+    let tiny = [width, height].into_iter().flatten().any(at_most_one_pixel)
+        || declarations.iter().any(|(property, value)| {
+            SIZE_PROPERTIES.contains(&property.as_str()) && at_most_one_pixel(value)
+        });
+    if tiny {
+        return Some(Tracker::Size);
+    }
+    (hidden || invisible(&declarations)).then_some(Tracker::Hidden)
+}
+
+pub fn hides(style: Option<&str>, hidden: bool) -> bool {
+    let declarations = declarations(style);
+    hidden
+        || invisible(&declarations)
+        || declarations
+            .iter()
+            .any(|(property, value)| property == "font-size" && zero_length(value))
+}
+
+fn declarations(style: Option<&str>) -> Vec<(String, String)> {
+    style
         .unwrap_or_default()
         .split(';')
         .filter_map(|declaration| declaration.split_once(':'))
@@ -130,21 +151,23 @@ pub fn declared(
                 .trim();
             (property.trim().to_ascii_lowercase(), value.to_string())
         })
-        .collect();
-    let tiny = [width, height].into_iter().flatten().any(at_most_one_pixel)
-        || declarations.iter().any(|(property, value)| {
-            SIZE_PROPERTIES.contains(&property.as_str()) && at_most_one_pixel(value)
-        });
-    if tiny {
-        return Some(Tracker::Size);
-    }
-    let invisible = hidden
-        || declarations.iter().any(|(property, value)| {
-            HIDDEN_DECLARATIONS
-                .iter()
-                .any(|(hidden, shown_as)| property == hidden && same_value(value, shown_as))
-        });
-    invisible.then_some(Tracker::Hidden)
+        .collect()
+}
+
+fn invisible(declarations: &[(String, String)]) -> bool {
+    declarations.iter().any(|(property, value)| {
+        HIDDEN_DECLARATIONS
+            .iter()
+            .any(|(hidden, shown_as)| property == hidden && same_value(value, shown_as))
+    })
+}
+
+fn zero_length(value: &str) -> bool {
+    value
+        .trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%')
+        .trim()
+        .parse::<f32>()
+        .is_ok_and(|length| length == 0.0)
 }
 
 fn same_value(value: &str, expected: &str) -> bool {

@@ -97,7 +97,8 @@ outside Sent, is judged like anyone else's and drawn on the other side of the
 conversation, with its address above it.
 
 A message from an address that is not a known sender, and not from the user, is
-checked for six warnings, unless it is a reaction. The sender's domain in these
+checked for six warnings, unless it is a reaction. A message not from the user
+is checked for the own domain warning, whether its sender is known or not. The sender's domain in these
 rules is the registrable domain of its address. A domain holding a hidden
 character, such as a zero-width space or a soft hyphen, is shown with that
 character written out and judged as written, never with the character dropped,
@@ -143,6 +144,24 @@ A mixed script warning is given when the local part of the sender's address
 mixes alphabets, or when the first label of the sender's domain, read as
 Unicode, does.
 
+An own domain warning is given when the sender's domain is one of the own
+domains of the account that holds the message, and the account's mail server
+received the message from a sender not signed in to it. An account's own
+domains are the registrable domains of its address and aliases, other than a
+free mail service or a public suffix, and an account has them only once Zirbe
+holds a message in it from one of its own addresses that its server received
+from a sender signed in, since only then is it known that the server records
+sign-ins. How the server received a message is read from the topmost Received
+header whose `with` clause names an SMTP protocol: `SMTP`, `ESMTP`, `ESMTPS`,
+`UTF8SMTP` or `UTF8SMTPS` from a sender not signed in, and `ESMTPA`, `ESMTPSA`,
+`UTF8SMTPA` or `UTF8SMTPSA` from one signed in (RFC 3848 and RFC 6531). The word
+after `with` is read ignoring case, outside the header's comments and before the
+`;` that starts its date. Those protocols are the `SMTP_PROTOCOLS` table in
+`store/src/received.rs`. A message with no such header gets no own domain
+warning. Knowing the sender does not overrule it: anyone can write a known
+address in the From line, and the server's record says no one signed in sent
+this message.
+
 A mailing list's name is a claim as well. The list is judged by its deciding
 message: the newest message with `List-Id` that the user did not really send.
 When the name a list gives itself would draw a brand, invisible characters or
@@ -158,7 +177,8 @@ titled by its identifier. `CONVERSATIONS.md` states the title in full.
 A warning is shown as a banner above its message in the reading pane, and as a
 mark before its conversation's title in the list. Warnings follow the lists and
 the address book at once, without waiting for a sync. Adding a sender to Known
-senders or Favorites overrules every warning about its messages, so each offer
+senders or Favorites overrules every warning about its messages but the own
+domain warning, which the sender panel leaves out of "This clears:", so each offer
 Zirbe makes to add a sender with warnings either asks first or is unavailable,
 as the sender panel and the list's rows below describe; an entry the user types
 in People and Sites is added as typed. Someone the user has written to is any
@@ -198,7 +218,9 @@ An entry in Approved sites is a site's host. A site the user adds as a full link
 is kept as that link's host. An entry that is a public suffix, such as
 `github.io`, is refused when the user adds it, and so is a host where anyone can
 publish, such as a document-sharing service, a file host or a link shortener;
-those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`. A site with
+those hosts are the `SHARED_HOSTS` table in `store/src/broad.rs`, where a `*`
+label matches any one label, so `objectstorage.*.oraclecloud.com` covers that
+host in every region. A site with
 one of those hosts under it, such as `amazonaws.com` above `s3.amazonaws.com`,
 is refused as well, since an entry covers its subdomains. A click-tracking
 service is refused too, since it forwards to other sites and approving it would
@@ -531,9 +553,18 @@ list, which attachment groups it holds, and the spam headers: a `yes` in
 X-Spam-Flag, and a score from X-Spam-Status, else X-Spam-Score, else the stars
 of X-Spam-Level, at or above 5. A word is a run of letters and digits, lowercase,
 three to 24 characters; a longer run is the token `long:` and its first four
-characters. At most the first 32 KB of a message's text is read. HTML is reduced
-to text by Zirbe's own reader, which drops scripts, styles and comments and
-decodes entities.
+characters. Format characters, such as zero-width spaces and joiners and soft
+hyphens, are ignored in a word: they neither end it nor count in it. HTML is
+read up to its first 4 MB and reduced to text by Zirbe's own reader, which drops
+scripts, styles, comments and hidden elements and decodes entities, and at most
+the first 32 KB of a message's text, after that reduction, is read. An element
+is hidden when it has the `hidden` attribute, or its `style` attribute declares
+`display:none`, `visibility:hidden`, `opacity:0` or a font size of zero, in any
+unit. A hidden element is dropped whole, from its start tag through the end tag
+that closes it as a stack of open elements would, the links and pictures inside
+it included; one that no end tag closes is kept, and a void element such as
+`img` or `br` is never dropped. A message's text bubble leaves out the same
+hidden elements.
 
 On first sight of an account the filter learns from the newest 500 messages of
 its junk folder, except mail from the user's own addresses, and of its inbox:

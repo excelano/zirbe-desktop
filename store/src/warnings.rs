@@ -11,8 +11,10 @@ use unicode_security::{MixedScript, skeleton};
 
 use crate::brands::{BRANDS, Brand};
 use crate::broad::FREE_MAIL;
-use crate::host::{address_domain, host_of, registrable, shown_address, shown_host};
-use crate::model::{Account, Alert, Conversation, Message};
+use crate::host::{
+    address_domain, host_of, is_public_suffix, registrable, shown_address, shown_host,
+};
+use crate::model::{Account, Alert, Conversation, Message, Receipt};
 use crate::subject::is_reply;
 
 pub const SHORTEST_EDITED: usize = 5;
@@ -46,9 +48,14 @@ pub enum Warning {
     FakeReply,
     LookAlike { domain: String, like: String },
     MixedScript { from: String },
+    OwnDomain { domain: String },
 }
 
 impl Warning {
+    pub fn cleared_by_knowing(&self) -> bool {
+        !matches!(self, Warning::OwnDomain { .. })
+    }
+
     pub fn text(&self) -> String {
         match self {
             Warning::Brand { brand, domain } => format!(
@@ -71,6 +78,10 @@ impl Warning {
             Warning::MixedScript { from } => format!(
                 "Writes from {}, whose name mixes alphabets.",
                 shown_address(from)
+            ),
+            Warning::OwnDomain { domain } => format!(
+                "Writes from your domain, {}, but wasn't sent by anyone signed in to your mail server.",
+                shown_host(domain)
             ),
         }
     }
@@ -131,6 +142,7 @@ pub struct Judge<'a> {
     mine: &'a dyn Fn(&Message) -> bool,
     written_to: &'a HashSet<String>,
     targets: &'a Targets,
+    homes: &'a HashMap<String, Vec<String>>,
     domains: RefCell<HashMap<String, Rc<Domain>>>,
 }
 
@@ -147,6 +159,7 @@ impl<'a> Judge<'a> {
         mine: &'a dyn Fn(&Message) -> bool,
         written_to: &'a HashSet<String>,
         targets: &'a Targets,
+        homes: &'a HashMap<String, Vec<String>>,
     ) -> Judge<'a> {
         Judge {
             known,
@@ -154,6 +167,7 @@ impl<'a> Judge<'a> {
             mine,
             written_to,
             targets,
+            homes,
             domains: RefCell::default(),
         }
     }
@@ -192,17 +206,31 @@ fn message_warnings(
     let Some(from) = message.from.as_ref().filter(|_| message.reaction.is_none()) else {
         return Vec::new();
     };
-    if (judge.known)(&from.address) || (judge.mine)(message) {
+    if (judge.mine)(message) {
         return Vec::new();
+    }
+    let sender = judge.domain(&from.address);
+    let domain = &sender.registrable;
+    let mut found: Vec<Warning> = judge
+        .homes
+        .get(&conversation.account)
+        .filter(|domains| {
+            message.receipt == Some(Receipt::Unauthenticated) && domains.contains(domain)
+        })
+        .map(|_| Warning::OwnDomain {
+            domain: domain.clone(),
+        })
+        .into_iter()
+        .collect();
+    if (judge.known)(&from.address) {
+        return found;
     }
     let claimed = from
         .claimed
         .as_deref()
         .or(from.name.as_deref())
         .unwrap_or("");
-    let sender = judge.domain(&from.address);
-    let domain = &sender.registrable;
-    let mut found = name_faults(claimed, domain, invisible(&from.address));
+    found.extend(name_faults(claimed, domain, invisible(&from.address)));
     if fake_reply(conversation, message, judge, answered) {
         found.push(Warning::FakeReply);
     }
@@ -216,6 +244,35 @@ fn message_warnings(
         found.push(Warning::MixedScript { from });
     }
     found
+}
+
+pub fn home<'m>(
+    account: &Account,
+    messages: impl IntoIterator<Item = &'m Message>,
+) -> Option<Vec<String>> {
+    let signed_in = messages.into_iter().any(|message| {
+        message.receipt == Some(Receipt::Authenticated)
+            && message
+                .from
+                .as_ref()
+                .is_some_and(|from| account.owns(&from.address))
+    });
+    if !signed_in {
+        return None;
+    }
+    let mut domains: Vec<String> = std::iter::once(&account.address)
+        .chain(&account.aliases)
+        .map(|address| {
+            let host = host_of(address);
+            registrable(&host).unwrap_or(host)
+        })
+        .filter(|domain| {
+            !domain.is_empty() && !FREE_MAIL.contains(&domain.as_str()) && !is_public_suffix(domain)
+        })
+        .collect();
+    domains.sort();
+    domains.dedup();
+    Some(domains)
 }
 
 pub fn sender_warned(messages: &[Message], account: &Account) -> Vec<bool> {
@@ -233,7 +290,11 @@ pub fn sender_warned(messages: &[Message], account: &Account) -> Vec<bool> {
     let own = |address: &str| account.owns(address);
     let not_mine = |_: &Message| false;
     let written_to = HashSet::new();
-    let judge = Judge::new(&nobody, &own, &not_mine, &written_to, &targets);
+    let homes: HashMap<String, Vec<String>> = home(account, messages)
+        .map(|domains| (account.key(), domains))
+        .into_iter()
+        .collect();
+    let judge = Judge::new(&nobody, &own, &not_mine, &written_to, &targets, &homes);
     messages
         .iter()
         .map(|message| {
@@ -518,6 +579,7 @@ mod tests {
 
     fn judged(messages: Vec<Message>, known: &[&str], written_to: &[&str]) -> Vec<Warning> {
         let newest = messages.last().unwrap().clone();
+        let held = messages.clone();
         let conversation = conversations(&account(), &BTreeSet::new(), &HashSet::new(), messages)
             .into_iter()
             .find(|conversation| {
@@ -537,7 +599,11 @@ mod tests {
                 .chain(["example.org", "gmail.com", "mel.org", "bücher.de"].map(String::from)),
         );
         let mine = |message: &Message| message.in_sent;
-        let judge = Judge::new(&known, &own, &mine, &written_to, &targets);
+        let homes: HashMap<String, Vec<String>> = home(&account(), &held)
+            .map(|domains| (account().key(), domains))
+            .into_iter()
+            .collect();
+        let judge = Judge::new(&known, &own, &mine, &written_to, &targets, &homes);
         let at = conversation
             .messages
             .iter()
@@ -548,6 +614,113 @@ mod tests {
 
     fn judge_one(message: Message) -> Vec<Warning> {
         judged(vec![message], &[], &[])
+    }
+
+    fn received(mut message: Message, receipt: Receipt) -> Message {
+        message.receipt = Some(receipt);
+        message
+    }
+
+    fn submitted_by_me() -> Message {
+        received(message("own", &[], ME, 0), Receipt::Authenticated)
+    }
+
+    fn own_domain(domain: &str) -> Warning {
+        Warning::OwnDomain {
+            domain: domain.into(),
+        }
+    }
+
+    #[test]
+    fn mail_from_the_account_s_domain_received_from_outside_is_warned() {
+        let spoof = received(from("Excelano", "it@example.org"), Receipt::Unauthenticated);
+        assert_eq!(
+            judged(vec![submitted_by_me(), spoof.clone()], &[], &[]),
+            [own_domain("example.org")]
+        );
+        let sub = received(from("IT", "it@mail.example.org"), Receipt::Unauthenticated);
+        assert_eq!(
+            judged(vec![submitted_by_me(), sub], &[], &[]),
+            [own_domain("example.org")]
+        );
+        let me = received(from("Me", ME), Receipt::Unauthenticated);
+        assert_eq!(
+            judged(vec![submitted_by_me(), me], &[], &[]),
+            [own_domain("example.org")]
+        );
+    }
+
+    #[test]
+    fn the_own_domain_warning_waits_for_the_server_to_show_it_records_sign_ins() {
+        let spoof = received(from("Excelano", "it@example.org"), Receipt::Unauthenticated);
+        assert!(judge_one(spoof.clone()).is_empty());
+        let mut unsigned = submitted_by_me();
+        unsigned.receipt = Some(Receipt::Unauthenticated);
+        assert!(judged(vec![unsigned, spoof.clone()], &[], &[]).is_empty());
+        let other = received(
+            message("own", &[], "ana@example.org", 0),
+            Receipt::Authenticated,
+        );
+        assert!(judged(vec![other, spoof], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn signed_in_or_unrecorded_mail_from_the_account_s_domain_is_not_warned() {
+        let signed_in = received(from("Ana", "ana@example.org"), Receipt::Authenticated);
+        assert!(judged(vec![submitted_by_me(), signed_in], &[], &[]).is_empty());
+        let unrecorded = from("Ana", "ana@example.org");
+        assert!(judged(vec![submitted_by_me(), unrecorded], &[], &[]).is_empty());
+        let elsewhere = received(from("Ana", "ana@example.com"), Receipt::Unauthenticated);
+        assert!(judged(vec![submitted_by_me(), elsewhere], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn knowing_the_sender_does_not_overrule_the_own_domain_warning() {
+        let spoof = received(from("DocuSign", "it@example.org"), Receipt::Unauthenticated);
+        assert_eq!(
+            judged(
+                vec![submitted_by_me(), spoof.clone()],
+                &["it@example.org"],
+                &[]
+            ),
+            [own_domain("example.org")]
+        );
+        assert_eq!(
+            judged(vec![submitted_by_me(), spoof], &[], &[]),
+            [own_domain("example.org"), brand("DocuSign", "example.org")]
+        );
+    }
+
+    #[test]
+    fn knowing_a_sender_clears_every_warning_but_the_own_domain_one() {
+        assert!(!own_domain("example.org").cleared_by_knowing());
+        assert!(brand("PayPal", "example.org").cleared_by_knowing());
+        assert!(Warning::FakeReply.cleared_by_knowing());
+    }
+
+    #[test]
+    fn the_user_s_own_sent_copy_is_not_warned() {
+        let mut sent = received(from("Me", ME), Receipt::Unauthenticated);
+        sent.in_sent = true;
+        assert!(judged(vec![submitted_by_me(), sent], &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_free_mail_or_public_suffix_domain_is_no_one_s_own() {
+        let gmail = Account {
+            address: "me@gmail.com".into(),
+            aliases: vec!["me@github.io".into(), "me@Mail.Example.org".into()],
+            ..Account::default()
+        };
+        let own = received(
+            message("own", &[], "me@gmail.com", 0),
+            Receipt::Authenticated,
+        );
+        assert_eq!(home(&gmail, [&own]), Some(vec!["example.org".to_string()]));
+        assert_eq!(
+            home(&gmail, [&message("own", &[], "me@gmail.com", 0)]),
+            None
+        );
     }
 
     fn brand(brand: &str, domain: &str) -> Warning {

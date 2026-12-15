@@ -221,6 +221,8 @@ pub struct Message {
     pub junk_tokens: Vec<String>,
     #[serde(default)]
     pub arrived: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub receipt: Option<Receipt>,
     #[serde(skip)]
     pub card: Option<Card>,
     #[serde(skip)]
@@ -231,6 +233,12 @@ pub struct Message {
     pub warnings: Vec<Warning>,
     #[serde(skip)]
     pub first_from: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Receipt {
+    Authenticated,
+    Unauthenticated,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

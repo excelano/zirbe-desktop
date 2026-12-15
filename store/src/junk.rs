@@ -9,10 +9,16 @@ use sha2::{Digest, Sha256};
 
 use crate::host;
 use crate::model::{Account, Message};
-use crate::trackers::hex;
+use crate::trackers::{hex, hides};
 use crate::warnings;
 
 pub const TEXT_CAP: usize = 32 * 1024;
+pub const MARKUP_CAP: usize = 4 * 1024 * 1024;
+const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style"];
+pub const VOID_ELEMENTS: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
+];
 pub const WORD_LENGTHS: std::ops::RangeInclusive<usize> = 3..=24;
 pub const LONG_PREFIX_CHARS: usize = 4;
 pub const SPAM_SCORE_HIGH: f64 = 5.0;
@@ -39,11 +45,11 @@ pub struct Facts {
 }
 
 pub fn filter_text(part: &str, html: bool) -> String {
-    let part = cut(part);
     if !html {
-        return part.to_string();
+        return cut(part, TEXT_CAP).to_string();
     }
-    let (mut text, addresses) = strip(part);
+    let (text, addresses) = strip(&without_hidden(cut(part, MARKUP_CAP)));
+    let mut text = cut(&text, TEXT_CAP).to_string();
     for address in addresses {
         text.push('\n');
         text.push_str(&address);
@@ -51,8 +57,8 @@ pub fn filter_text(part: &str, html: bool) -> String {
     text
 }
 
-fn cut(text: &str) -> &str {
-    let mut end = text.len().min(TEXT_CAP);
+fn cut(text: &str, cap: usize) -> &str {
+    let mut end = text.len().min(cap);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -60,47 +66,133 @@ fn cut(text: &str) -> &str {
 }
 
 fn strip(html: &str) -> (String, Vec<String>) {
-    let bytes = html.as_bytes();
     let mut text = String::new();
     let mut addresses = Vec::new();
     let mut at = 0;
     while at < html.len() {
-        if bytes[at] != b'<' {
+        if html.as_bytes()[at] != b'<' {
             let end = html[at..].find('<').map_or(html.len(), |found| at + found);
             text.push_str(&decode_entities(&html[at..end]));
             at = end;
             continue;
         }
-        let rest = &html[at..];
-        if let Some(comment) = rest.strip_prefix("<!--") {
-            at = comment
-                .find("-->")
-                .map_or(html.len(), |found| at + 4 + found + 3);
-        } else if rest.starts_with("<!") || rest.starts_with("<?") {
-            at = rest.find('>').map_or(html.len(), |found| at + found + 1);
-        } else if is_tag_start(rest.as_bytes()) {
-            let closing = bytes[at + 1] == b'/';
-            let name_start = at + 1 + usize::from(closing);
-            let name_end = bytes[name_start..]
-                .iter()
-                .position(|byte| !byte.is_ascii_alphanumeric())
-                .map_or(html.len(), |found| name_start + found);
-            let tag_end = tag_end(html, name_end);
-            text.push(' ');
-            if !closing {
-                attribute_addresses(&html[name_end..tag_end], &mut addresses);
+        let (found, next) = markup(html, at);
+        match found {
+            Markup::Tag(tag) => {
+                text.push(' ');
+                if !tag.closing {
+                    attribute_addresses(tag.attributes, &mut addresses);
+                }
             }
-            at = (tag_end + 1).min(html.len());
-            let name = html[name_start..name_end].to_ascii_lowercase();
-            if !closing && matches!(name.as_str(), "script" | "style") {
-                at = closing_tag(html, at, &name);
-            }
-        } else {
-            text.push('<');
-            at += 1;
+            Markup::Skipped => {}
+            Markup::LessThan => text.push('<'),
         }
+        at = next;
     }
     (text, addresses)
+}
+
+struct Open {
+    name: String,
+    hidden: bool,
+    start: usize,
+}
+
+pub(crate) fn without_hidden(html: &str) -> String {
+    let mut open: Vec<Open> = Vec::new();
+    let mut hidden: Vec<(usize, usize)> = Vec::new();
+    let mut at = 0;
+    while let Some(found) = html[at..].find('<') {
+        let start = at + found;
+        let (found, next) = markup(html, start);
+        at = next;
+        let Markup::Tag(tag) = found else {
+            continue;
+        };
+        if tag.closing {
+            if let Some(index) = open.iter().rposition(|element| element.name == tag.name) {
+                if open[index].hidden {
+                    hidden.push((open[index].start, at));
+                }
+                open.truncate(index);
+            }
+        } else if !RAW_TEXT_ELEMENTS.contains(&tag.name.as_str())
+            && !VOID_ELEMENTS.contains(&tag.name.as_str())
+        {
+            let mut style = None;
+            let mut hidden_attribute = false;
+            each_attribute(tag.attributes, |attribute, value| {
+                if attribute.eq_ignore_ascii_case("style") {
+                    style.get_or_insert_with(|| decode_entities(value.unwrap_or_default()));
+                } else if attribute.eq_ignore_ascii_case("hidden") {
+                    hidden_attribute = true;
+                }
+            });
+            open.push(Open {
+                hidden: hides(style.as_deref(), hidden_attribute),
+                name: tag.name,
+                start,
+            });
+        }
+    }
+    hidden.sort_unstable();
+    let mut kept = String::with_capacity(html.len());
+    let mut from = 0;
+    for (start, end) in hidden {
+        if start >= from {
+            kept.push_str(&html[from..start]);
+        }
+        from = from.max(end);
+    }
+    kept.push_str(&html[from..]);
+    kept
+}
+
+enum Markup<'h> {
+    Tag(Tag<'h>),
+    Skipped,
+    LessThan,
+}
+
+struct Tag<'h> {
+    closing: bool,
+    name: String,
+    attributes: &'h str,
+}
+
+fn markup(html: &str, at: usize) -> (Markup<'_>, usize) {
+    let bytes = html.as_bytes();
+    let rest = &html[at..];
+    if let Some(comment) = rest.strip_prefix("<!--") {
+        let next = comment
+            .find("-->")
+            .map_or(html.len(), |found| at + 4 + found + 3);
+        (Markup::Skipped, next)
+    } else if rest.starts_with("<!") || rest.starts_with("<?") {
+        let next = rest.find('>').map_or(html.len(), |found| at + found + 1);
+        (Markup::Skipped, next)
+    } else if is_tag_start(rest.as_bytes()) {
+        let closing = bytes[at + 1] == b'/';
+        let name_start = at + 1 + usize::from(closing);
+        let name_end = bytes[name_start..]
+            .iter()
+            .position(|byte| !byte.is_ascii_alphanumeric())
+            .map_or(html.len(), |found| name_start + found);
+        let tag_end = tag_end(html, name_end);
+        let name = html[name_start..name_end].to_ascii_lowercase();
+        let mut next = (tag_end + 1).min(html.len());
+        if !closing && RAW_TEXT_ELEMENTS.contains(&name.as_str()) {
+            next = closing_tag(html, next, &name);
+        }
+        let tag = Tag {
+            closing,
+            name,
+            attributes: &html[name_end..tag_end],
+        };
+        (Markup::Tag(tag), next)
+    } else {
+        (Markup::LessThan, at + 1)
+    }
 }
 
 fn is_tag_start(rest: &[u8]) -> bool {
@@ -139,6 +231,17 @@ fn closing_tag(html: &str, from: usize, name: &str) -> usize {
 }
 
 fn attribute_addresses(attributes: &str, addresses: &mut Vec<String>) {
+    each_attribute(attributes, |name, value| {
+        if name.eq_ignore_ascii_case("href") || name.eq_ignore_ascii_case("src") {
+            let value = decode_entities(value.unwrap_or_default());
+            if starts_address(value.as_bytes()) {
+                addresses.push(value);
+            }
+        }
+    });
+}
+
+fn each_attribute(attributes: &str, mut each: impl FnMut(&str, Option<&str>)) {
     let bytes = attributes.as_bytes();
     let mut at = 0;
     while at < bytes.len() {
@@ -157,6 +260,9 @@ fn attribute_addresses(attributes: &str, addresses: &mut Vec<String>) {
             at += 1;
         }
         if bytes.get(at) != Some(&b'=') {
+            if !name.is_empty() {
+                each(name, None);
+            }
             continue;
         }
         at += 1;
@@ -181,12 +287,7 @@ fn attribute_addresses(attributes: &str, addresses: &mut Vec<String>) {
                 (start, at)
             }
         };
-        if name.eq_ignore_ascii_case("href") || name.eq_ignore_ascii_case("src") {
-            let value = decode_entities(&attributes[start..end]);
-            if starts_address(value.as_bytes()) {
-                addresses.push(value);
-            }
-        }
+        each(name, Some(&attributes[start..end]));
     }
 }
 
@@ -368,11 +469,12 @@ fn url_domain(address: &str) -> String {
 }
 
 fn words(text: &str, mut each: impl FnMut(String)) {
-    for run in text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|run| !run.is_empty())
-    {
-        let lowered = lower(run);
+    for run in text.split(|c: char| !c.is_alphanumeric() && !warnings::is_format(c)) {
+        let run: String = run.chars().filter(|&c| !warnings::is_format(c)).collect();
+        if run.is_empty() {
+            continue;
+        }
+        let lowered = lower(&run);
         let length = lowered.chars().count();
         if WORD_LENGTHS.contains(&length) {
             each(lowered);
@@ -1128,12 +1230,86 @@ mod tests {
     }
 
     #[test]
-    fn markup_is_cut_before_it_is_stripped() {
+    fn markup_is_cut_at_its_own_cap_before_it_is_stripped() {
         let body = format!(
             "{}<a href=\"https://late.example.com/\">x</a>",
-            "<b>".repeat(20_000)
+            "<b>".repeat(MARKUP_CAP / 3)
         );
         assert!(!filter_text(&body, true).contains("late.example"));
+    }
+
+    #[test]
+    fn text_after_a_long_comment_is_read() {
+        let body = format!(
+            "<!-- {} --><p>Verify your password</p>",
+            "padding ".repeat(20_000)
+        );
+        let found = tokens(&facts(&filter_text(&body, true)));
+        assert!(has(&found, "password") && !has(&found, "padding"));
+    }
+
+    #[test]
+    fn stripped_text_is_cut_at_the_text_cap() {
+        let body = format!("<p>{}</p>", "é".repeat(40 * 1024));
+        let text = filter_text(&body, true);
+        assert!(text.len() <= TEXT_CAP && text.len() > TEXT_CAP - 4);
+    }
+
+    #[test]
+    fn hidden_content_is_dropped() {
+        let text = filter_text(
+            "<p>keep<span style=\"font-size: 0px\">gone</span>here</p>\
+             <div hidden>away</div><font style=\"display: NONE !important\">nope</font>\
+             <b style=\"visibility:hidden\">unseen</b><i style=\"opacity:0\">faded</i>\
+             <u style=\"font-size:0pt\">tiny</u><u style=\"font-size:0.5px\">small</u>",
+            true,
+        );
+        for kept in ["keep", "here", "small"] {
+            assert!(text.contains(kept), "{kept}");
+        }
+        for dropped in ["gone", "away", "nope", "unseen", "faded", "tiny"] {
+            assert!(!text.contains(dropped), "{dropped}");
+        }
+    }
+
+    #[test]
+    fn a_hidden_element_ends_at_its_matching_end_tag() {
+        let text = filter_text(
+            "<div style=\"display:none\"><div>inner</div>still</div>after",
+            true,
+        );
+        assert!(text.contains("after"));
+        assert!(!text.contains("inner") && !text.contains("still"));
+    }
+
+    #[test]
+    fn a_hidden_element_never_closed_hides_nothing() {
+        let text = filter_text("<p style=\"display:none\">shown<p>more</p>", true);
+        assert!(text.contains("shown") && text.contains("more"));
+        let text = filter_text("<div><span hidden>kept</div>too</span>", true);
+        assert!(text.contains("kept") && text.contains("too"));
+    }
+
+    #[test]
+    fn a_hidden_element_drops_its_addresses_but_a_hidden_void_element_keeps_its_own() {
+        let text = filter_text(
+            "<div hidden><a href=\"https://inside.example.com/\">x</a></div>\
+             <a hidden href=\"https://own.example.org/\">y</a>\
+             <img hidden src=\"https://pixel.example.net/p.gif\">",
+            true,
+        );
+        assert!(!text.contains("inside.example") && !text.contains("own.example"));
+        assert!(text.contains("pixel.example.net"));
+    }
+
+    #[test]
+    fn letters_split_by_hidden_text_and_format_characters_form_one_word() {
+        let html = "W<font style=\"font-size: 0px;\">M.anderson&#8204;</font>e\
+                    <font style=\"font-size: 0px;\">M.anderson&#8204;</font>bmail";
+        let found = tokens(&facts(&filter_text(html, true)));
+        assert_eq!(found, vec!["webmail"]);
+        let found = tokens(&facts("W\u{200C}e\u{200B}b\u{00AD}mail pass\u{2060}word"));
+        assert_eq!(found, vec!["password", "webmail"]);
     }
 
     #[test]

@@ -15,6 +15,7 @@ use crate::content::{self, Listed};
 use crate::junk;
 use crate::kinds::{self, Part};
 use crate::model::{Message, Person};
+use crate::received;
 
 pub(crate) struct Fetched<'a> {
     pub mailbox: &'a str,
@@ -191,6 +192,12 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         kinds: kinds::classify(&facts),
         junk_tokens,
         arrived: fetched.arrived,
+        receipt: received::receipt(
+            headers
+                .headers()
+                .all("Received")
+                .map(|header| std::str::from_utf8(header.raw_value()).unwrap_or_default()),
+        ),
     })
 }
 

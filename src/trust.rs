@@ -7,7 +7,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use zirbe_store::{
     Account, Arrival, BRANDS, Conversation, Filter, Judge, Message, Person, Recipient, Sites,
-    Targets, Warning, address_domain, shown_address, warnings,
+    Targets, Warning, address_domain, home, shown_address, warnings,
 };
 
 use crate::page::ImagePolicy;
@@ -193,7 +193,18 @@ pub fn judge(
         .collect();
     let known = |address: &str| trust.knows(address);
     let written_to = written_to(conversations, &mine);
-    let judge = Judge::new(&known, &own, &mine, &written_to, trust.targets());
+    let homes: HashMap<String, Vec<String>> = accounts
+        .iter()
+        .filter_map(|account| {
+            let key = account.key();
+            let held = conversations
+                .iter()
+                .filter(|conversation| conversation.account == key)
+                .flat_map(|conversation| &conversation.messages);
+            home(account, held).map(|domains| (key, domains))
+        })
+        .collect();
+    let judge = Judge::new(&known, &own, &mine, &written_to, trust.targets(), &homes);
     let written = |message: &Message| mine(message) || drafted(message);
     let firsts = firsts(conversations, &written);
     let rename = |person: &mut Person| {
@@ -333,7 +344,8 @@ mod tests {
 
     use chrono::{Duration, Utc};
     use zirbe_store::{
-        Account, Alert, Arrival, Attendee, Class, Conversation, Invite, Message, Person, Warning,
+        Account, Alert, Arrival, Attendee, Class, Conversation, Invite, Message, Person, Receipt,
+        Warning,
     };
 
     use super::{Filter, Trust, image_policy, judge, sender_of, sites, vouched};
@@ -350,6 +362,7 @@ mod tests {
     fn message(from: Person, to: Vec<Person>) -> Message {
         Message {
             junk_tokens: Vec::new(),
+            receipt: None,
             arrived: None,
             mailbox: "INBOX".into(),
             uid: 1,
@@ -750,6 +763,39 @@ mod tests {
                 like: "contoso.example".into(),
             }]
         );
+    }
+
+    #[test]
+    fn mail_from_the_own_domain_received_from_outside_is_warned_though_the_domain_is_known() {
+        let mut settings = Settings::default();
+        settings.know("example.com").unwrap();
+        let mut note = message(person(None, "me@example.com"), vec![person(None, "me@example.com")]);
+        note.receipt = Some(Receipt::Authenticated);
+        let mut spoof = reply_from("it@example.com", "Verify your password", 0);
+        spoof.receipt = Some(Receipt::Unauthenticated);
+        let mut elsewhere = keyed(conversation(spoof.clone()), "<elsewhere>");
+        elsewhere.account = "other@example.net".into();
+        let mut trust = Trust::new(&settings, &[]);
+        let judged = judge(
+            &[
+                keyed(conversation(note), "<note>"),
+                keyed(conversation(spoof), "<spoof>"),
+                elsewhere,
+            ],
+            &mut trust,
+            &accounts(),
+            &Filter::default(),
+            &HashSet::new(),
+        );
+        assert!(judged[0].messages[0].warnings.is_empty());
+        assert_eq!(
+            judged[1].messages[0].warnings,
+            vec![Warning::OwnDomain {
+                domain: "example.com".into()
+            }]
+        );
+        assert!(!judged[1].known);
+        assert!(judged[2].messages[0].warnings.is_empty());
     }
 
     #[test]

@@ -21,22 +21,22 @@ use zirbe_store::parity::{
     EMAIL_TYPES, EMPTY_NAME, END_SEARCH, ENTITIES, FIRST_TRAINING, FORMAT, FORWARD, FREE_MAIL,
     Folded, HIDDEN_DECLARATIONS, HIDDEN_EXTENSION, HIDDEN_TYPE, HTML_STARTS, JUNK_THRESHOLD,
     LAYOUT_WIDTHS, LONG_PREFIX_CHARS, LONGEST_FILE_NAME, LONGEST_NAME, List, MACRO_EXTENSIONS,
-    MIMETYPE, MIN_STRENGTH, MIN_TRAINED, MOST_ENTRIES, MOST_TOKENS, NUMBERED_DEVICES,
+    MARKUP_CAP, MIMETYPE, MIN_STRENGTH, MIN_TRAINED, MOST_ENTRIES, MOST_TOKENS, NUMBERED_DEVICES,
     ODF_MACRO_FOLDERS, PROGRAM_EXTENSIONS, PROGRAM_INSIDE, PROGRAM_TYPES, QUOTE_STARTS, REPLY,
-    RESERVED, SAFE_LINKS, SETTLED, SHORTEST_EDITED, SIGNATURES, SIZE_PROPERTIES, SPAM_SCORE_HIGH,
-    STRENGTH, TEXT_CAP, TRACKING_PARAMETERS, TRAILING_PUNCTUATION, TRUSTED_EXTENSIONS, UNKNOWN,
-    UNWRAPPED_LEVELS, VBA_PROJECT, WEB_EXTENSIONS, WEB_TYPES, WORD_LENGTHS, WORDPRESS_FOLDERS,
-    ZIP_STARTS, brand_names, designed, host_of, invisible, is_public_suffix, is_reply, list_title,
-    mixed_script, one_edit,
+    RESERVED, SAFE_LINKS, SETTLED, SHORTEST_EDITED, SIGNATURES, SIZE_PROPERTIES, SMTP_PROTOCOLS,
+    SPAM_SCORE_HIGH, STRENGTH, TEXT_CAP, TRACKING_PARAMETERS, TRAILING_PUNCTUATION,
+    TRUSTED_EXTENSIONS, UNKNOWN, UNWRAPPED_LEVELS, VBA_PROJECT, VOID_ELEMENTS, WEB_EXTENSIONS,
+    WEB_TYPES, WORD_LENGTHS, WORDPRESS_FOLDERS, ZIP_STARTS, brand_names, designed, host_of,
+    invisible, is_public_suffix, is_reply, list_title, mixed_script, one_edit, receipt,
 };
 use zirbe_store::{
     Account, BRANDS, Broad, CLICK_TRACKERS, Class, Facts, Filter, Group, Judge, Link, LinkWarning,
-    Message, Reason, Recipient, SHARED_HOSTS, Sites, Targets, Tracker, Warning, address_domain,
-    approvable_site, brand_named, by_bytes, by_name, by_url, declared, destination, disk_name,
-    filter_text, hidden_type, is_click_tracker, is_shared_host, judge, misleading, name_warnings,
-    names_site, real_extension, registrable, shown_address, shown_host, shown_name, site_matches,
-    spam_facts, subject_of, thread, tokens, too_broad_sender, too_broad_site, tracker_hosts,
-    visible, warnings,
+    Message, Reason, Receipt, Recipient, SHARED_HOSTS, Sites, Targets, Tracker, Warning,
+    address_domain, approvable_site, brand_named, by_bytes, by_name, by_url, declared, destination,
+    disk_name, filter_text, hidden_type, home, is_click_tracker, is_shared_host, judge, misleading,
+    name_warnings, names_site, real_extension, registrable, shown_address, shown_host, shown_name,
+    site_matches, spam_facts, subject_of, thread, tokens, too_broad_sender, too_broad_site,
+    tracker_hosts, visible, warnings,
 };
 
 const ME: &str = "me@example.org";
@@ -197,6 +197,12 @@ fn rule_tables() -> String {
                 .iter()
                 .map(|(property, value)| format!("{property}|{value}")),
         ),
+        lines(
+            "smtpProtocols",
+            SMTP_PROTOCOLS
+                .iter()
+                .map(|(protocol, authenticated)| format!("{protocol}|{authenticated}")),
+        ),
         lines("trackingParameters", owned(TRACKING_PARAMETERS)),
         lines("wordpressFolders", owned(WORDPRESS_FOLDERS)),
         lines(
@@ -258,6 +264,8 @@ fn rule_tables() -> String {
         constant("designButtonPadding", BUTTON_PADDING),
         lines("designQuoteStarts", owned(&QUOTE_STARTS)),
         constant("junkTextCap", TEXT_CAP),
+        constant("junkMarkupCap", MARKUP_CAP),
+        lines("junkVoidElements", owned(VOID_ELEMENTS)),
         constant("junkShortestWord", WORD_LENGTHS.start()),
         constant("junkLongestWord", WORD_LENGTHS.end()),
         constant("junkLongPrefixChars", LONG_PREFIX_CHARS),
@@ -684,6 +692,8 @@ fn vectors() -> String {
     cases.insert("trackers_by_url", trackers_by_url());
     cases.insert("design", design_cases());
     cases.insert("junk_text", junk_text());
+    cases.insert("receipts", receipts());
+    cases.insert("homes", homes_json());
     cases.insert("junk_tokens", junk_tokens_json());
     cases.insert("junk_spam_facts", junk_spam_facts());
     cases.insert("junk_training", junk_training_json());
@@ -1039,6 +1049,13 @@ fn host_list() -> Vec<String> {
         "AmazonAWS.com.",
         "bucket.s3.amazonaws.com",
         "notamazonaws.com",
+        "objectstorage.us-ashburn-1.oraclecloud.com",
+        "ObjectStorage.EU-Frankfurt-1.OracleCloud.com.",
+        "objectstorage.oraclecloud.com",
+        "oraclecloud.com",
+        "us-ashburn-1.oraclecloud.com",
+        "console.us-ashburn-1.oraclecloud.com",
+        "ns.objectstorage.us-ashburn-1.oci.customer-oci.com",
         "google.com",
         "www.google.com",
         "maps.google.com",
@@ -1876,6 +1893,7 @@ fn warning_json(warning: &Warning) -> Value {
             json!({"kind": "LookAlike", "domain": domain, "like": like})
         }
         Warning::MixedScript { from } => json!({"kind": "MixedScript", "from": from}),
+        Warning::OwnDomain { domain } => json!({"kind": "OwnDomain", "domain": domain}),
     };
     value["text"] = json!(warning.text());
     value
@@ -2006,7 +2024,15 @@ fn describe(message: &Message) -> Value {
             "post": list.post,
         })),
         "reaction": message.reaction,
+        "receipt": message.receipt.map(receipt_name),
     })
+}
+
+fn receipt_name(receipt: Receipt) -> &'static str {
+    match receipt {
+        Receipt::Authenticated => "Authenticated",
+        Receipt::Unauthenticated => "Unauthenticated",
+    }
 }
 
 struct Scene {
@@ -2184,6 +2210,67 @@ fn sender_scenes() -> Vec<Scene> {
     );
     known_sender.known = vec!["docs.signing@gmail.com"];
     scenes.push(known_sender);
+    let received = |mut message: Message, receipt: Receipt| {
+        message.receipt = Some(receipt);
+        message
+    };
+    let signed_in = || {
+        let mut own = received(message("own", &[], ME, 0), Receipt::Authenticated);
+        own.subject = "Note to self".into();
+        own
+    };
+    let outside =
+        |name: &str, address: &str| received(named(name, address), Receipt::Unauthenticated);
+    scenes.push(scene(
+        "own domain from outside",
+        vec![signed_in(), outside("IT Desk", "it@example.org")],
+    ));
+    scenes.push(scene(
+        "own subdomain from outside",
+        vec![signed_in(), outside("IT Desk", "it@mail.Example.ORG")],
+    ));
+    scenes.push(scene(
+        "own address from outside",
+        vec![signed_in(), outside("Me", ME)],
+    ));
+    scenes.push(scene(
+        "own domain from outside before any sign-in is seen",
+        vec![outside("IT Desk", "it@example.org")],
+    ));
+    let mut unsigned = signed_in();
+    unsigned.receipt = Some(Receipt::Unauthenticated);
+    scenes.push(scene(
+        "own domain from outside when the user's own mail came unsigned",
+        vec![unsigned, outside("IT Desk", "it@example.org")],
+    ));
+    scenes.push(scene(
+        "own domain signed in",
+        vec![
+            signed_in(),
+            received(named("Ana", "ana@example.org"), Receipt::Authenticated),
+        ],
+    ));
+    scenes.push(scene(
+        "own domain with no record",
+        vec![signed_in(), named("Ana", "ana@example.org")],
+    ));
+    scenes.push(scene(
+        "another domain from outside",
+        vec![signed_in(), outside("Ana", "ana@example.com")],
+    ));
+    let mut known_spoof = scene(
+        "a known sender at the own domain from outside",
+        vec![signed_in(), outside("DocuSign", "it@example.org")],
+    );
+    known_spoof.known = vec!["it@example.org"];
+    scenes.push(known_spoof);
+    scenes.push(scene(
+        "a brand at the own domain from outside",
+        vec![signed_in(), outside("DocuSign", "it@example.org")],
+    ));
+    let mut copy = outside("Me", ME);
+    copy.in_sent = true;
+    scenes.push(scene("the user's own sent copy", vec![signed_in(), copy]));
     scenes
 }
 
@@ -2194,6 +2281,10 @@ fn sender_warnings() -> Value {
         .map(|scene| {
             let newest = scene.messages.last().and_then(|m| m.message_id.clone());
             let inputs: Vec<Value> = scene.messages.iter().map(describe).collect();
+            let homes: HashMap<String, Vec<String>> = home(&account(), &scene.messages)
+                .map(|domains| (account().key(), domains))
+                .into_iter()
+                .collect();
             let found = thread(scene.messages, &account(), &HashSet::new());
             let conversation = found.iter().find(|conversation| {
                 conversation
@@ -2206,7 +2297,7 @@ fn sender_warnings() -> Value {
             let known = |address: &str| scene.known.contains(&address);
             let own = |address: &str| account().owns(address);
             let mine = |message: &Message| message.in_sent;
-            let judge = Judge::new(&known, &own, &mine, &written_to, &targets);
+            let judge = Judge::new(&known, &own, &mine, &written_to, &targets, &homes);
             let judged = conversation.map(|conversation| {
                 let found = warnings(conversation, &judge);
                 json!({
@@ -2232,6 +2323,7 @@ fn sender_warnings() -> Value {
                 "name": scene.name,
                 "account": ME,
                 "own": [ME],
+                "homes": homes,
                 "known": scene.known,
                 "written_to": scene.written_to,
                 "targets": "standard",
@@ -3203,6 +3295,9 @@ fn warning_texts() -> Value {
         Warning::MixedScript {
             from: "j\u{043E}e@example.com".into(),
         },
+        Warning::OwnDomain {
+            domain: "example.org".into(),
+        },
     ];
     for domain in [
         "xn--bcher-kva.de",
@@ -3226,6 +3321,9 @@ fn warning_texts() -> Value {
         });
         found.push(Warning::MixedScript {
             from: domain.into(),
+        });
+        found.push(Warning::OwnDomain {
+            domain: domain.into(),
         });
     }
     warnings_json(&found)
@@ -4764,6 +4862,39 @@ fn junk_text_inputs() -> Vec<(bool, String)> {
         page("&amp;amp; &#38;amp;"),
         page("fish &chips; &amp;&lt;"),
         page("<p title=\"&quot;q&quot;\">t&nbsp;u</p>"),
+        page("<p>keep<span style=\"font-size: 0px\">gone</span>here</p>"),
+        page("<div hidden>away</div><div HIDDEN=\"\">gone</div><div hidden=hidden>too</div>x"),
+        page("<font style=\"display: NONE !important\">nope</font>y"),
+        page(
+            "<b style=\"visibility:hidden\">a</b><i style=\"opacity:0\">b</i><i style=\"opacity:0.0\">c</i><i style=\"opacity:0.5\">d</i>",
+        ),
+        page(
+            "<u style=\"font-size:0pt\">a</u><u style=\"font-size:0\">b</u><u style=\"font-size:0.0em\">c</u><u style=\"font-size:0%\">d</u><u style=\"font-size:0.5px\">e</u><u style=\"font-size:x0px\">f</u>",
+        ),
+        page(
+            "<u style=\"color:red;font-size:0px;\">a</u><u style=\"font-size :  0px\">b</u><u style=\"FONT-SIZE:0PX\">c</u><u style='font-size:0'>d</u>",
+        ),
+        page("<u style=\"display&#58;none\">entity</u>kept"),
+        page("<div style=\"display:none\"><div>inner</div>still</div>after"),
+        page("<p style=\"display:none\">shown<p>more</p>"),
+        page("<div><span hidden>kept</div>too</span>"),
+        page("<span hidden>never closed"),
+        page("<SPAN HIDDEN>upper</span>lower"),
+        page(
+            "<div hidden><a href=\"https://inside.example.com/\">x</a></div><a hidden href=\"https://own.example.org/\">y</a><img hidden src=\"https://pixel.example.net/p.gif\">",
+        ),
+        page("<br hidden>a<img style=\"display:none\" src=\"http://void.example/\">b<hr hidden>c"),
+        page(
+            "W<font style=\"font-size: 0px;\">M.anderson&#8204;</font>e<font style=\"font-size: 0px;\">M.anderson&#8204;</font>bmail",
+        ),
+        page("<span hidden><span hidden>a</span>b</span>c<span hidden>d<span>e</span></span>f"),
+        page("<span hidden><!-- </span> -->x</span>y"),
+        page("<span hidden><script></span></script>x</span>y"),
+        page(
+            "<span style=\"display:none\" hidden>a</span>b<span style=\"x\" style=\"display:none\">c</span>d",
+        ),
+        page("<span style=\"display:none\"/>a</span>b"),
+        page("<p>W\u{200C}e\u{200B}b\u{00AD}mail</p>"),
     ];
     let filler = |unit: &str, count: usize| unit.repeat(count);
     inputs.push((
@@ -4793,6 +4924,21 @@ fn junk_text_inputs() -> Vec<(bool, String)> {
     inputs.push((false, format!("{}日", filler("a", cap - 1))));
     inputs.push((true, format!("{}𐐨tail", filler("b", cap - 2))));
     inputs.push((true, filler("é", cap / 2 + 1)));
+    inputs.push((
+        true,
+        format!(
+            "<!-- {} --><p>Verify your password</p>",
+            filler("padding ", cap / 4)
+        ),
+    ));
+    inputs.push((true, format!("<p>{}</p>", filler("é", cap / 2 + 8))));
+    inputs.push((
+        true,
+        format!(
+            "{}<a href=\"http://after.example/\">a</a>",
+            filler("<b>x</b>", cap / 4)
+        ),
+    ));
     inputs
 }
 
@@ -4860,6 +5006,99 @@ fn design_cases() -> Value {
         .into_iter()
         .map(|html| json!({"html": html, "output": designed(html)}))
         .collect()
+}
+
+fn receipts() -> Value {
+    let local =
+        "from mail.example.org by mail.example.org with LMTP id x; Tue, 15 Dec 2026 13:25:03 -0500";
+    let outside = "from [192.0.2.1] (port=59707 helo=[10.0.0.2])\r\n\tby mail.example.org with esmtp (Exim 4.100.3)\r\n\t(envelope-from <a@example.org>)\r\n\tid 1; Tue, 15 Dec 2026 13:25:02 -0500";
+    let submitted = "from [192.0.2.2] (port=52860 helo=box)\r\n\tby mail.example.org with esmtpsa  (TLS1.3) tls TLS_AES_256_GCM_SHA384\r\n\t(Exim 4.100.3); Tue, 15 Dec 2026 10:00:00 -0500";
+    let mut cases: Vec<Vec<String>> = vec![
+        vec![],
+        vec![local.into()],
+        vec![local.into(), outside.into()],
+        vec![local.into(), submitted.into()],
+        vec![local.into(), outside.into(), submitted.into()],
+        vec![submitted.into(), outside.into()],
+        vec!["from a by b with Microsoft SMTP Server (version=TLS1_2) id 15.20; d".into()],
+        vec!["from x (helo=with esmtpsa) by y with ESMTP id 1; d".into()],
+        vec!["from x (a (with esmtpsa) \\) with esmtpsa) by y with UTF8SMTPSA id 1".into()],
+        vec!["from x by y id 1; with esmtpsa".into()],
+        vec!["from x\r\n by y\r\n WITH\r\n ESMTPA\r\n id 1".into()],
+        vec!["from x by y with SMTPS id 1".into()],
+        vec!["from x by y with".into()],
+        vec!["with esmtpa".into()],
+        vec!["from x by y without esmtpa".into()],
+        vec!["from x by y with\tesmtpa".into()],
+        vec!["from x by y with esmtpa;".into()],
+        vec!["from x by y with esmtpa(comment)".into()],
+        vec!["from x (unclosed by y with esmtpa".into()],
+        vec!["from x) by y with esmtpa".into()],
+        vec!["from x by y with \u{00A0}esmtpa".into()],
+        vec!["from x by y with ESMTP\u{017F}A id 1".into()],
+    ];
+    for (protocol, _) in SMTP_PROTOCOLS {
+        cases.push(vec![format!(
+            "from x by y with {} id 1",
+            protocol.to_uppercase()
+        )]);
+    }
+    cases
+        .into_iter()
+        .map(|received| {
+            let found = receipt(received.iter().map(String::as_str));
+            json!({"received": received, "receipt": found.map(receipt_name)})
+        })
+        .collect()
+}
+
+fn homes_json() -> Value {
+    let accounts = [
+        ("me@example.org", vec![]),
+        ("me@Mail.Example.ORG", vec![]),
+        (
+            "me@gmail.com",
+            vec!["me@github.io", "me@mail.example.co.uk", "me@example.org"],
+        ),
+        (
+            "me@example.org",
+            vec!["Me@EXAMPLE.org.", "me@sub.example.org"],
+        ),
+        ("", vec![]),
+    ];
+    let mut cases = Vec::new();
+    for (address, aliases) in accounts {
+        let account = Account {
+            address: address.into(),
+            aliases: strings(&aliases),
+            ..Account::default()
+        };
+        let mut own = message("own", &[], address, 0);
+        own.receipt = Some(Receipt::Authenticated);
+        let mut alias = message("alias", &[], aliases.first().copied().unwrap_or(""), 0);
+        alias.receipt = Some(Receipt::Authenticated);
+        let mut unsigned = message("unsigned", &[], address, 0);
+        unsigned.receipt = Some(Receipt::Unauthenticated);
+        let mut stranger = message("stranger", &[], "x@example.net", 0);
+        stranger.receipt = Some(Receipt::Authenticated);
+        for (label, held) in [
+            ("signed in", vec![own.clone()]),
+            ("signed in as an alias", vec![alias.clone()]),
+            ("unsigned", vec![unsigned.clone()]),
+            ("unrecorded", vec![message("plain", &[], address, 0)]),
+            ("a stranger signed in", vec![stranger.clone()]),
+            ("nothing", vec![]),
+        ] {
+            cases.push(json!({
+                "address": address,
+                "aliases": aliases,
+                "held": label,
+                "messages": held.iter().map(describe).collect::<Vec<_>>(),
+                "home": home(&account, &held),
+            }));
+        }
+    }
+    cases.into()
 }
 
 fn junk_text() -> Value {
@@ -4932,6 +5171,9 @@ fn junk_token_cases() -> Vec<Facts> {
         subject("1234567890123456789012345 123456789012345678901234 12 123"),
         subject("𐐨𐐨𐐨 𐐀𐐀𐐀 ｘyz ａbc ＡＢＣ"),
         subject("x² ½ ⅷ ٣٤٥ a_b-c.d e+f"),
+        subject("W\u{200C}e\u{200B}b\u{00AD}mail pass\u{2060}word \u{200D}\u{200D} ab\u{FEFF}c"),
+        subject("\u{202E}evil\u{202C} a\u{200C}b c\u{200C}\u{200C}d \u{200C}"),
+        junk_facts("W\u{200C}e\u{200C}b\u{200C}m\u{200C}a\u{200C}i\u{200C}l http://a\u{200B}b.example/"),
         subject("repeat Repeat REPEAT other other"),
         subject("ｘyz 𐐨yz zzz yyy ÿÿÿ \u{FF5A}zz"),
         subject("ǅungla ǆ ΣΑΣ ΟΔΟΣ ΑΣ"),
