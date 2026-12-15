@@ -1,3 +1,10 @@
+zirbe (0.31.0) unstable; urgency=medium
+
+  * Warn when mail from your own domain wasn't sent by anyone signed in to your mail server, leave hidden text out of text bubbles and the junk filter, and mark Oracle Cloud storage as a host where anyone can publish
+  * Designed-mail vectors
+
+ -- David M. Anderson <david.anderson@excelano.com>  Tue, 15 Dec 2026 16:24:32 -0600
+
 zirbe (0.30.1) unstable; urgency=medium
 
   * The junk filter learns from mail cached before 0.30.0, learns in the background, never marks anyone you ever wrote to, and is erased with the last account
