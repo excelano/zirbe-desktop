@@ -515,6 +515,7 @@ pub struct App {
     sending: HashMap<String, Held>,
     outgoing: Vec<Held>,
     unsent: Vec<(Draft, String)>,
+    notices: Vec<String>,
     fetching: Vec<Fetching>,
     reading: Option<Reading>,
     failures: HashMap<String, String>,
@@ -596,6 +597,7 @@ impl App {
             sending: HashMap::new(),
             outgoing: Vec::new(),
             unsent: Vec::new(),
+            notices: Vec::new(),
             fetching: Vec::new(),
             reading: None,
             failures: HashMap::new(),
@@ -2596,6 +2598,26 @@ impl App {
 
     fn status(&mut self, ui: &mut Ui) {
         let palette = self.palette;
+        for notice in self.source.mail().notices() {
+            if !self.notices.contains(&notice) {
+                self.notices.push(notice);
+            }
+        }
+        let mut dismissed = None;
+        for (index, notice) in self.notices.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+                    dismissed = Some(index);
+                }
+                ui.add(
+                    egui::Label::new(RichText::new(notice).size(12.0).color(palette.secondary))
+                        .wrap(),
+                );
+            });
+        }
+        if let Some(index) = dismissed {
+            self.notices.remove(index);
+        }
         let mut reopen = None;
         for (index, (draft, error)) in self.unsent.iter().enumerate() {
             ui.horizontal(|ui| {

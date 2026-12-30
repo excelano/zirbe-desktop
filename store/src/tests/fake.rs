@@ -98,6 +98,7 @@ pub(crate) struct Fake {
     news: Arc<Notify>,
     paused: Arc<(Mutex<bool>, Condvar)>,
     training_paused: Arc<Mutex<bool>>,
+    sends_paused: Arc<Mutex<bool>>,
 }
 
 impl Fake {
@@ -117,6 +118,7 @@ impl Fake {
             news: Arc::new(Notify::new()),
             paused: Arc::default(),
             training_paused: Arc::default(),
+            sends_paused: Arc::default(),
         }
     }
 
@@ -134,6 +136,10 @@ impl Fake {
 
     pub(crate) fn pause_training(&self, on: bool) {
         *self.training_paused.lock().expect("pause lock") = on;
+    }
+
+    pub(crate) fn pause_sends(&self, on: bool) {
+        *self.sends_paused.lock().expect("pause lock") = on;
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
@@ -291,8 +297,11 @@ impl Server for Fake {
         _to: &[String],
         raw: &[u8],
     ) -> Result<(), NotSent> {
+        self.state().log.push("send".into());
+        while *self.sends_paused.lock().expect("pause lock") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let mut state = self.state();
-        state.log.push("send".into());
         if state.failing.contains("refuse") {
             return Err(NotSent::Never("the fake server refused the message".into()));
         }

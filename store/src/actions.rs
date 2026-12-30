@@ -1,12 +1,13 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
-use crate::model::{Account, Change, Conversation, FolderInfo, INBOX, Role, Scope};
+use crate::model::{Account, Change, Conversation, FolderInfo, INBOX, Message, Role, Scope};
 
 /// The copies a change touches, or `None` when it has nothing to do. A
 /// conversation the user started is listed in the inbox before anyone answers,
 /// with no copy there: Trash and Move take its Sent copies, Archive and Junk
-/// only take it off the list. One still waiting to be sent stays.
+/// only take it off the list. One still waiting to be sent stays, unless the
+/// change cancels it.
 pub(crate) fn touched(
     conversation: &Conversation,
     scope: &Scope,
@@ -18,10 +19,12 @@ pub(crate) fn touched(
     if !chosen.is_empty() || matches!(change, Change::Pin(_) | Change::Alert(_)) {
         return Some(chosen);
     }
-    let unanswered = scope.shows(INBOX)
-        && conversation.in_inbox
-        && !conversation.messages.iter().any(|message| message.waiting);
-    if !unanswered || !change.leaves() {
+    let applies = if waiting(conversation).next().is_some() {
+        change.cancels()
+    } else {
+        change.leaves() && scope.shows(INBOX) && conversation.in_inbox
+    };
+    if !applies {
         return None;
     }
     if !matches!(change, Change::Trash | Change::Move(_)) {
@@ -36,6 +39,13 @@ pub(crate) fn touched(
             .map(|copy| (copy.mailbox.clone(), copy.uid))
             .collect(),
     )
+}
+
+pub(crate) fn waiting(conversation: &Conversation) -> impl Iterator<Item = &Message> {
+    conversation
+        .own_messages()
+        .iter()
+        .filter(|message| message.waiting)
 }
 
 fn targets(

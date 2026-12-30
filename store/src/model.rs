@@ -144,6 +144,11 @@ impl Change {
             Change::Archive | Change::Trash | Change::Junk | Change::Move(_) | Change::Delete
         )
     }
+
+    /// Whether it also cancels a message still waiting to be sent.
+    pub(crate) fn cancels(&self) -> bool {
+        matches!(self, Change::Trash | Change::Junk | Change::Delete)
+    }
 }
 
 impl Scope {

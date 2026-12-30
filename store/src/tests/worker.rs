@@ -312,24 +312,223 @@ fn archiving_an_unanswered_message_from_the_inbox_leaves_its_sent_copy() {
     assert_eq!(harness.server.uids(SENT).len(), 1);
 }
 
-#[test]
-fn a_waiting_message_trashed_with_another_conversation_stays_listed() {
-    let harness = signed_in(|fake| {
-        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
-    });
+fn queue(harness: &Harness<Fake>, draft: Draft) {
     harness.server.fail("send", true);
     harness
         .store
-        .send(draft(&harness))
+        .send(draft)
         .recv_timeout(WAIT)
         .expect("a send reply")
         .expect("a queued message");
     harness.settle();
+}
+
+fn recover(harness: &Harness<Fake>) {
+    harness.server.fail("send", false);
+    harness.server.fail("append", false);
+    for _ in 0..2 {
+        harness.store.refresh();
+        harness.settle();
+    }
+}
+
+fn answer(harness: &Harness<Fake>) -> Draft {
+    Draft {
+        subject: "Re: Lunch".into(),
+        in_reply_to: Some("<a@example.org>".into()),
+        references: vec!["<a@example.org>".into()],
+        ..draft(harness)
+    }
+}
+
+fn lunch_with(answer: impl Fn(&Harness<Fake>) -> Draft) -> (Harness<Fake>, Vec<Conversation>) {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    queue(&harness, answer(&harness));
+    let lunch = harness.held(&Scope::AllInboxes);
+    assert_eq!(lunch.len(), 1);
+    assert!(lunch[0].messages.iter().any(|message| message.waiting));
+    (harness, lunch)
+}
+
+#[test]
+fn trashing_a_waiting_message_keeps_it_in_drafts_and_never_sends_it() {
+    let harness = signed_in(|_| {});
+    let ben = Person {
+        name: None,
+        address: "ben@example.org".into(),
+        claimed: None,
+    };
+    let secret = Draft {
+        bcc: vec![ben],
+        ..draft(&harness)
+    };
+    queue(&harness, secret);
+    let plans = harness.held(&Scope::AllInboxes);
+    harness
+        .store
+        .change(&plans, &Scope::AllInboxes, Change::Trash);
+    assert!(harness.titles(&Scope::AllInboxes).is_empty());
+    harness.settle();
+    assert!(harness.store.notices()[0].contains("Drafts"));
+    recover(&harness);
+    assert!(harness.server.state().sent.is_empty());
+    assert!(harness.titles(&Scope::AllInboxes).is_empty());
+    assert_eq!(harness.server.subjects(DRAFTS), ["Plans"]);
+    let drafts = harness.folder(DRAFTS);
+    harness.store.open(&drafts);
+    harness.settle();
+    let kept = harness.held(&drafts);
+    assert_eq!(kept[0].messages[0].text, "Saturday?");
+    let raw = String::from_utf8(
+        harness.server.state().folders[DRAFTS]
+            .messages
+            .values()
+            .next()
+            .expect("the draft")
+            .raw
+            .clone(),
+    )
+    .expect("text");
+    assert!(raw.starts_with("Bcc: ben@example.org\r\n"), "{raw}");
+}
+
+#[test]
+fn trashing_or_junking_a_conversation_cancels_its_waiting_reply() {
+    for change in [Change::Trash, Change::Junk] {
+        let (harness, lunch) = lunch_with(answer);
+        harness.store.change(&lunch, &Scope::AllInboxes, change);
+        harness.settle();
+        recover(&harness);
+        assert!(harness.server.state().sent.is_empty());
+        assert!(harness.server.uids(INBOX).is_empty());
+        assert_eq!(harness.server.subjects(DRAFTS), ["Re: Lunch"]);
+    }
+}
+
+#[test]
+fn archiving_a_conversation_lets_its_waiting_reply_go() {
+    let (harness, lunch) = lunch_with(answer);
+    harness
+        .store
+        .change(&lunch, &Scope::AllInboxes, Change::Archive);
+    harness.settle();
+    recover(&harness);
+    assert_eq!(harness.server.state().sent.len(), 1);
+    assert!(harness.server.uids(DRAFTS).is_empty());
+}
+
+#[test]
+fn a_canceled_reply_the_server_cannot_take_yet_is_saved_to_drafts_once() {
+    let (harness, lunch) = lunch_with(answer);
+    harness.server.fail("append", true);
+    harness
+        .store
+        .change(&lunch, &Scope::AllInboxes, Change::Trash);
+    harness.settle();
+    harness.store.refresh();
+    harness.settle();
+    assert!(harness.server.uids(DRAFTS).is_empty());
+    assert!(matches!(harness.store.status(), Status::Failed(error) if error.contains("Drafts")));
+    recover(&harness);
+    assert_eq!(harness.server.uids(DRAFTS).len(), 1);
+    assert!(harness.server.state().sent.is_empty());
+}
+
+#[test]
+fn a_waiting_reaction_is_dropped_with_its_conversation() {
+    let (harness, lunch) = lunch_with(|harness| Draft {
+        reaction: Some("👍".into()),
+        body: "👍".into(),
+        ..answer(harness)
+    });
+    harness
+        .store
+        .change(&lunch, &Scope::AllInboxes, Change::Trash);
+    harness.settle();
+    recover(&harness);
+    assert!(harness.server.state().sent.is_empty());
+    assert!(harness.server.uids(DRAFTS).is_empty());
+}
+
+#[test]
+fn a_waiting_message_trashed_during_a_sync_is_not_sent_by_it() {
+    let harness = signed_in(|_| {});
+    queue(&harness, draft(&harness));
+    queue(
+        &harness,
+        Draft {
+            subject: "Regrets".into(),
+            ..draft(&harness)
+        },
+    );
+    let regrets: Vec<_> = harness
+        .held(&Scope::AllInboxes)
+        .into_iter()
+        .filter(|c| c.title == "Regrets")
+        .collect();
+    harness.server.fail("send", false);
+    harness.server.take_log();
+    harness.server.pause_sends(true);
+    harness.store.refresh();
+    let started = Instant::now();
+    while !harness.server.state().log.contains(&"send".to_string()) {
+        assert!(started.elapsed() < WAIT, "no send began");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    harness
+        .store
+        .change(&regrets, &Scope::AllInboxes, Change::Trash);
+    harness.server.pause_sends(false);
+    harness.settle();
+    recover(&harness);
+    assert_eq!(harness.server.state().sent.len(), 1);
+    assert_eq!(harness.server.subjects(DRAFTS), ["Regrets"]);
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Plans"]);
+}
+
+#[test]
+fn trashing_a_waiting_message_that_has_just_gone_says_so() {
+    let harness = signed_in(|_| {});
+    queue(&harness, draft(&harness));
+    let plans = harness.held(&Scope::AllInboxes);
+    recover(&harness);
+    harness
+        .store
+        .change(&plans, &Scope::AllInboxes, Change::Trash);
+    harness.settle();
+    assert!(harness.store.notices()[0].contains("already"));
+    assert_eq!(harness.server.state().sent.len(), 1);
+    assert!(harness.server.uids(DRAFTS).is_empty());
+}
+
+#[test]
+fn a_waiting_message_is_not_trashed_without_a_drafts_folder() {
+    let harness = signed_in(|fake| {
+        fake.state().folders.remove(DRAFTS);
+    });
+    queue(&harness, draft(&harness));
+    let plans = harness.held(&Scope::AllInboxes);
+    harness
+        .store
+        .change(&plans, &Scope::AllInboxes, Change::Trash);
+    assert!(harness.store.notices()[0].contains("no Drafts folder"));
+    harness.settle();
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Plans"]);
+}
+
+#[test]
+fn a_waiting_message_archived_with_another_conversation_stays_listed() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    queue(&harness, draft(&harness));
     let both = harness.held(&Scope::AllInboxes);
     assert_eq!(both.len(), 2);
     harness
         .store
-        .change(&both, &Scope::AllInboxes, Change::Trash);
+        .change(&both, &Scope::AllInboxes, Change::Archive);
     harness.settle();
     assert_eq!(harness.titles(&Scope::AllInboxes), ["Plans"]);
 }

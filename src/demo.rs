@@ -999,6 +999,10 @@ impl MailSource for Demo {
         Vec::new()
     }
 
+    fn notices(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn original(&self, _account: &str, message: &Message) -> Reply<zirbe_store::Original> {
         let (reply, receiver) = mpsc::channel();
         let _ = reply.send(Ok(zirbe_store::Original {

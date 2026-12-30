@@ -1,9 +1,11 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use crate::cache::AccountData;
+use crate::model::Message;
 
 pub(crate) const GIVE_UP_AFTER: u32 = 5;
 
@@ -11,6 +13,8 @@ pub(crate) const GIVE_UP_AFTER: u32 = 5;
 pub(crate) struct Owed {
     pub changes: Vec<OwedChange>,
     pub sends: Vec<OwedSend>,
+    #[serde(default)]
+    pub drafts: Vec<OwedDraft>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,9 +44,83 @@ pub(crate) struct OwedSend {
     pub answers: Option<String>,
 }
 
+/// A canceled message the Drafts folder has not taken yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct OwedDraft {
+    pub message_id: String,
+    pub raw: String,
+}
+
+pub(crate) enum Canceled {
+    Kept,
+    Dropped,
+    AlreadySent,
+}
+
 pub(crate) enum NotSent {
     Later(String),
     Never(String),
+}
+
+/// Takes a waiting message off the queue and owes it to Drafts; a reaction is
+/// dropped.
+pub(crate) fn cancel(data: &mut AccountData, message_id: &str) -> Canceled {
+    let Some(at) = data
+        .owed
+        .sends
+        .iter()
+        .position(|send| send.message_id == message_id)
+    else {
+        return if data.holds(message_id) {
+            Canceled::AlreadySent
+        } else {
+            Canceled::Dropped
+        };
+    };
+    let send = data.owed.sends.remove(at);
+    let local = data
+        .unfiled
+        .iter()
+        .position(|message| message.message_id.as_deref() == Some(message_id))
+        .map(|at| data.unfiled.remove(at));
+    if local
+        .as_ref()
+        .is_some_and(|message| message.reaction.is_some())
+    {
+        return Canceled::Dropped;
+    }
+    let raw = STANDARD.decode(&send.raw).unwrap_or_default();
+    let raw = match &local {
+        Some(message) => with_bcc(message, &send.to, raw),
+        None => raw,
+    };
+    data.owed.drafts.push(OwedDraft {
+        message_id: send.message_id,
+        raw: STANDARD.encode(raw),
+    });
+    Canceled::Kept
+}
+
+/// The Bcc header a message loses when it is built to be sent, put back from
+/// the recipients its To and Cc do not name.
+fn with_bcc(message: &Message, recipients: &[String], raw: Vec<u8>) -> Vec<u8> {
+    let blind: Vec<&str> = recipients
+        .iter()
+        .filter(|address| {
+            !message
+                .to
+                .iter()
+                .chain(&message.cc)
+                .any(|person| person.address.eq_ignore_ascii_case(address))
+        })
+        .map(String::as_str)
+        .collect();
+    if blind.is_empty() {
+        return raw;
+    }
+    let mut whole = format!("Bcc: {}\r\n", blind.join(",\r\n ")).into_bytes();
+    whole.extend(raw);
+    whole
 }
 
 pub(crate) fn apply_locally(data: &mut AccountData) {

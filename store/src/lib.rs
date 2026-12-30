@@ -66,6 +66,29 @@ async fn settle_changes<S: Session>(
     Ok(created)
 }
 
+async fn settle_drafts<S: Session>(
+    connection: &mut S,
+    host: &str,
+    data: &mut AccountData,
+) -> Result<(), String> {
+    while let Some(draft) = data.owed.drafts.first() {
+        let raw = STANDARD.decode(&draft.raw).unwrap_or_default();
+        let saved = match actions::role_folder(&data.folders, Role::Drafts) {
+            Some(drafts) => {
+                connection
+                    .append_with(host, &drafts, &raw, "(\\Draft \\Seen)")
+                    .await
+            }
+            None => Err("this account has no Drafts folder".into()),
+        };
+        saved.map_err(|error| {
+            format!("a canceled message is still not in Drafts ({error}); Zirbe will try again")
+        })?;
+        data.owed.drafts.remove(0);
+    }
+    Ok(())
+}
+
 async fn apply<S: Session>(
     connection: &mut S,
     host: &str,
@@ -238,7 +261,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cache::{AccountData, Mailbox, UnsentCopy};
 use mime::{Body, Fetched};
-use owed::{Action, NotSent, OwedChange, OwedSend};
+use owed::{Action, Canceled, NotSent, OwedChange, OwedSend};
 use server::{Live, Server, Session};
 
 const SYNC_EVERY: Duration = Duration::from_secs(120);
@@ -294,6 +317,7 @@ pub trait MailSource {
     fn change(&self, conversations: &[Conversation], scope: &Scope, change: Change);
     fn empty(&self, account: &str, mailbox: &str);
     fn arrivals(&self) -> Vec<Arrival>;
+    fn notices(&self) -> Vec<String>;
     fn search_server(&self, scope: &Scope, text: &str) -> Reply<usize>;
     fn original(&self, account: &str, message: &Message) -> Reply<Original>;
     fn locked(&self, account: &str) -> bool;
@@ -335,11 +359,20 @@ struct Shared {
     published: RwLock<Snapshot>,
     status: RwLock<Status>,
     arrivals: Mutex<Vec<Arrival>>,
+    notices: Mutex<Vec<String>>,
     leaving: Mutex<HashSet<(String, String)>>,
+    /// Waiting messages canceled by a change the worker has not reached yet, by
+    /// account and Message-ID, so a sync in progress does not send them.
+    canceled: Mutex<HashSet<(String, String)>>,
     notify: Box<dyn Fn() + Send + Sync>,
 }
 
 impl Shared {
+    fn notice(&self, text: String) {
+        self.notices.lock().expect("notices lock").push(text);
+        (self.notify)();
+    }
+
     fn hide(&self, account: &str, keys: &[String]) {
         self.leaving
             .lock()
@@ -440,6 +473,7 @@ enum Command {
         ids: Vec<String>,
         change: Change,
         targets: Vec<Target>,
+        canceled: Vec<String>,
     },
     Empty {
         account: String,
@@ -492,7 +526,9 @@ impl Store {
             published: RwLock::new(Snapshot::default()),
             status: RwLock::new(Status::Syncing),
             arrivals: Mutex::new(Vec::new()),
+            notices: Mutex::new(Vec::new()),
             leaving: Mutex::new(HashSet::new()),
+            canceled: Mutex::new(HashSet::new()),
             notify: Box::new(notify),
         });
         let (commands, receiver) = mpsc::unbounded_channel();
@@ -738,6 +774,10 @@ impl MailSource for Store {
         std::mem::take(&mut *self.shared.arrivals.lock().expect("arrivals lock"))
     }
 
+    fn notices(&self) -> Vec<String> {
+        std::mem::take(&mut *self.shared.notices.lock().expect("notices lock"))
+    }
+
     fn mark_read(&self, conversation: &Conversation) {
         self.change(
             std::slice::from_ref(conversation),
@@ -764,7 +804,21 @@ impl MailSource for Store {
             let mut keys = Vec::new();
             let mut ids = Vec::new();
             let mut targets: Vec<Target> = Vec::new();
+            let mut canceled: Vec<String> = Vec::new();
+            let drafts = actions::role_folder(&folders, Role::Drafts);
             for conversation in conversations {
+                let waiting: Vec<&Message> = if change.cancels() {
+                    actions::waiting(conversation).collect()
+                } else {
+                    Vec::new()
+                };
+                if drafts.is_none() && waiting.iter().any(|message| message.reaction.is_none()) {
+                    self.shared.notice(format!(
+                        "“{}” stays: a message in it is waiting to send, and {account} has no Drafts folder to keep it in",
+                        conversation.title
+                    ));
+                    continue;
+                }
                 let Some(touched) = actions::touched(conversation, scope, &change, &own, &folders)
                 else {
                     continue;
@@ -777,6 +831,11 @@ impl MailSource for Store {
                         .filter_map(|copy| copy.message_id.clone()),
                 );
                 targets.extend(touched);
+                canceled.extend(
+                    waiting
+                        .iter()
+                        .filter_map(|message| message.message_id.clone()),
+                );
             }
             if keys.is_empty() {
                 continue;
@@ -785,12 +844,18 @@ impl MailSource for Store {
             if moves_out {
                 self.shared.hide(account, &keys);
             }
+            self.shared
+                .canceled
+                .lock()
+                .expect("canceled lock")
+                .extend(canceled.iter().map(|id| (account.to_string(), id.clone())));
             let _ = self.commands.send(Command::Change {
                 account: account.to_string(),
                 keys,
                 ids,
                 change: change.clone(),
                 targets,
+                canceled,
             });
         }
         (self.shared.notify)();
@@ -1382,7 +1447,11 @@ impl<S: Server> Worker<S> {
                 ids,
                 change,
                 targets,
-            } => self.change(&account, keys, ids, change, targets).await,
+                canceled,
+            } => {
+                self.change(&account, keys, ids, change, targets, canceled)
+                    .await
+            }
             Command::Empty {
                 account,
                 mailbox,
@@ -1627,6 +1696,7 @@ impl<S: Server> Worker<S> {
         let owed_sends = self
             .settle_sends(account, &password, &mut connection, &mut data)
             .await;
+        let owed_drafts = settle_drafts(&mut connection, &host, &mut data).await.err();
         let result = async {
             if data.inbox.name.is_empty() {
                 data.inbox.name = INBOX.into();
@@ -1785,7 +1855,7 @@ impl<S: Server> Worker<S> {
             self.learn(account);
         }
         connection.close().await;
-        result.and(match (owed_changes, owed_sends, unsaved) {
+        result.and(match (owed_changes, owed_sends.or(owed_drafts), unsaved) {
             (Some(error), _, _) => Err(error),
             (None, Some(error), _) => Err(error),
             (None, None, Some(error)) => Err(format!(
@@ -2085,7 +2155,13 @@ impl<S: Server> Worker<S> {
         ids: Vec<String>,
         change: Change,
         targets: Vec<Target>,
+        canceled: Vec<String>,
     ) {
+        self.shared
+            .canceled
+            .lock()
+            .expect("canceled lock")
+            .retain(|(owner, id)| owner != account || !canceled.contains(id));
         if change.leaves() || change == Change::NotJunk {
             self.shared.unhide(account, &keys);
         }
@@ -2125,6 +2201,17 @@ impl<S: Server> Worker<S> {
             Change::Move(name) => Some(Ok(name.clone())),
             _ => None,
         };
+        for id in &canceled {
+            match owed::cancel(data, id) {
+                Canceled::Kept => self
+                    .shared
+                    .notice("Your waiting message was not sent and is kept in Drafts".into()),
+                Canceled::AlreadySent => self.shared.notice(
+                    "Your waiting message had already been sent; its copy is in Sent".into(),
+                ),
+                Canceled::Dropped => {}
+            }
+        }
         let class = match &change {
             Change::Junk => Some(Class::Junk),
             Change::NotJunk => Some(Class::Good),
@@ -2205,7 +2292,7 @@ impl<S: Server> Worker<S> {
             (_, Some(Err(to))) => Some(Action::Move { to, create: true }),
             _ => None,
         };
-        let owed = action.is_some() && !by_mailbox.is_empty();
+        let owed = !data.owed.drafts.is_empty() || (action.is_some() && !by_mailbox.is_empty());
         if let Some(action) = action {
             for (mailbox, uids) in by_mailbox {
                 let uid_validity = data
@@ -2242,11 +2329,13 @@ impl<S: Server> Worker<S> {
         let password = self.server.password(&account.key()).await?;
         let mut connection = self.server.connect(account, &password).await?;
         let mut data = self.data.remove(&account.key()).unwrap_or_default();
-        let settled = settle_changes(&mut connection, account.imap_host.trim(), &mut data).await;
+        let host = account.imap_host.trim();
+        let settled = settle_changes(&mut connection, host, &mut data).await;
+        let drafted = settle_drafts(&mut connection, host, &mut data).await;
         connection.close().await;
         self.data.insert(account.key(), data);
         self.save_data(&account.key());
-        settled
+        settled.and_then(|created| drafted.map(|()| created))
     }
 
     async fn settle_sends(
@@ -2261,6 +2350,16 @@ impl<S: Server> Worker<S> {
         let mut index = 0;
         while index < data.owed.sends.len() {
             let owed = data.owed.sends[index].clone();
+            if self
+                .shared
+                .canceled
+                .lock()
+                .expect("canceled lock")
+                .contains(&(account.key(), owed.message_id.clone()))
+            {
+                index += 1;
+                continue;
+            }
             let raw = STANDARD.decode(&owed.raw).unwrap_or_default();
             match self
                 .server

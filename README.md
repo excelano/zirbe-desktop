@@ -62,7 +62,9 @@ for a few seconds after Send, with an Undo that keeps it in the reply box. A
 message that cannot go out yet, with
 the computer offline or the server not answering, shows Waiting to send and goes
 at a later check for mail, even after Zirbe restarts; one the server refuses
-keeps a Retry button, and one refused while waiting is kept in Drafts. An
+keeps a Retry button, and one refused while waiting is kept in Drafts. Moving a
+conversation to Trash or Junk cancels a message in it that is still waiting and keeps
+that message in Drafts. An
 archive, move, delete or flag that does not reach the server is tried again at
 every check for mail, and the conversation stays where you put it meanwhile. A
 note between messages says when someone joins or leaves the conversation. Image attachments show as pictures under their message, fetched
