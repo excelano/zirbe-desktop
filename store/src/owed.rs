@@ -44,7 +44,7 @@ pub(crate) struct OwedSend {
     pub answers: Option<String>,
 }
 
-/// A canceled message the Drafts folder has not taken yet.
+/// A canceled or refused message the Drafts folder has not taken yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct OwedDraft {
     pub message_id: String,

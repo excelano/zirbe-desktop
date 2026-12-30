@@ -82,7 +82,7 @@ async fn settle_drafts<S: Session>(
             None => Err("this account has no Drafts folder".into()),
         };
         saved.map_err(|error| {
-            format!("a canceled message is still not in Drafts ({error}); Zirbe will try again")
+            format!("an unsent message is still not in Drafts ({error}); Zirbe will try again")
         })?;
         data.owed.drafts.remove(0);
     }
@@ -2391,22 +2391,13 @@ impl<S: Server> Worker<S> {
                     index += 1;
                 }
                 Err(NotSent::Never(error)) => {
-                    data.owed.sends.remove(index);
-                    data.unfiled.retain(|message| {
-                        message.message_id.as_deref() != Some(owed.message_id.as_str())
+                    trouble = Some(match owed::cancel(data, &owed.message_id) {
+                        Canceled::Kept => {
+                            format!("a waiting message was refused ({error}) and is kept in Drafts")
+                        }
+                        _ => format!("a waiting message was refused ({error})"),
                     });
-                    let kept = match actions::role_folder(&data.folders, Role::Drafts) {
-                        Some(drafts) => connection
-                            .append_with(host, &drafts, &raw, "(\\Draft \\Seen)")
-                            .await
-                            .is_ok(),
-                        None => false,
-                    };
-                    trouble = Some(if kept {
-                        format!("a waiting message was refused ({error}); it is in Drafts")
-                    } else {
-                        format!("a waiting message was refused ({error})")
-                    });
+                    self.write_data(&account.key(), data);
                 }
             }
         }

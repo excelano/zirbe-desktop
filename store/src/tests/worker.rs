@@ -964,6 +964,36 @@ fn a_waiting_message_the_server_later_refuses_is_kept_in_drafts() {
 }
 
 #[test]
+fn a_refused_waiting_message_drafts_cannot_take_yet_is_saved_there_later() {
+    let harness = signed_in(|_| {});
+    let ben = Person {
+        name: None,
+        address: "ben@example.org".into(),
+        claimed: None,
+    };
+    let secret = Draft {
+        bcc: vec![ben],
+        ..draft(&harness)
+    };
+    queue(&harness, secret);
+    harness.server.fail("refuse", true);
+    harness.server.fail("append", true);
+    harness.store.refresh();
+    harness.settle();
+    assert!(harness.server.uids(DRAFTS).is_empty());
+    recover(&harness);
+    assert!(harness.server.state().sent.is_empty());
+    assert_eq!(harness.server.subjects(DRAFTS), ["Plans"]);
+    let state = harness.server.state();
+    let kept = state.folders[DRAFTS].messages.values().next();
+    assert!(
+        kept.expect("the draft")
+            .raw
+            .starts_with(b"Bcc: ben@example.org\r\n")
+    );
+}
+
+#[test]
 fn a_sync_that_changes_nothing_leaves_the_cache_file_alone() {
     let harness = signed_in(|fake| {
         fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
