@@ -755,22 +755,30 @@ impl MailSource for Store {
                 .push(conversation);
         }
         for (account, conversations) in by_account {
-            let keys: Vec<String> = conversations.iter().map(|c| c.key.clone()).collect();
-            let ids = conversations
-                .iter()
-                .flat_map(|c| &c.copies)
-                .filter_map(|copy| copy.message_id.clone())
-                .collect();
             let own = self
                 .accounts()
                 .into_iter()
                 .find(|known| known.key() == account)
                 .unwrap_or_default();
-            let targets: Vec<Target> = conversations
-                .iter()
-                .flat_map(|c| actions::targets(c, scope, &change, &own))
-                .collect();
-            if targets.is_empty() && !matches!(change, Change::Pin(_) | Change::Alert(_)) {
+            let folders = self.folders(account);
+            let mut keys = Vec::new();
+            let mut ids = Vec::new();
+            let mut targets: Vec<Target> = Vec::new();
+            for conversation in conversations {
+                let Some(touched) = actions::touched(conversation, scope, &change, &own, &folders)
+                else {
+                    continue;
+                };
+                keys.push(conversation.key.clone());
+                ids.extend(
+                    conversation
+                        .copies
+                        .iter()
+                        .filter_map(|copy| copy.message_id.clone()),
+                );
+                targets.extend(touched);
+            }
+            if keys.is_empty() {
                 continue;
             }
             let moves_out = change.leaves() || (change == Change::NotJunk && !scope.shows(INBOX));

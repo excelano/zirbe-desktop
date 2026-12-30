@@ -3,7 +3,42 @@
 
 use crate::model::{Account, Change, Conversation, FolderInfo, INBOX, Role, Scope};
 
-pub(crate) fn targets(
+/// The copies a change touches, or `None` when it has nothing to do. A
+/// conversation the user started is listed in the inbox before anyone answers,
+/// with no copy there: Trash and Move take its Sent copies, Archive and Junk
+/// only take it off the list. One still waiting to be sent stays.
+pub(crate) fn touched(
+    conversation: &Conversation,
+    scope: &Scope,
+    change: &Change,
+    account: &Account,
+    folders: &[FolderInfo],
+) -> Option<Vec<(String, u32)>> {
+    let chosen = targets(conversation, scope, change, account);
+    if !chosen.is_empty() || matches!(change, Change::Pin(_) | Change::Alert(_)) {
+        return Some(chosen);
+    }
+    let unanswered = scope.shows(INBOX)
+        && conversation.in_inbox
+        && !conversation.messages.iter().any(|message| message.waiting);
+    if !unanswered || !change.leaves() {
+        return None;
+    }
+    if !matches!(change, Change::Trash | Change::Move(_)) {
+        return Some(Vec::new());
+    }
+    let sent = role_folder(folders, Role::Sent);
+    Some(
+        conversation
+            .copies
+            .iter()
+            .filter(|copy| copy.uid != 0 && Some(&copy.mailbox) == sent.as_ref())
+            .map(|copy| (copy.mailbox.clone(), copy.uid))
+            .collect(),
+    )
+}
+
+fn targets(
     conversation: &Conversation,
     scope: &Scope,
     change: &Change,

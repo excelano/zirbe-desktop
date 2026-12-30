@@ -8,8 +8,8 @@ use chrono::TimeZone;
 use super::fake::{DRAFTS, Fake, Folder, SENT, SPAM, TRASH};
 use super::harness::{Harness, WAIT};
 use crate::{
-    Account, Alert, Arrival, Change, Class, Draft, INBOX, Kind, MailSource, Person, Scope, Status,
-    Store,
+    Account, Alert, Arrival, Change, Class, Conversation, Draft, INBOX, Kind, MailSource, Person,
+    Scope, Status, Store,
 };
 
 const PASSWORD: &str = "right";
@@ -262,6 +262,76 @@ fn a_sent_message_shows_at_once_and_its_copy_is_filed_in_sent() {
     assert_eq!(plans.len(), 1);
     assert_eq!(plans[0].messages.len(), 1);
     assert_eq!(plans[0].messages[0].mailbox, SENT);
+}
+
+fn unanswered(harness: &Harness<Fake>) -> Vec<Conversation> {
+    harness
+        .store
+        .send(draft(harness))
+        .recv_timeout(WAIT)
+        .expect("a send reply")
+        .expect("a sent message");
+    for _ in 0..2 {
+        harness.store.refresh();
+        harness.settle();
+    }
+    let held = harness.held(&Scope::AllInboxes);
+    assert_eq!(held.len(), 1);
+    assert_ne!(held[0].copies[0].uid, 0);
+    held
+}
+
+#[test]
+fn trashing_an_unanswered_message_from_the_inbox_moves_its_sent_copy() {
+    let harness = signed_in(|_| {});
+    let plans = unanswered(&harness);
+    harness
+        .store
+        .change(&plans, &Scope::AllInboxes, Change::Trash);
+    assert!(harness.titles(&Scope::AllInboxes).is_empty());
+    harness.settle();
+    harness.store.refresh();
+    harness.settle();
+    assert!(harness.titles(&Scope::AllInboxes).is_empty());
+    assert!(harness.server.uids(SENT).is_empty());
+    assert_eq!(harness.server.uids(TRASH).len(), 1);
+}
+
+#[test]
+fn archiving_an_unanswered_message_from_the_inbox_leaves_its_sent_copy() {
+    let harness = signed_in(|_| {});
+    let plans = unanswered(&harness);
+    harness
+        .store
+        .change(&plans, &Scope::AllInboxes, Change::Archive);
+    assert!(harness.titles(&Scope::AllInboxes).is_empty());
+    harness.settle();
+    harness.store.refresh();
+    harness.settle();
+    assert!(harness.titles(&Scope::AllInboxes).is_empty());
+    assert_eq!(harness.server.uids(SENT).len(), 1);
+}
+
+#[test]
+fn a_waiting_message_trashed_with_another_conversation_stays_listed() {
+    let harness = signed_in(|fake| {
+        fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
+    });
+    harness.server.fail("send", true);
+    harness
+        .store
+        .send(draft(&harness))
+        .recv_timeout(WAIT)
+        .expect("a send reply")
+        .expect("a queued message");
+    harness.settle();
+    let both = harness.held(&Scope::AllInboxes);
+    assert_eq!(both.len(), 2);
+    harness
+        .store
+        .change(&both, &Scope::AllInboxes, Change::Trash);
+    harness.settle();
+    assert_eq!(harness.titles(&Scope::AllInboxes), ["Plans"]);
 }
 
 #[test]
