@@ -1633,7 +1633,7 @@ impl<S: Server> Worker<S> {
             .await;
         self.server.check_smtp(&account, &password).await?;
         self.server.save_password(&account.key(), &password).await?;
-        self.data.insert(account.key(), AccountData::default());
+        self.data.insert(account.key(), AccountData::new());
         self.accounts.push(account);
         self.colour_accounts();
         self.save_accounts();

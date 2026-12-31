@@ -118,6 +118,13 @@ pub(crate) struct UnsentCopy {
 }
 
 impl AccountData {
+    pub fn new() -> AccountData {
+        AccountData {
+            format: FORMAT,
+            ..AccountData::default()
+        }
+    }
+
     fn mailboxes_mut(&mut self) -> impl Iterator<Item = &mut Mailbox> {
         std::iter::once(&mut self.inbox)
             .chain(self.sent.as_mut())

@@ -115,6 +115,9 @@ impl Connection {
                 .login(account.key(), password)
                 .await
                 .map_err(|(error, _)| match error {
+                    async_imap::error::Error::No(answer) if busy(&answer) => {
+                        format!("{host} is not taking another connection now")
+                    }
                     async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_) => {
                         format!("{host} refused the address or password")
                     }
@@ -788,6 +791,23 @@ fn still_held(rows: &[Row]) -> Option<BTreeSet<u32>> {
     rows.iter().map(|(uid, _, _)| *uid).collect()
 }
 
+/// Whether a server refused a login for a reason other than the password, by
+/// the response codes of RFC 5530 and RFC 9051 or, from a server that sends
+/// none, by its words.
+fn busy(answer: &str) -> bool {
+    let answer = answer.to_uppercase();
+    [
+        "[LIMIT]",
+        "[UNAVAILABLE]",
+        "[INUSE]",
+        "[SERVERBUG]",
+        "MAXIMUM NUMBER OF CONNECTIONS",
+        "TOO MANY SIMULTANEOUS CONNECTIONS",
+    ]
+    .iter()
+    .any(|reason| answer.contains(reason))
+}
+
 fn flagged(fetch: &Fetch) -> bool {
     fetch.flags().any(|flag| flag == Flag::Flagged)
 }
@@ -798,8 +818,20 @@ fn seen(fetch: &Fetch) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Listing, still_held, tls, unchanged};
+    use super::{Listing, busy, still_held, tls, unchanged};
     use tokio_rustls::rustls::NamedGroup;
+
+    #[test]
+    fn a_login_refused_for_too_many_connections_is_not_a_wrong_password() {
+        assert!(busy(
+            "code: None, info: Some(\"[LIMIT] Maximum number of connections from user+IP exceeded (mail_max_userip_connections=20)\")"
+        ));
+        assert!(busy("[ALERT] Too many simultaneous connections. (Failure)"));
+        assert!(busy("[unavailable] Temporary authentication failure."));
+        assert!(!busy("[AUTHENTICATIONFAILED] Authentication failed."));
+        assert!(!busy("[ALERT] Invalid credentials (Failure)"));
+        assert!(!busy("LOGIN failed."));
+    }
 
     fn listing(exists: u32, uid_next: u32, modseq: Option<u64>, at: i64) -> Listing {
         Listing {
