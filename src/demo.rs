@@ -1242,6 +1242,7 @@ pub(crate) const DEMO_QR_PNG: &[u8] = &[
 
 pub fn settings() -> Settings {
     let mut settings = Settings::ephemeral();
+    settings.setup_done = true;
     settings
         .approve("fernweh.example")
         .expect("the demo's site is narrow");

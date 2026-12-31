@@ -41,6 +41,7 @@ use crate::people;
 use crate::people_and_sites::{Blocked, PeopleAndSites};
 use crate::sender_panel::Act;
 use crate::settings::{HtmlOpens, ImagesFrom, Settings, Who};
+use crate::setup::{self, Chosen, Setup, Suggestions};
 use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
 use crate::transcribe;
@@ -525,6 +526,7 @@ pub struct App {
     settings_open: bool,
     people: PeopleAndSites,
     people_open: bool,
+    setup: Option<Setup>,
     picked: BTreeSet<String>,
     anchor: Option<String>,
     shown: Vec<String>,
@@ -603,6 +605,7 @@ impl App {
             failures: HashMap::new(),
             pane: Pane::Conversation,
             scope: Scope::AllInboxes,
+            setup: (!settings.setup_done).then(Setup::default),
             settings,
             settings_open: false,
             people: PeopleAndSites::default(),
@@ -671,6 +674,13 @@ impl App {
             "new" => self.start_new(),
             "settings" => self.settings_open = true,
             "people" => self.people_open = true,
+            opening if opening.starts_with("setup") => {
+                let step = opening.trim_start_matches("setup").parse().unwrap_or(1);
+                let mut setup = Setup::default();
+                setup.review(self.suggestions());
+                setup.turn_to(step);
+                self.setup = Some(setup);
+            }
             title => {
                 self.selected = self
                     .conversations()
@@ -4263,6 +4273,75 @@ impl App {
         }
     }
 
+    fn suggestions(&mut self) -> Suggestions {
+        let accounts = self.source.mail().accounts();
+        let judged = self.judged();
+        Suggestions::new(&judged.source, &judged.view, &judged.trust, &accounts)
+    }
+
+    fn set_up(&mut self, ui: &mut Ui) {
+        let palette = self.palette;
+        let fetched = !matches!(self.source.mail().status(), Status::Syncing);
+        if fetched && self.setup.as_ref().is_some_and(Setup::waiting) {
+            let found = self.suggestions();
+            if let Some(setup) = &mut self.setup {
+                setup.review(found);
+            }
+        }
+        let Some(setup) = &mut self.setup else {
+            return;
+        };
+        match setup.show(ui, &palette) {
+            setup::Outcome::Open => {}
+            setup::Outcome::Review => {
+                setup.wait();
+                ui.ctx().request_repaint();
+            }
+            setup::Outcome::Done(chosen) => self.finish_setup(chosen),
+        }
+    }
+
+    fn finish_setup(&mut self, chosen: Chosen) {
+        for (address, name) in &chosen.people {
+            match name {
+                Some(name) => self.settings.accept_name(address, name),
+                None => {
+                    let _ = self.settings.know(address);
+                }
+            }
+        }
+        for domain in &chosen.domains {
+            let _ = self.settings.know(domain);
+        }
+        self.settings.setup_done = true;
+        self.settings.save();
+        self.rejudge = true;
+        self.setup = None;
+        if chosen.junk.is_empty() {
+            return;
+        }
+        let conversations = self.conversations();
+        let mut moved = Vec::new();
+        let mut blocked = BTreeSet::new();
+        for junked in chosen.junk {
+            let Some(conversation) = conversations
+                .iter()
+                .find(|conversation| conversation.key == junked.conversation)
+            else {
+                continue;
+            };
+            if let Some(sender) = junked.block {
+                blocked.insert((conversation.account.clone(), sender));
+            }
+            moved.push(conversation.clone());
+        }
+        let mail = self.source.mail();
+        mail.change(&moved, &Scope::AllInboxes, Change::Junk);
+        for (account, sender) in blocked {
+            mail.block(&account, &sender, true);
+        }
+    }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
             return;
@@ -4284,9 +4363,14 @@ impl App {
                     .min_scrolled_height(height)
                     .show(ui, |ui| {
                         ui.label(RichText::new("Reading").strong().color(palette.text));
-                        if ui.button("People and Sites…").clicked() {
-                            self.people_open = true;
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("People and Sites…").clicked() {
+                                self.people_open = true;
+                            }
+                            if ui.button("Run Setup Again").clicked() {
+                                self.setup = Some(Setup::default());
+                            }
+                        });
                         ui.horizontal_wrapped(|ui| {
                             ui.label("HTML email opens");
                             for choice in HtmlOpens::ALL {
@@ -4401,7 +4485,7 @@ impl App {
             self.settings = settings;
             self.rejudge = true;
         }
-        self.settings_open = open;
+        self.settings_open = open && self.setup.is_none();
     }
 
     fn people_window(&mut self, ctx: &egui::Context) {
@@ -4665,7 +4749,9 @@ impl eframe::App for App {
             self.open_for_screenshot(&title);
         }
         self.raise(&ctx);
-        self.shortcuts(&ctx);
+        if self.setup.is_none() {
+            self.shortcuts(&ctx);
+        }
         self.poll_sending(&ctx);
         self.poll_fetching(&ctx);
         self.poll_thumbs(&ctx);
@@ -4689,6 +4775,10 @@ impl eframe::App for App {
         let conversations = self.conversations();
         self.update_matches(&conversations);
         self.news(&ctx);
+        if self.setup.is_some() {
+            self.set_up(ui);
+            return;
+        }
         self.keys(&ctx, &conversations);
         let dropped = files::dropped(&ctx);
         if !dropped.is_empty() {
@@ -4879,6 +4969,7 @@ mod tests {
     use crate::page::{ImagePolicy, Marks, Page};
     use crate::palette;
     use crate::settings::{HtmlOpens, Settings, Who};
+    use crate::setup::{Chosen, Junked, Setup, Suggestions};
     use crate::system::Clock;
     use crate::trust::Trust;
     use crate::web_bubble::{Pressed, Shown, WebBubble};
@@ -6894,5 +6985,112 @@ mod tests {
         panel_frame(&mut app, &ctx, vec![esc]);
         assert!(app.asking.is_none());
         assert!(downloading(&app).is_empty());
+    }
+
+    fn sent_to(address: &str, name: Option<&str>) -> Message {
+        let mut message = unread("me@example.com", &[]);
+        message.mailbox = "Sent".into();
+        message.in_sent = true;
+        message.to = vec![Person {
+            name: name.map(str::to_string),
+            address: address.into(),
+            claimed: None,
+        }];
+        message
+    }
+
+    #[test]
+    fn setup_waits_for_a_first_run_and_does_not_return_once_done() {
+        let mut app = demo_app();
+        assert!(app.setup.is_none());
+        app.setup = Some(Setup::default());
+        app.settings.setup_done = false;
+        app.finish_setup(Chosen::default());
+        assert!(app.setup.is_none());
+        assert!(app.settings.setup_done);
+        assert!(!Settings::default().setup_done);
+    }
+
+    #[test]
+    fn list_shortcuts_wait_while_setup_is_shown() {
+        let mut app = demo_app();
+        app.setup = Some(Setup::default());
+        let ctx = egui::Context::default();
+        let before = app.source.mail().conversations();
+        let mut frame = eframe::Frame::_new_kittest();
+        let press = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::N,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }],
+            ..egui::RawInput::default()
+        };
+        ctx.run_ui(press, |ui| eframe::App::ui(&mut app, ui, &mut frame))
+            .textures_delta
+            .clear();
+        assert!(matches!(app.pane, Pane::Conversation));
+        assert!(app.setup.is_some());
+        assert!(Arc::ptr_eq(&before, &app.source.mail().conversations()));
+    }
+
+    #[test]
+    fn finishing_setup_applies_what_was_chosen_and_nothing_else() {
+        let mut app = demo_app();
+        let conversations = app.conversations();
+        let junk = conversations
+            .iter()
+            .find(|conversation| conversation.in_inbox)
+            .expect("a demo conversation in the inbox")
+            .clone();
+        let known = app.settings.known_senders.len();
+        app.finish_setup(Chosen {
+            people: vec![
+                ("ana@example.org".into(), Some("Ana".into())),
+                ("ben@example.org".into(), None),
+            ],
+            domains: vec!["shop.example".into()],
+            junk: vec![Junked {
+                conversation: junk.key.clone(),
+                block: Some("promo@spam.example".into()),
+            }],
+        });
+        assert_eq!(app.settings.known_senders.len(), known + 3);
+        let trust = app.trust();
+        assert_eq!(trust.name("ana@example.org"), Some("Ana".to_string()));
+        assert!(trust.knows("ben@example.org"));
+        assert!(trust.knows("news@mail.shop.example"));
+        let mail = app.source.mail();
+        assert_eq!(mail.blocked(&junk.account), ["promo@spam.example"]);
+        let left = mail
+            .conversations()
+            .iter()
+            .filter(|conversation| conversation.in_inbox)
+            .count();
+        let before = conversations.iter().filter(|c| c.in_inbox).count();
+        assert_eq!(left, before - 1);
+    }
+
+    #[test]
+    fn suggestions_come_from_the_mail_the_window_holds() {
+        let accounts = me();
+        let raw = vec![holding(
+            vec![sent_to("ana@example.org", Some("Ana"))],
+            Alert::Default,
+        )];
+        let mut trust = Trust::new(&Settings::default(), &[]);
+        let judged = crate::trust::judge(
+            &raw,
+            &mut trust,
+            &accounts,
+            &zirbe_store::Filter::default(),
+            &std::collections::HashSet::new(),
+        );
+        assert_ne!(
+            Suggestions::new(&raw, &judged, &trust, &accounts),
+            Suggestions::default()
+        );
     }
 }

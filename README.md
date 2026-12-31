@@ -122,6 +122,11 @@ It signs in to any IMAP and SMTP account with a password or an app-specific
 password, and knows the servers of the large providers from the address alone.
 More than one account can be signed in, and their conversations share one list.
 
+After the first sign-in, a short setup shows how Zirbe presents senders and
+links, then offers to review the mail on your computer and suggest people you
+know, organizations that write often, and likely spam. Nothing is sent anywhere,
+and nothing changes until you finish. Settings runs it again.
+
 ## Install
 
 On Debian and Ubuntu, from the Excelano apt repository:

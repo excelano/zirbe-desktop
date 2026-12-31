@@ -33,6 +33,7 @@ mod qr;
 mod screenshot;
 mod sender_panel;
 mod settings;
+mod setup;
 mod signin;
 mod system;
 mod transcribe;

@@ -525,8 +525,39 @@ runs. When the stream cannot be written, the file still opens or saves.
 
 Trust is granted only by the user's deliberate acts: adding a known sender,
 accepting a name, approving a site, adding a favorite or adding someone to the
-address book. Replying to a sender, syncing, reading a message or opening a link
-adds nothing to these lists.
+address book, one at a time or by finishing the guided setup. Replying to a
+sender, syncing, reading a message or opening a link adds nothing to these lists.
+
+## Guided setup
+
+The guided setup opens in place of the mail list once: after the first account
+signs in, or at the first launch of a version that has it. Settings opens it
+again. It explains how senders, unknown conversations and links are shown, then
+asks before it reviews mail. The review reads only the mail held on the device
+and sends nothing. Skipping changes nothing, and what the user checks takes
+effect only at Finish.
+
+The review makes three lists, and a list with nothing in it is passed over:
+
+- People are the To and Cc addresses of messages from the user, those written to
+  most first, each checked. An address is left out when it is the user's own,
+  known already, a mailing list's posting address, or has a warning on any mail
+  held from it, and so are the recipients of a message whose subject is only
+  "unsubscribe". Finishing adds each address to Known senders with the newest
+  name the user's own mail wrote for it, unless that name would draw a brand,
+  invisible characters or address in the name warning. A name from received
+  mail is never used.
+- Organizations are the registrable domains, not the user's own, that sent five
+  or more messages now in the inbox from addresses not known. A free mail
+  service, a public suffix and a host where anyone can publish are left out. One
+  is checked only when at least three of those messages were opened and no mail
+  held from the domain has a warning, and the row says which of the two is
+  missing. Finishing adds the domain to Known senders.
+- Likely spam is each inbox conversation the user has not written in that has a
+  sender warning or is likely junk, with each reason, and none is checked.
+  Finishing does to it what Junk does and blocks the sender of its first
+  message, unless that address is the user's own or known, since a forged
+  message names an address that is not its sender's.
 
 ## Blocked senders
 

@@ -102,6 +102,7 @@ pub struct Settings {
     pub image_senders: Vec<String>,
     pub image_sites: Vec<String>,
     pub undo_seconds: u8,
+    pub setup_done: bool,
     #[serde(skip)]
     pub ephemeral: bool,
 }
@@ -148,6 +149,7 @@ impl Default for Settings {
             image_senders: Vec::new(),
             image_sites: Vec::new(),
             undo_seconds: 0,
+            setup_done: false,
             ephemeral: false,
         }
     }
