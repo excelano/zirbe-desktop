@@ -123,7 +123,8 @@ file is, with Save As or Open), `qr.rs` the web addresses read offline from the
 QR codes in a picture, and `page.rs` the Web View: Blitz (`blitz-html`, pinned
 to an exact beta) lays out and paints a message's HTML on its own thread into
 tiles the reading pane draws, after adding a link after each image holding a QR
-code and marking each link that does not open at once, and its `NetProvider` is
+code and marking each link that does not open at once, finds the words Find
+looks for in the text it laid out, and its `NetProvider` is
 the only way the page reaches anything outside the message.
 
 ## Platforms

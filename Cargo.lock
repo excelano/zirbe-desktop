@@ -7283,6 +7283,7 @@ dependencies = [
  "fontique 0.13.0",
  "image",
  "open",
+ "parley",
  "percent-encoding",
  "png",
  "qrcode",

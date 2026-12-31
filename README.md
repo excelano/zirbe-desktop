@@ -41,7 +41,8 @@ or the taskbar button. The search field above the list
 people and messages, ignoring case and accents, and can then ask the server for
 older matches in the folder being shown, which Zirbe keeps once found; Find in
 Conversation (Ctrl+Shift+F) steps through the messages of one conversation that
-match. Right-clicking a message replies to that message alone, forwards it with
+match, and in an email drawn as a page it marks the words found and scrolls to
+the first. Right-clicking a message replies to that message alone, forwards it with
 its attachments, or copies its text, and hovering over it shows the day and
 time it was sent.
 Above the reply box are the people a reply reaches, any of whom can be left out

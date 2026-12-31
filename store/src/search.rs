@@ -1,6 +1,8 @@
 // Author: David M. Anderson
 // Built with AI assistance (Claude, Anthropic)
 
+use std::ops::Range;
+
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
@@ -34,6 +36,24 @@ impl Query {
         self.terms.is_empty()
     }
 
+    /// Where the words of a text that begin with one of the terms are, in bytes.
+    pub fn places(&self, text: &str) -> Vec<Range<usize>> {
+        let in_word = |c: char| c.is_alphanumeric() || is_combining_mark(c);
+        let mut places = Vec::new();
+        let mut rest = 0;
+        while let Some(start) = text[rest..].find(in_word).map(|at| rest + at) {
+            let end = text[start..]
+                .find(|c| !in_word(c))
+                .map_or(text.len(), |length| start + length);
+            let word = fold(&text[start..end]);
+            if self.terms.iter().any(|term| word.starts_with(term)) {
+                places.push(start..end);
+            }
+            rest = end;
+        }
+        places
+    }
+
     pub fn matches_text(&self, text: &str) -> bool {
         let folded = fold(text);
         let found: Vec<&str> = words(&folded).collect();
@@ -44,6 +64,10 @@ impl Query {
 
     pub fn matches_message(&self, message: &Message) -> bool {
         self.matches_text(&searchable(message))
+    }
+
+    pub fn matches_page(&self, message: &Message, page: &str) -> bool {
+        self.matches_text(&format!("{} {page}", searchable(message)))
     }
 
     pub fn matches(&self, conversation: &Conversation) -> bool {
@@ -131,6 +155,18 @@ mod tests {
             member.claimed = Some("DocuSign".into());
         }
         assert!(Query::new("docusign").matches(&found[0]));
+    }
+
+    #[test]
+    fn places_the_words_that_begin_with_a_term() {
+        let text = "Snow, snowfall and cafe\u{301}s; unsnowed.";
+        let found: Vec<&str> = Query::new("snow café")
+            .places(text)
+            .into_iter()
+            .map(|place| &text[place])
+            .collect();
+        assert_eq!(found, ["Snow", "snowfall", "cafe\u{301}s"]);
+        assert!(Query::new("").places(text).is_empty());
     }
 
     #[test]

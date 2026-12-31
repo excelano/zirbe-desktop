@@ -20,14 +20,15 @@ use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
 use eframe::egui::{
-    self, Color32, ColorImage, CursorIcon, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2,
-    vec2,
+    self, Align, Color32, ColorImage, CursorIcon, Rect, Sense, TextureHandle, TextureOptions, Ui,
+    pos2, vec2,
 };
+use parley::{Affinity, Cursor, Selection};
 use style::computed_values::overflow_x::T as Overflow;
 use style::values::computed::Size;
 use zirbe_store::{
-    Message, Recipient, Sites, Targets, Tracker, by_url, declared, destination, judge, names_site,
-    shown_host,
+    Message, Query, Recipient, Sites, Targets, Tracker, by_url, declared, destination, judge,
+    names_site, shown_host,
 };
 
 use crate::settings::{Settings, site_listed};
@@ -36,6 +37,7 @@ use crate::trust::{self, Trust};
 pub const PROBE: f32 = 320.0;
 pub const FLUID: f32 = 720.0;
 const TILE: u32 = 2048;
+const FOUND: Color32 = Color32::from_rgba_unmultiplied_const(255, 196, 0, 110);
 const BASE_URL: &str = "zirbe-message://local/";
 const TALLEST: u32 = 40_000;
 const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
@@ -148,6 +150,7 @@ enum Command {
         y: f32,
         click: bool,
     },
+    Find(String),
     Loaded,
     Stop,
 }
@@ -158,10 +161,20 @@ struct Rendered {
     height: u32,
     natural: Option<f32>,
     tiles: Vec<ColorImage>,
+    text: String,
+    found: Found,
+}
+
+/// Where a query's words are drawn, in the page's own coordinates.
+#[derive(Default)]
+struct Found {
+    query: String,
+    places: Vec<Rect>,
 }
 
 enum Reply {
     Rendered(Rendered),
+    Found(Found),
     Link { link: Option<Link>, click: bool },
 }
 
@@ -293,6 +306,11 @@ pub struct Page {
     pointer: Option<egui::Pos2>,
     area: Option<egui::Response>,
     ended: bool,
+    text: String,
+    finding: String,
+    found: Found,
+    current: bool,
+    revealing: bool,
 }
 
 impl Page {
@@ -328,6 +346,11 @@ impl Page {
             pointer: None,
             area: None,
             ended: false,
+            text: String::new(),
+            finding: String::new(),
+            found: Found::default(),
+            current: false,
+            revealing: false,
         }
     }
 
@@ -346,6 +369,27 @@ impl Page {
     /// Whether the page has been drawn, so the reader can see the message.
     pub fn ready(&self) -> bool {
         self.matched && !self.tiles.is_empty()
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Marks the words of a query on the page, or none for an empty one.
+    pub fn find(&mut self, query: &str) {
+        if self.finding != query {
+            self.finding = query.to_string();
+            let _ = self.commands.send(Command::Find(query.to_string()));
+        }
+    }
+
+    /// Follows Find's current message: the page scrolls to its first marked
+    /// word when its message becomes the current one, or when asked again, once
+    /// the page is drawn and searched.
+    pub fn follow(&mut self, current: bool, again: bool) {
+        self.revealing |= current && (again || !self.current);
+        self.revealing &= current;
+        self.current = current;
     }
 
     pub fn take_click(&mut self) -> Option<Link> {
@@ -368,6 +412,7 @@ impl Page {
         loop {
             match self.replies.try_recv() {
                 Ok(Reply::Rendered(rendered)) => newest = Some(rendered),
+                Ok(Reply::Found(found)) => self.found = found,
                 Ok(Reply::Link { link, click }) => {
                     if click {
                         self.clicked = link;
@@ -386,6 +431,11 @@ impl Page {
         if let Some(rendered) = newest {
             self.height = rendered.height;
             self.natural = rendered.natural;
+            self.found = rendered.found;
+            if self.text != rendered.text {
+                self.text = rendered.text;
+                ctx.request_repaint();
+            }
             let mut top = 0.0;
             self.tiles = rendered
                 .tiles
@@ -445,6 +495,25 @@ impl Page {
             );
             if ui.is_rect_visible(spot) && spot.intersects(rect) {
                 painter.image(texture.id(), spot, uv, Color32::WHITE);
+            }
+        }
+
+        if self.found.query == self.finding {
+            let per_unit = per_pixel * shown_scale;
+            let on_screen = |place: &Rect| {
+                Rect::from_min_max(
+                    rect.min + place.min.to_vec2() * per_unit,
+                    rect.min + place.max.to_vec2() * per_unit,
+                )
+            };
+            for place in &self.found.places {
+                painter.rect_filled(on_screen(place), 2.0, FOUND);
+            }
+            if std::mem::take(&mut self.revealing) {
+                match self.found.places.first() {
+                    Some(place) => ui.scroll_to_rect(on_screen(place), Some(Align::Center)),
+                    None => ui.scroll_to_rect(rect, Some(Align::TOP)),
+                }
             }
         }
 
@@ -515,6 +584,7 @@ struct Renderer {
     size: Option<(u32, f32, bool)>,
     natural: Option<f32>,
     grown: bool,
+    finding: String,
 }
 
 impl Renderer {
@@ -540,6 +610,7 @@ impl Renderer {
             size: None,
             natural: None,
             grown: false,
+            finding: String::new(),
         }
     }
 
@@ -558,6 +629,12 @@ impl Renderer {
                         scale,
                         measure,
                     } => render = Some((width, scale, measure)),
+                    Command::Find(query) => {
+                        self.finding = query;
+                        if !self.answers.send(Reply::Found(self.found())) {
+                            return;
+                        }
+                    }
                     Command::Loaded => loaded = loaded.or(Some(Instant::now())),
                     Command::Stop => return,
                     Command::Point { x, y, click } => {
@@ -700,12 +777,26 @@ impl Renderer {
             natural
         };
         self.natural = natural;
+        let text = drawn_text(document);
         Rendered {
             width,
             scale,
             height,
             natural,
             tiles,
+            text,
+            found: self.found(),
+        }
+    }
+
+    fn found(&self) -> Found {
+        let query = Query::new(&self.finding);
+        Found {
+            query: self.finding.clone(),
+            places: match &self.document {
+                Some(document) if !query.is_empty() => places(document, &query),
+                _ => Vec::new(),
+            },
         }
     }
 
@@ -744,6 +835,67 @@ impl Renderer {
                 }),
             })
     }
+}
+
+fn drawn_text(document: &BaseDocument) -> String {
+    let mut texts: Vec<(NodeId, &str)> = document
+        .tree()
+        .iter()
+        .filter_map(|(id, node)| {
+            let layout = node.element_data()?.inline_layout_data.as_ref()?;
+            Some((id, layout.text.as_str()))
+        })
+        .collect();
+    texts.sort_by_key(|(id, _)| *id);
+    let texts: Vec<&str> = texts.into_iter().map(|(_, text)| text).collect();
+    texts.join("\n")
+}
+
+fn places(document: &BaseDocument, query: &Query) -> Vec<Rect> {
+    let mut places = Vec::new();
+    for (id, node) in document.tree().iter() {
+        let Some(inline) = node
+            .element_data()
+            .and_then(|element| element.inline_layout_data.as_ref())
+        else {
+            continue;
+        };
+        let words = query.places(&inline.text);
+        if words.is_empty() {
+            continue;
+        }
+        let Some(spot) = document.get_client_bounding_rect(id) else {
+            continue;
+        };
+        let inset = node.unrounded_layout().padding + node.unrounded_layout().border;
+        let origin = pos2(
+            spot.x as f32 + inset.left,
+            spot.y as f32 + inset.top + inline.block_offset,
+        );
+        for word in words {
+            let cursor = |at, affinity| Cursor::from_byte_index(&inline.layout, at, affinity);
+            let selection = Selection::new(
+                cursor(word.start, Affinity::Downstream),
+                cursor(word.end, Affinity::Upstream),
+            );
+            selection.geometry_with(&inline.layout, |area, _| {
+                let place = Rect::from_min_max(
+                    origin + vec2(area.x0 as f32, area.y0 as f32),
+                    origin + vec2(area.x1 as f32, area.y1 as f32),
+                );
+                if place.is_positive() {
+                    places.push(place);
+                }
+            });
+        }
+    }
+    places.sort_by(|a, b| {
+        a.min
+            .y
+            .total_cmp(&b.min.y)
+            .then(a.min.x.total_cmp(&b.min.x))
+    });
+    places
 }
 
 /// How far down the page's content reaches. The root box alone falls short
@@ -2161,6 +2313,29 @@ mod tests {
             .flat_map(|tile| tile.pixels)
             .collect();
         (renderer, pixels)
+    }
+
+    #[test]
+    fn a_page_finds_its_drawn_words_where_they_are() {
+        let (mut renderer, _) = drawn(
+            "<style>.h{display:none}</style><p class=h>Snow hidden</p>\
+             <div style=\"height:3000px\"></div>\
+             <p style=\"margin:0;padding-left:50px\"><b>Deep</b> snow</p>\
+             <p>Snowfall</p>",
+        );
+        let document = renderer.document.as_ref().expect("a document");
+        let text = super::drawn_text(document);
+        assert!(text.contains("Deep snow"), "{text}");
+        assert!(!text.contains("hidden"), "{text}");
+        assert!(!text.contains("display"), "{text}");
+        renderer.finding = "snow".into();
+        let places = renderer.found().places;
+        assert_eq!(places.len(), 2, "{places:?}");
+        assert!((3000.0..3010.0).contains(&places[0].min.y), "{places:?}");
+        assert!((80.0..120.0).contains(&places[0].min.x), "{places:?}");
+        assert!(places[1].min.y > places[0].max.y);
+        renderer.finding.clear();
+        assert!(renderer.found().places.is_empty());
     }
 
     #[test]

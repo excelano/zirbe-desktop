@@ -1377,6 +1377,12 @@ fn web_bubble_in(
     let full = ui.available_width();
     let room = (full - 2.0 * EDGE - AVATAR - 8.0 - 2.0 * PADDING.x).max(120.0);
     let mut bubble = web.borrow_mut();
+    let mark = match mark {
+        Mark::Current { scroll } => Mark::Current {
+            scroll: scroll && !matches!(bubble.shown, Shown::Ready { .. }),
+        },
+        mark => mark,
+    };
     let width = bubble.width(room);
     let origin = ui.cursor().min;
     let left = if mine {

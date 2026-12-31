@@ -164,6 +164,39 @@ struct Find {
     current: usize,
     scroll: bool,
     focus: bool,
+    read: Option<(String, String)>,
+}
+
+impl Find {
+    fn current_of(&self, found: &[usize]) -> Option<usize> {
+        found
+            .get(self.current.min(found.len().saturating_sub(1)))
+            .copied()
+    }
+}
+
+fn messages_found(
+    conversation: &Conversation,
+    query: &str,
+    pages: &[(String, String)],
+) -> Vec<usize> {
+    let query = Query::new(query);
+    if query.is_empty() {
+        return Vec::new();
+    }
+    conversation
+        .messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| {
+            let key = bubbles::key_of(message);
+            match pages.iter().find(|(page, _)| *page == key) {
+                Some((_, text)) => query.matches_page(message, text),
+                None => query.matches_message(message),
+            }
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 struct Emptying {
@@ -542,6 +575,7 @@ pub struct App {
     query: String,
     matches: Option<(String, Weak<Vec<Conversation>>, BTreeSet<String>)>,
     server_search: Option<ServerSearch>,
+    reading_beside: bool,
     find: Option<Find>,
     replying: HashMap<String, Replying>,
     retry: HashMap<String, Draft>,
@@ -625,6 +659,7 @@ impl App {
             query: String::new(),
             matches: None,
             server_search: None,
+            reading_beside: false,
             find: None,
             replying: HashMap::new(),
             retry: HashMap::new(),
@@ -1694,7 +1729,10 @@ impl App {
         if let (Pane::Conversation, Some(key)) = (&self.pane, &self.selected)
             && self.picked.len() < 2
         {
-            self.reading = None;
+            let read = self.reading_text();
+            if !self.reading_beside {
+                self.reading = None;
+            }
             if let Some(web) = &self.web {
                 let mut web = web.borrow_mut();
                 web.maximized = false;
@@ -1706,27 +1744,70 @@ impl App {
                 current: 0,
                 scroll: false,
                 focus: true,
+                read,
             });
+        }
+    }
+
+    fn reading_text(&self) -> Option<(String, String)> {
+        self.reading
+            .as_ref()
+            .filter(|reading| reading.attachment.is_none())
+            .map(|reading| {
+                (
+                    bubbles::key_of(&reading.message),
+                    reading.shown.text().to_string(),
+                )
+            })
+    }
+
+    /// The text of the messages drawn as pages, by the message's key.
+    fn page_texts(&self) -> Vec<(String, String)> {
+        let web = self.web.as_ref().map(|web| {
+            let web = web.borrow();
+            (bubbles::key_of(&web.message), web.page_text().to_string())
+        });
+        let read = self.find.as_ref().and_then(|find| find.read.clone());
+        web.into_iter()
+            .chain(self.reading_text().or(read))
+            .filter(|(_, text)| !text.is_empty())
+            .collect()
+    }
+
+    fn find_in_pages(&mut self, conversation: &Conversation, found: &[usize]) {
+        let (query, current, again) = match &self.find {
+            Some(find) => (find.query.as_str(), find.current_of(found), find.scroll),
+            None => ("", None, false),
+        };
+        let find = |shown: &mut Shown, message: &Message| {
+            let key = bubbles::key_of(message);
+            let index = found
+                .iter()
+                .copied()
+                .find(|index| bubbles::key_of(&conversation.messages[*index]) == key);
+            let query = if index.is_some() { query } else { "" };
+            shown.find(query, index.is_some() && index == current, again);
+        };
+        if let Some(web) = &self.web {
+            let web = &mut *web.borrow_mut();
+            find(&mut web.shown, &web.message);
+        }
+        if let Some(reading) = self
+            .reading
+            .as_mut()
+            .filter(|reading| reading.attachment.is_none())
+        {
+            find(&mut reading.shown, &reading.message);
         }
     }
 
     fn find_bar(&mut self, ui: &mut Ui, conversation: &Conversation) -> Vec<usize> {
         let palette = self.palette;
+        let pages = self.page_texts();
         let Some(find) = &mut self.find else {
             return Vec::new();
         };
-        let query = Query::new(&find.query);
-        let found: Vec<usize> = if query.is_empty() {
-            Vec::new()
-        } else {
-            conversation
-                .messages
-                .iter()
-                .enumerate()
-                .filter(|(_, message)| query.matches_message(message))
-                .map(|(index, _)| index)
-                .collect()
-        };
+        let mut found = messages_found(conversation, &find.query, &pages);
         find.scroll = false;
         let mut close = false;
         egui::Panel::top("find")
@@ -1747,6 +1828,7 @@ impl App {
                         find.focus = false;
                     }
                     if field.changed() {
+                        found = messages_found(conversation, &find.query, &pages);
                         find.current = found.len().saturating_sub(1);
                         find.scroll = true;
                     }
@@ -2940,11 +3022,7 @@ impl App {
             self.find = None;
         }
         let found = self.find_bar(ui, &conversation);
-        let current = self.find.as_ref().and_then(|find| {
-            found
-                .get(find.current.min(found.len().saturating_sub(1)))
-                .copied()
-        });
+        let current = self.find.as_ref().and_then(|find| find.current_of(&found));
         let scroll = self.find.as_ref().is_some_and(|find| find.scroll);
         if self
             .reading
@@ -2967,7 +3045,9 @@ impl App {
         if let Some(web) = &self.web {
             web.borrow_mut().poll(ui.ctx());
         }
+        self.find_in_pages(&conversation, &found);
         let beside = self.reading.is_some() && ui.available_width() >= WEB_VIEW_BESIDE;
+        self.reading_beside = beside;
         if beside {
             let widest = ui.available_width() - CONVERSATION_BESIDE;
             egui::Panel::right("web view")
@@ -5661,6 +5741,45 @@ mod tests {
         let web = app.web.as_ref().expect("a web bubble").borrow();
         assert!(!web.maximized);
         assert!(web.scrolled);
+    }
+
+    fn finding(app: &mut App, ctx: &egui::Context, text: &str) -> Vec<usize> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            pane_frame(app, ctx);
+            let drawn = !app.page_texts().is_empty();
+            if drawn || std::time::Instant::now() > deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        app.find.as_mut().expect("the find bar").query = text.into();
+        let conversation = app
+            .source
+            .mail()
+            .conversations()
+            .iter()
+            .find(|found| Some(&found.key) == app.selected.as_ref())
+            .cloned()
+            .expect("the open conversation");
+        super::messages_found(&conversation, text, &app.page_texts())
+    }
+
+    #[test]
+    fn find_reads_a_designed_email_as_it_is_drawn() {
+        for opens in [HtmlOpens::Bubble, HtmlOpens::WebView] {
+            let (mut app, conversation) = web_bubble_app(opens);
+            let newest = conversation.messages.len() - 1;
+            assert!(
+                !zirbe_store::Query::new("snow").matches_message(&conversation.messages[newest]),
+                "the demo's text part must not hold the word"
+            );
+            let ctx = egui::Context::default();
+            pane_frame(&mut app, &ctx);
+            app.open_find();
+            assert_eq!(finding(&mut app, &ctx, "snow line"), [newest], "{opens:?}");
+            assert!(finding(&mut app, &ctx, "snow avalanche").is_empty());
+        }
     }
 
     #[test]

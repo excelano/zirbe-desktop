@@ -54,6 +54,20 @@ impl Shown {
         }
     }
 
+    pub fn text(&self) -> &str {
+        match self {
+            Shown::Ready { page, .. } => page.text(),
+            _ => "",
+        }
+    }
+
+    pub fn find(&mut self, query: &str, current: bool, again: bool) {
+        if let Shown::Ready { page, .. } = self {
+            page.find(query);
+            page.follow(current, again);
+        }
+    }
+
     pub fn refresh(
         &mut self,
         (held_images, images): (&mut ImagePolicy, ImagePolicy),
@@ -154,6 +168,11 @@ impl WebBubble {
             events: Vec::new(),
             scrolled: false,
         }
+    }
+
+    /// The text its page draws, while the bubble shows the page.
+    pub fn page_text(&self) -> &str {
+        if self.as_text { "" } else { self.shown.text() }
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) {
