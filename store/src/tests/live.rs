@@ -239,6 +239,8 @@ impl Drop for Live {
                 });
             }
         }
+        self.harness.store.sign_out(&self.harness.account);
+        self.harness.settle();
     }
 }
 
@@ -253,6 +255,52 @@ fn live_opening_junk_fetches_and_shows_its_mail() {
     live.harness.settle();
     assert!(live.harness.store.loaded(&scope));
     assert_eq!(live.tagged(&scope).len(), 3);
+}
+
+#[test]
+#[ignore = "needs the live test account"]
+fn live_older_mail_is_listed_fetched_and_searched() {
+    let live = Live::new();
+    live.seed(INBOX, &["one", "two", "three"]);
+    let uids: Vec<u32> = live.found(INBOX).iter().map(|found| found.uid).collect();
+    assert_eq!(uids.len(), 3);
+    let (listing, flags, newest, fetched) = live.on_server(async |connection, host| {
+        let (_, listing) = connection.listing(host, INBOX).await.expect("a listing");
+        let flags = connection.flags(host, INBOX, 5000).await.expect("flags");
+        let newest = connection.flags(host, INBOX, 2).await.expect("flags");
+        let mut fetched = Mailbox {
+            name: INBOX.into(),
+            ..Mailbox::default()
+        };
+        connection
+            .fetch_older(host, &mut fetched, &uids)
+            .await
+            .expect("the messages");
+        (listing, flags, newest, fetched)
+    });
+    assert_eq!(listing.exists as usize, flags.len());
+    assert!(uids.iter().all(|uid| flags.contains(&(*uid, false, false))));
+    assert_eq!(newest, flags[flags.len() - 2..]);
+    assert_eq!(fetched.messages.len(), 3);
+    live.harness.store.refresh();
+    live.harness.settle();
+    live.harness.learned();
+    let path = crate::archive::path_of(
+        &live
+            .harness
+            .dir
+            .join("cache")
+            .join(crate::cache::file_name(&live.harness.key())),
+    );
+    let archive = crate::archive::Archive::open(&path).expect("the archive");
+    let empty = Mailbox {
+        name: INBOX.into(),
+        ..Mailbox::default()
+    };
+    let query = crate::Query::new(&format!("{} thr", live.tag));
+    let found = archive.matching(&empty, &query, 10).expect("a search");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].subject.ends_with("three"));
 }
 
 #[test]

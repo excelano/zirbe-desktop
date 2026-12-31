@@ -54,7 +54,11 @@ Junk, Not Junk and each account's first folders, and whose score marks a
 conversation likely junk), `thread.rs` (the conversation rules, as connected
 components over the threading headers, and a list's title, its sender's domain
 when the list names itself after a brand its sender is not), `compose.rs` (reply
-recipients and the outgoing message), `secrets.rs` (keyring-core), `cache.rs`,
+recipients and the outgoing message), `secrets.rs` (keyring-core), `cache.rs` (one JSON file per account: its
+settings on conversations, the work it owes, and the newest 300 messages of each
+synced folder), `archive.rs` (one SQLite file per account, `*.mail.db`: a row
+per message kept of a synced folder, the ids that thread it, and an FTS5 index of
+its words, folded and split as `search.rs` does),
 and `server.rs`, the `Server` and `Session` traits every IMAP, SMTP and keyring
 call of the worker goes through, with `Live` as the real implementation. Its
 tests in `store/src/tests/` drive a
@@ -65,6 +69,17 @@ account, seeding and removing its own tagged messages. Its worker thread runs
 tokio, syncs on a timer, and publishes snapshots the window reads without
 waiting. Every sync lists each account's folders and fetches INBOX and Sent;
 another folder is fetched only while it is the one open, and stays cached after.
+Only the synced window and what was recalled from the archive are in memory. The
+archive repeats what the server holds and nothing else, so a damaged one, or one
+of an older `FORMAT`, is deleted and fills again; anything the server does not
+hold belongs in the JSON file. After a sync the archive mirrors the synced
+folders, and the rest of each thread in memory is recalled from it. A task per
+account, on a connection of its own, lists the newest 5,000 messages of each
+synced folder except Junk, Trash and Drafts every half hour, follows flags and
+deletions, and downloads what the archive lacks. A message removed here is
+remembered for a day, so a listing taken before the server caught up does not
+bring it back. Search and Show Older Mail recall messages into the folder's
+`recalled` set, which the JSON file leaves out.
 Besides the two-minute timer, a task per account holds INBOX in IMAP IDLE in
 25-second rounds and asks for that account's sync when the server reports a
 change or the message count moves; new unread mail from others found by a sync

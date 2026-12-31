@@ -17,6 +17,7 @@ use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
+use crate::archive::Flags;
 use crate::cache::{Listing, Mailbox};
 use crate::folders::{self, Listed};
 use crate::mime::{self, Body, Fetched};
@@ -25,6 +26,7 @@ use crate::server::Session;
 
 const WINDOW: u32 = 300;
 const WHOLE_UP_TO: u32 = 2 * 1024 * 1024;
+const OLDER_WHOLE_UP_TO: u32 = 256 * 1024;
 const BATCH: usize = 25;
 const HEADER_BATCH: u32 = 500;
 const SEARCH_LIMIT: usize = 50;
@@ -226,6 +228,7 @@ impl Connection {
         host: &str,
         mailbox: &mut Mailbox,
         uids: &[u32],
+        whole_up_to: u32,
     ) -> Result<Vec<u32>, String> {
         let sizes: Vec<(u32, u32)> = self
             .session
@@ -240,7 +243,7 @@ impl Connection {
             .collect();
         let (whole, large): (Vec<_>, Vec<_>) = sizes
             .into_iter()
-            .partition(|(_, size)| *size <= WHOLE_UP_TO);
+            .partition(|(_, size)| *size <= whole_up_to);
         let whole: Vec<u32> = whole.into_iter().map(|(uid, _)| uid).collect();
         let large: Vec<u32> = large.into_iter().map(|(uid, _)| uid).collect();
         for batch in whole.chunks(BATCH) {
@@ -437,6 +440,7 @@ impl Session for Connection {
         let earlier = mailbox.validate(selected.uid_validity.unwrap_or(0));
         if selected.exists == 0 {
             mailbox.messages.clear();
+            mailbox.recalled.clear();
             mailbox.listed = None;
             return Ok(Vec::new());
         }
@@ -488,11 +492,13 @@ impl Session for Connection {
         if let Some(uids) = &held {
             let mut uids = uids.clone();
             uids.extend(&mailbox.found);
+            uids.extend(&mailbox.recalled);
             mailbox.messages.retain(|uid, _| uids.contains(uid));
         }
         let mut whole = Vec::new();
         let mut large = Vec::new();
         for &(uid, (is_seen, is_flagged), size) in &present {
+            mailbox.recalled.remove(&uid);
             match mailbox.messages.get_mut(&uid) {
                 Some(message) => {
                     message.seen = is_seen;
@@ -543,8 +549,69 @@ impl Session for Connection {
         uids.sort_unstable_by(|a, b| b.cmp(a));
         uids.truncate(newest);
         if !uids.is_empty() {
-            self.fetch_listed(host, mailbox, &uids).await?;
+            self.fetch_listed(host, mailbox, &uids, WHOLE_UP_TO).await?;
         }
+        Ok(())
+    }
+
+    async fn listing(&mut self, host: &str, mailbox: &str) -> Result<(u32, Listing), String> {
+        let selected = self.session.examine(mailbox).await.map_err(failed(host))?;
+        Ok((
+            selected.uid_validity.unwrap_or(0),
+            Listing {
+                exists: selected.exists,
+                uid_next: selected.uid_next.unwrap_or(0),
+                modseq: selected.highest_modseq,
+                at: Utc::now().timestamp(),
+            },
+        ))
+    }
+
+    async fn flags(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+        newest: u32,
+    ) -> Result<Vec<Flags>, String> {
+        let selected = self.session.examine(mailbox).await.map_err(failed(host))?;
+        if selected.exists == 0 {
+            return Ok(Vec::new());
+        }
+        let mut first = selected.exists.saturating_sub(newest - 1).max(1);
+        let mut flags = Vec::new();
+        while first <= selected.exists {
+            let last = first.saturating_add(HEADER_BATCH - 1).min(selected.exists);
+            let fetched: Vec<Fetch> = self
+                .session
+                .fetch(format!("{first}:{last}"), "(UID FLAGS)")
+                .await
+                .map_err(failed(host))?
+                .try_collect()
+                .await
+                .map_err(failed(host))?;
+            for fetch in &fetched {
+                let uid = fetch
+                    .uid
+                    .ok_or_else(|| format!("{host} listed a message without its number"))?;
+                flags.push((uid, seen(fetch), flagged(fetch)));
+            }
+            first = last + 1;
+        }
+        Ok(flags)
+    }
+
+    async fn fetch_older(
+        &mut self,
+        host: &str,
+        mailbox: &mut Mailbox,
+        uids: &[u32],
+    ) -> Result<(), String> {
+        self.session
+            .examine(&mailbox.name)
+            .await
+            .map_err(failed(host))?;
+        self.fetch_listed(host, mailbox, uids, OLDER_WHOLE_UP_TO)
+            .await?;
         Ok(())
     }
 
@@ -594,10 +661,7 @@ impl Session for Connection {
             .map_err(failed(host))?;
         let validity = selected.uid_validity.unwrap_or(0);
         if validity != mailbox.uid_validity {
-            mailbox.messages.clear();
-            mailbox.found.clear();
-            mailbox.listed = None;
-            mailbox.uid_validity = validity;
+            mailbox.renumbered(validity);
         }
         let criteria: String = terms
             .iter()
@@ -616,7 +680,9 @@ impl Session for Connection {
         if matches.is_empty() {
             return Ok(0);
         }
-        let found = self.fetch_listed(host, mailbox, &matches).await?;
+        let found = self
+            .fetch_listed(host, mailbox, &matches, WHOLE_UP_TO)
+            .await?;
         mailbox.found.extend(&found);
         Ok(found.len())
     }
@@ -780,10 +846,7 @@ fn uid_set(uids: &[u32]) -> String {
 
 fn unchanged(before: Option<Listing>, now: Listing) -> bool {
     before.is_some_and(|before| {
-        before.exists == now.exists
-            && before.uid_next == now.uid_next
-            && before.modseq == now.modseq
-            && (now.modseq.is_some() || now.at - before.at < FLAGS_EVERY)
+        before.same_mail(&now) && (now.modseq.is_some() || now.at - before.at < FLAGS_EVERY)
     })
 }
 

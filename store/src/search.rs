@@ -36,6 +36,15 @@ impl Query {
         self.terms.is_empty()
     }
 
+    /// The query as the index of older mail reads it, over text `indexed` made.
+    pub(crate) fn expression(&self) -> String {
+        self.terms
+            .iter()
+            .map(|term| format!("\"{term}\"*"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// Where the words of a text that begin with one of the terms are, in bytes.
     pub fn places(&self, text: &str) -> Vec<Range<usize>> {
         let in_word = |c: char| c.is_alphanumeric() || is_combining_mark(c);
@@ -81,6 +90,14 @@ impl Query {
         }
         self.matches_text(&text)
     }
+}
+
+pub(crate) fn indexed(message: &Message) -> String {
+    let mut text = searchable(message);
+    for person in message.to.iter().chain(&message.cc) {
+        push_person(&mut text, person);
+    }
+    words(&fold(&text)).collect::<Vec<_>>().join(" ")
 }
 
 fn searchable(message: &Message) -> String {

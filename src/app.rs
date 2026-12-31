@@ -14,8 +14,8 @@ use eframe::egui::{
 };
 use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Draft, Filter as JunkFilter, FolderInfo, Group,
-    INBOX, Invite, Kind, Link, MailSource, Message, Outgoing, Person, Query, Reply, Role, Scope,
-    Status, Store, Verdict, Warning, address_domain, by_bytes, shown_address, shown_name,
+    INBOX, Invite, Kind, Link, MailSource, Message, Outgoing, Person, Query, Recall, Reply, Role,
+    Scope, Status, Store, Verdict, Warning, address_domain, by_bytes, shown_address, shown_name,
     too_broad_sender,
 };
 
@@ -53,14 +53,14 @@ const SEARCH: &str = "conversation search";
 
 pub enum Source {
     Live(Store),
-    Demo(Demo),
+    Demo(Box<Demo>),
 }
 
 impl Source {
     fn mail(&self) -> &dyn MailSource {
         match self {
             Source::Live(store) => store,
-            Source::Demo(demo) => demo,
+            Source::Demo(demo) => demo.as_ref(),
         }
     }
 }
@@ -123,6 +123,7 @@ const CONVERSATION_BESIDE: f32 = 360.0;
 const WEB_VIEW_WIDTH: f32 = 680.0;
 const WEB_VIEW_NARROWEST: f32 = 480.0;
 const PREFETCH: usize = 5;
+const TYPING_PAUSE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 enum Origin<'a> {
@@ -150,6 +151,16 @@ enum Unsubscribing {
 struct Fetching {
     conversation: String,
     work: Work,
+}
+
+/// A search of the mail kept on this computer, asked for once the typing
+/// pauses.
+struct KeptSearch {
+    query: String,
+    scope: Scope,
+    typed: std::time::Instant,
+    reply: Option<Reply<usize>>,
+    done: bool,
 }
 
 struct ServerSearch {
@@ -575,6 +586,8 @@ pub struct App {
     query: String,
     matches: Option<(String, Weak<Vec<Conversation>>, BTreeSet<String>)>,
     server_search: Option<ServerSearch>,
+    kept_search: Option<KeptSearch>,
+    older: Option<Reply<usize>>,
     reading_beside: bool,
     find: Option<Find>,
     replying: HashMap<String, Replying>,
@@ -659,6 +672,8 @@ impl App {
             query: String::new(),
             matches: None,
             server_search: None,
+            kept_search: None,
+            older: None,
             reading_beside: false,
             find: None,
             replying: HashMap::new(),
@@ -1368,7 +1383,9 @@ impl App {
                 if shown.is_empty() {
                     ui.add_space(24.0);
                     ui.vertical_centered(|ui| {
-                        let text = if self.matches.is_some() {
+                        let text = if self.kept_search.as_ref().is_some_and(|search| !search.done) {
+                            "Searching older mail…".into()
+                        } else if self.matches.is_some() {
                             "No matches here".into()
                         } else if !self.source.mail().loaded(&self.scope) {
                             format!("Loading {}…", self.scope_label())
@@ -1391,11 +1408,14 @@ impl App {
                     .map(|account| (account.key(), palette::account(account.colour)))
                     .collect();
                 let several = accounts.len() > 1;
+                let older = !searching && self.source.mail().has_older(&self.scope);
                 ScrollArea::vertical().auto_shrink(false).show_rows(
                     ui,
                     list::height(self.settings.preview),
-                    shown.len(),
+                    shown.len() + usize::from(older),
                     |ui, range| {
+                        let ends = range.end > shown.len();
+                        let range = range.start.min(shown.len())..range.end.min(shown.len());
                         let row = list::height(self.settings.preview) + ui.spacing().item_spacing.y;
                         self.page = list::page(ui.clip_rect().height(), row);
                         if std::mem::take(&mut self.reveal)
@@ -1472,6 +1492,9 @@ impl App {
                                     pending = Some((targets, change));
                                 }
                             });
+                        }
+                        if ends {
+                            self.older_row(ui);
                         }
                     },
                 );
@@ -1704,6 +1727,69 @@ impl App {
             search.result = Some(result);
             search.reply = None;
         }
+    }
+
+    fn search_kept(&mut self, ctx: &egui::Context) {
+        let query = self.query.trim();
+        if Query::new(query).is_empty() {
+            self.kept_search = None;
+            return;
+        }
+        if self
+            .kept_search
+            .as_ref()
+            .is_none_or(|search| search.query != query || search.scope != self.scope)
+        {
+            self.kept_search = Some(KeptSearch {
+                query: query.to_string(),
+                scope: self.scope.clone(),
+                typed: std::time::Instant::now(),
+                reply: None,
+                done: false,
+            });
+        }
+        let Some(search) = &mut self.kept_search else {
+            return;
+        };
+        if let Some(reply) = &search.reply {
+            search.done = search.done || arrived(reply, ctx).is_some();
+        } else {
+            match TYPING_PAUSE.checked_sub(search.typed.elapsed()) {
+                Some(left) if !left.is_zero() => ctx.request_repaint_after(left),
+                _ => {
+                    search.reply = Some(
+                        self.source
+                            .mail()
+                            .recall(&search.scope, Recall::Matching(search.query.clone())),
+                    );
+                }
+            }
+        }
+    }
+
+    fn older_row(&mut self, ui: &mut Ui) {
+        if let Some(reply) = &self.older {
+            if arrived(reply, ui.ctx()).is_none() {
+                ui.vertical_centered(|ui| ui.spinner());
+                return;
+            }
+            self.older = None;
+        }
+        ui.vertical_centered(|ui| {
+            let button = egui::Button::new(
+                RichText::new("Show Older Mail")
+                    .size(12.0)
+                    .color(self.palette.accent),
+            )
+            .frame(false);
+            if ui
+                .add(button)
+                .on_hover_text("Add the next older messages kept on this computer")
+                .clicked()
+            {
+                self.older = Some(self.source.mail().recall(&self.scope, Recall::Older));
+            }
+        });
     }
 
     fn update_matches(&mut self, conversations: &Arc<Vec<Conversation>>) {
@@ -4853,6 +4939,7 @@ impl eframe::App for App {
             return;
         }
         let conversations = self.conversations();
+        self.search_kept(&ctx);
         self.update_matches(&conversations);
         self.news(&ctx);
         if self.setup.is_some() {
@@ -5766,6 +5853,31 @@ mod tests {
     }
 
     #[test]
+    fn a_search_asks_for_older_mail_once_when_the_typing_pauses() {
+        let mut app = demo_app();
+        let ctx = egui::Context::default();
+        let asked = |app: &App| match &app.source {
+            Source::Demo(demo) => demo.recalled.lock().expect("recalled lock").clone(),
+            _ => Vec::new(),
+        };
+        app.query = "sn".into();
+        app.search_kept(&ctx);
+        app.query = "snow ".into();
+        app.search_kept(&ctx);
+        assert!(asked(&app).is_empty());
+        std::thread::sleep(super::TYPING_PAUSE);
+        for _ in 0..3 {
+            app.search_kept(&ctx);
+        }
+        let wanted = zirbe_store::Recall::Matching("snow".into());
+        assert_eq!(asked(&app), [wanted]);
+        assert!(app.kept_search.as_ref().is_some_and(|search| search.done));
+        app.query.clear();
+        app.search_kept(&ctx);
+        assert!(app.kept_search.is_none());
+    }
+
+    #[test]
     fn find_reads_a_designed_email_as_it_is_drawn() {
         for opens in [HtmlOpens::Bubble, HtmlOpens::WebView] {
             let (mut app, conversation) = web_bubble_app(opens);
@@ -6268,7 +6380,7 @@ mod tests {
 
     fn demo_app() -> App {
         App::new(
-            Source::Demo(Demo::new()),
+            Source::Demo(Box::new(Demo::new())),
             palette::LIGHT,
             Clock::TwentyFourHour,
             None,

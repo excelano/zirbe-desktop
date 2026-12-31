@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::Duration;
 
-use crate::cache::Mailbox;
+use crate::archive::Flags;
+use crate::cache::{Listing, Mailbox};
 use crate::imap::Connection;
 use crate::model::{Account, FolderInfo};
 use crate::owed::NotSent;
@@ -66,6 +67,23 @@ pub(crate) trait Session: Sized + Send {
         host: &str,
         mailbox: &mut Mailbox,
         newest: usize,
+    ) -> impl Future<Output = Result<(), String>> + Send;
+    fn listing(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+    ) -> impl Future<Output = Result<(u32, Listing), String>> + Send;
+    fn flags(
+        &mut self,
+        host: &str,
+        mailbox: &str,
+        newest: u32,
+    ) -> impl Future<Output = Result<Vec<Flags>, String>> + Send;
+    fn fetch_older(
+        &mut self,
+        host: &str,
+        mailbox: &mut Mailbox,
+        uids: &[u32],
     ) -> impl Future<Output = Result<(), String>> + Send;
     fn written_to(
         &mut self,

@@ -39,7 +39,12 @@ Settings can turn the notifications off. The unread count shows on the launcher
 or the taskbar button. The search field above the list
 (Ctrl+F) finds conversations by words or the start of words in their subject,
 people and messages, ignoring case and accents, and can then ask the server for
-older matches in the folder being shown, which Zirbe keeps once found; Find in
+older matches in the folder being shown, which Zirbe keeps once found. Zirbe
+keeps the newest 5,000 messages of each inbox, Sent folder and folder you open
+on this computer, downloading the older ones in the background: search covers
+them without the server, a conversation shows its older messages, and Show
+Older Mail at the end of the list adds the next ones. Junk, Trash and Drafts
+keep the newest 300. Find in
 Conversation (Ctrl+Shift+F) steps through the messages of one conversation that
 match, and in an email drawn as a page it marks the words found and scrolls to
 the first. Right-clicking a message replies to that message alone, forwards it with

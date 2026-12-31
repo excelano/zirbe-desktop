@@ -9,7 +9,7 @@ use base64::Engine;
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone, Utc};
 use zirbe_store::{
     Account, Alert, Arrival, Change, Conversation, Copy, Draft, FolderInfo, Kind, MailSource,
-    Message, Person, Reply, Role, Scope, Status, is_audio, is_video,
+    Message, Person, Recall, Reply, Role, Scope, Status, is_audio, is_video,
 };
 use zirbe_store::{Attendee, Class, Filter, Invite, Method, Moment, mark_cards};
 
@@ -23,6 +23,8 @@ pub struct Demo {
     account: Mutex<Account>,
     blocked: Mutex<Vec<String>>,
     filter: Mutex<Arc<Filter>>,
+    #[cfg(test)]
+    pub recalled: Mutex<Vec<Recall>>,
 }
 
 static WRITTEN_TO: std::sync::LazyLock<Arc<HashSet<String>>> =
@@ -728,6 +730,8 @@ impl Demo {
             account: Mutex::new(demo_account()),
             blocked: Mutex::new(Vec::new()),
             filter: Mutex::new(Arc::new(trained_filter())),
+            #[cfg(test)]
+            recalled: Mutex::default(),
         }
     }
 }
@@ -1023,6 +1027,19 @@ impl MailSource for Demo {
     }
 
     fn search_server(&self, _scope: &Scope, _text: &str) -> Reply<usize> {
+        let (reply, receiver) = mpsc::channel();
+        let _ = reply.send(Ok(0));
+        receiver
+    }
+
+    fn has_older(&self, _scope: &Scope) -> bool {
+        false
+    }
+
+    #[cfg_attr(not(test), expect(unused_variables))]
+    fn recall(&self, _scope: &Scope, wanted: Recall) -> Reply<usize> {
+        #[cfg(test)]
+        self.recalled.lock().expect("recalled lock").push(wanted);
         let (reply, receiver) = mpsc::channel();
         let _ = reply.send(Ok(0));
         receiver

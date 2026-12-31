@@ -117,7 +117,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(visuals(dark, &palette));
             let source = if demo {
-                Source::Demo(demo::Demo::new())
+                Source::Demo(Box::new(demo::Demo::new()))
             } else {
                 let ctx = cc.egui_ctx.clone();
                 Source::Live(Store::open(

@@ -8,7 +8,8 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use tokio::sync::Notify;
 
-use crate::cache::Mailbox;
+use crate::archive::Flags;
+use crate::cache::{Listing, Mailbox};
 use crate::folders::{self, Listed};
 use crate::mime::{self, Body, Fetched};
 use crate::model::{Account, FolderInfo, INBOX, Role};
@@ -74,6 +75,7 @@ pub(crate) struct State {
     pub without_move: bool,
     pub logins: usize,
     pub generation: usize,
+    pub window: Option<usize>,
 }
 
 impl State {
@@ -386,13 +388,26 @@ impl Session for FakeSession {
     async fn sync(&mut self, _host: &str, mailbox: &mut Mailbox) -> Result<Vec<u32>, String> {
         let mut state = self.state();
         state.attempt("sync", format!("sync {}", mailbox.name))?;
+        let window = state.window.unwrap_or(usize::MAX);
         let folder = state.folder(&mailbox.name)?;
         let earlier = mailbox.validate(folder.validity);
-        mailbox
+        let skipped = folder.messages.len().saturating_sub(window);
+        let shown: BTreeMap<u32, &Stored> = folder
             .messages
-            .retain(|uid, _| folder.messages.contains_key(uid));
+            .iter()
+            .skip(skipped)
+            .map(|(uid, stored)| (*uid, stored))
+            .collect();
+        mailbox
+            .found
+            .retain(|uid| folder.messages.contains_key(uid));
+        let (found, recalled) = (&mailbox.found, &mailbox.recalled);
+        mailbox.messages.retain(|uid, _| {
+            shown.contains_key(uid) || found.contains(uid) || recalled.contains(uid)
+        });
         let mut fresh = Vec::new();
-        for (uid, stored) in &folder.messages {
+        for (uid, stored) in &shown {
+            mailbox.recalled.remove(uid);
             match mailbox.messages.get_mut(uid) {
                 Some(message) => {
                     message.seen = stored.seen;
@@ -446,6 +461,56 @@ impl Session for FakeSession {
         let folder = state.folder(&mailbox.name)?;
         for (uid, stored) in folder.messages.iter().rev().take(newest) {
             if let Some(message) = parse(&mailbox.name, *uid, stored) {
+                mailbox.messages.insert(*uid, message);
+            }
+        }
+        Ok(())
+    }
+
+    async fn listing(&mut self, _host: &str, mailbox: &str) -> Result<(u32, Listing), String> {
+        let mut state = self.state();
+        let folder = state.folder(mailbox)?;
+        Ok((
+            folder.validity,
+            Listing {
+                exists: folder.messages.len() as u32,
+                uid_next: folder.next,
+                modseq: None,
+                at: 0,
+            },
+        ))
+    }
+
+    async fn flags(
+        &mut self,
+        _host: &str,
+        mailbox: &str,
+        newest: u32,
+    ) -> Result<Vec<Flags>, String> {
+        Ok(self
+            .state()
+            .folder(mailbox)?
+            .messages
+            .iter()
+            .rev()
+            .take(newest as usize)
+            .map(|(uid, stored)| (*uid, stored.seen, stored.flagged))
+            .collect())
+    }
+
+    async fn fetch_older(
+        &mut self,
+        _host: &str,
+        mailbox: &mut Mailbox,
+        uids: &[u32],
+    ) -> Result<(), String> {
+        let mut state = self.state();
+        state.attempt("older", format!("older {} {}", mailbox.name, uids.len()))?;
+        let folder = state.folder(&mailbox.name)?;
+        for uid in uids {
+            if let Some(stored) = folder.messages.get(uid)
+                && let Some(message) = parse(&mailbox.name, *uid, stored)
+            {
                 mailbox.messages.insert(*uid, message);
             }
         }

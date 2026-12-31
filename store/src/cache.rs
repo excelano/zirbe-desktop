@@ -22,6 +22,9 @@ pub(crate) struct Mailbox {
     pub found: BTreeSet<u32>,
     #[serde(default)]
     pub listed: Option<Listing>,
+    /// Messages brought back from the archive, which the saved data leaves out.
+    #[serde(skip)]
+    pub recalled: BTreeSet<u32>,
 }
 
 impl Mailbox {
@@ -39,11 +42,32 @@ impl Mailbox {
                     .collect(),
             )
         };
+        self.renumbered(validity);
+        earlier
+    }
+
+    pub(crate) fn renumbered(&mut self, validity: u32) {
         self.messages.clear();
         self.found.clear();
+        self.recalled.clear();
         self.listed = None;
         self.uid_validity = validity;
-        earlier
+    }
+
+    /// Takes a message back from the archive, unless it is held already.
+    pub(crate) fn recall(&mut self, message: Message) -> bool {
+        if self.messages.contains_key(&message.uid) {
+            return false;
+        }
+        self.recalled.insert(message.uid);
+        self.messages.insert(message.uid, message);
+        true
+    }
+
+    pub(crate) fn drop_recalled(&mut self) {
+        for uid in std::mem::take(&mut self.recalled) {
+            self.messages.remove(&uid);
+        }
     }
 }
 
@@ -84,7 +108,13 @@ pub(crate) struct Listing {
     pub at: i64,
 }
 
-const FORMAT: u32 = 10;
+impl Listing {
+    pub(crate) fn same_mail(&self, now: &Listing) -> bool {
+        self.exists == now.exists && self.uid_next == now.uid_next && self.modseq == now.modseq
+    }
+}
+
+pub(crate) const FORMAT: u32 = 10;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,7 +155,13 @@ impl AccountData {
         }
     }
 
-    fn mailboxes_mut(&mut self) -> impl Iterator<Item = &mut Mailbox> {
+    pub fn mailboxes(&self) -> impl Iterator<Item = &Mailbox> {
+        std::iter::once(&self.inbox)
+            .chain(self.sent.as_ref())
+            .chain(self.others.values())
+    }
+
+    pub fn mailboxes_mut(&mut self) -> impl Iterator<Item = &mut Mailbox> {
         std::iter::once(&mut self.inbox)
             .chain(self.sent.as_mut())
             .chain(self.others.values_mut())
@@ -156,9 +192,7 @@ impl AccountData {
     }
 
     pub fn fetched(&self) -> BTreeSet<String> {
-        std::iter::once(&self.inbox)
-            .chain(self.sent.as_ref())
-            .chain(self.others.values())
+        self.mailboxes()
             .filter(|mailbox| mailbox.uid_validity != 0)
             .map(|mailbox| mailbox.name.clone())
             .collect()
@@ -192,9 +226,7 @@ impl AccountData {
     }
 
     pub fn holds(&self, message_id: &str) -> bool {
-        std::iter::once(&self.inbox)
-            .chain(self.sent.as_ref())
-            .chain(self.others.values())
+        self.mailboxes()
             .flat_map(|mailbox| mailbox.messages.values())
             .chain(&self.unfiled)
             .any(|message| message.message_id.as_deref() == Some(message_id))
@@ -205,9 +237,7 @@ impl AccountData {
     }
 
     pub fn messages(&self) -> Vec<Message> {
-        std::iter::once(&self.inbox)
-            .chain(self.sent.as_ref())
-            .chain(self.others.values())
+        self.mailboxes()
             .flat_map(|mailbox| mailbox.messages.values())
             .chain(&self.unfiled)
             .cloned()
@@ -266,7 +296,14 @@ pub(crate) fn save_data(
     data: &AccountData,
     written: &mut Option<u64>,
 ) -> Result<(), String> {
-    let text = serde_json::to_string(data).map_err(|error| error.to_string())?;
+    let text = if data.mailboxes().all(|mailbox| mailbox.recalled.is_empty()) {
+        serde_json::to_string(data)
+    } else {
+        let mut kept = data.clone();
+        kept.mailboxes_mut().for_each(Mailbox::drop_recalled);
+        serde_json::to_string(&kept)
+    }
+    .map_err(|error| error.to_string())?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     let fingerprint = hasher.finish();

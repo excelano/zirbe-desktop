@@ -12,7 +12,7 @@ use crate::{
     Scope, Status, Store,
 };
 
-const PASSWORD: &str = "right";
+pub(super) const PASSWORD: &str = "right";
 pub(super) const ME: &str = "me@example.org";
 const ARCHIVE: &str = "INBOX.Archive";
 
@@ -38,7 +38,13 @@ pub(super) fn signed_in(seed: impl FnOnce(&Fake)) -> Harness<Fake> {
     harness
 }
 
-fn mail(id: &str, from: &str, subject: &str, minute: u32, answers: Option<&str>) -> String {
+pub(super) fn mail(
+    id: &str,
+    from: &str,
+    subject: &str,
+    minute: u32,
+    answers: Option<&str>,
+) -> String {
     let threading = answers.map_or(String::new(), |parent| {
         format!("In-Reply-To: <{parent}@example.org>\r\nReferences: <{parent}@example.org>\r\n")
     });
@@ -1015,15 +1021,10 @@ fn a_sync_that_changes_nothing_leaves_the_cache_file_alone() {
     let harness = signed_in(|fake| {
         fake.deliver(INBOX, &mail("a", "ana@example.org", "Lunch", 1, None));
     });
-    let file = std::fs::read_dir(harness.dir.join("cache"))
-        .expect("a cache folder")
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
-        .expect("an account's cache file");
+    let file = harness
+        .dir
+        .join("cache")
+        .join(crate::cache::file_name(&harness.key()));
     let written = |path: &std::path::Path| {
         std::fs::metadata(path)
             .and_then(|meta| meta.modified())

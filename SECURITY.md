@@ -61,9 +61,10 @@ Credential Manager on Windows), never on disk by Zirbe itself. The account's add
 servers, in `~/.config/zirbe/accounts.json`, and the display and notification
 settings in `~/.config/zirbe/settings.json`. The account's folder list, its
 blocked senders, the addresses the user has written to, and the newest messages
-of its inbox, its Sent folder and each folder the user has opened, with the
-transcripts of received voice and video messages, in `~/.cache/zirbe`, written
-readable by their owner only. The junk filter, the words and addresses it has
+of its inbox, its Sent folder and each folder the user has opened (up to 5,000 a
+folder, 300 in Junk, Trash and Drafts), with an index of their words for search
+and the transcripts of received voice and video messages, in `~/.cache/zirbe`,
+written readable by their owner only and deleted when the account signs out. The junk filter, the words and addresses it has
 learned from the user's mail and the Message-IDs of the messages it learned
 from, is one file in the same folder, deleted when the last account signs out.
 An attachment the user opens is written to a private folder under

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod archive;
 mod attachments;
 mod brands;
 mod broad;
@@ -257,6 +258,7 @@ pub mod parity {
     };
 }
 
+use archive::Archive;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cache::{AccountData, Mailbox, UnsentCopy};
@@ -279,6 +281,17 @@ const READING_IDLE: Duration = Duration::from_secs(3 * 60);
 #[cfg(test)]
 const READING_IDLE: Duration = Duration::from_millis(300);
 const READING_CHECK: Duration = Duration::from_secs(5);
+/// How many of a folder's newest messages stay on this computer.
+const KEPT: u32 = 5000;
+#[cfg(not(test))]
+const KEEP_EVERY: Duration = Duration::from_secs(30 * 60);
+#[cfg(test)]
+const KEEP_EVERY: Duration = Duration::ZERO;
+const KEEP_BATCH: usize = 25;
+const KEEP_SHOWN: usize = 8;
+const OLDER_PAGE: usize = 300;
+const MATCHES_MOST: usize = 200;
+const RECALLED_MOST: usize = 2000;
 
 pub type Reply<T = ()> = reply::Receiver<Result<T, String>>;
 
@@ -319,6 +332,11 @@ pub trait MailSource {
     fn arrivals(&self) -> Vec<Arrival>;
     fn notices(&self) -> Vec<String>;
     fn search_server(&self, scope: &Scope, text: &str) -> Reply<usize>;
+    /// Whether this computer keeps mail of the scope older than the
+    /// conversations hold.
+    fn has_older(&self, scope: &Scope) -> bool;
+    /// Adds kept older mail to the conversations and answers how much.
+    fn recall(&self, scope: &Scope, wanted: Recall) -> Reply<usize>;
     fn original(&self, account: &str, message: &Message) -> Reply<Original>;
     fn locked(&self, account: &str) -> bool;
     fn blocked(&self, account: &str) -> Vec<String>;
@@ -331,6 +349,12 @@ pub trait MailSource {
     fn email(&self, account: &str, message: &Message) -> Reply<String>;
     fn prefetch(&self, account: &str, message: &Message);
     fn attachment(&self, account: &str, message: &Message, index: usize) -> Reply<Vec<u8>>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Recall {
+    Older,
+    Matching(String),
 }
 
 struct Located {
@@ -410,6 +434,12 @@ struct Snapshot {
     blocked: HashMap<String, Vec<String>>,
     junk_filter: Arc<Filter>,
     written_to: Arc<HashSet<String>>,
+    older: HashSet<(String, String)>,
+}
+
+enum Kept {
+    Folder(String),
+    Done(Result<(), String>),
 }
 
 enum Learned {
@@ -501,6 +531,15 @@ enum Command {
         account: String,
         learned: Learned,
     },
+    Recall {
+        scope: Scope,
+        wanted: Recall,
+        reply: reply::Sender<Result<usize, String>>,
+    },
+    Kept {
+        account: String,
+        kept: Kept,
+    },
     #[cfg(test)]
     Settle(reply::Sender<()>),
     #[cfg(test)]
@@ -560,6 +599,10 @@ impl Store {
             filter: Arc::default(),
             learning: HashMap::new(),
             learning_failed: HashSet::new(),
+            archives: HashMap::new(),
+            archive_trouble: HashMap::new(),
+            keeping: HashMap::new(),
+            kept: HashMap::new(),
         };
         std::thread::Builder::new()
             .name("mail sync".into())
@@ -707,6 +750,26 @@ impl MailSource for Store {
         let _ = self.commands.send(Command::SearchServer {
             places,
             terms,
+            reply: sender,
+        });
+        receiver
+    }
+
+    fn has_older(&self, scope: &Scope) -> bool {
+        let published = self.shared.published.read().expect("published lock");
+        match scope {
+            Scope::AllInboxes => published.older.iter().any(|(_, name)| name == INBOX),
+            Scope::Mailbox { account, name } => {
+                published.older.contains(&(account.clone(), name.clone()))
+            }
+        }
+    }
+
+    fn recall(&self, scope: &Scope, wanted: Recall) -> Reply<usize> {
+        let (sender, receiver) = reply::channel();
+        let _ = self.commands.send(Command::Recall {
+            scope: scope.clone(),
+            wanted,
             reply: sender,
         });
         receiver
@@ -1171,6 +1234,57 @@ struct Worker<S: Server> {
     filter: Arc<Filter>,
     learning: HashMap<String, tokio::task::JoinHandle<()>>,
     learning_failed: HashSet<String>,
+    archives: HashMap<String, Arc<Mutex<Archive>>>,
+    archive_trouble: HashMap<String, String>,
+    keeping: HashMap<String, tokio::task::JoinHandle<()>>,
+    kept: HashMap<String, (std::time::Instant, Vec<String>)>,
+}
+
+/// Whether the archive keeps a folder's mail beyond what a sync holds.
+fn keeps_older(data: &AccountData, name: &str) -> bool {
+    !data.folders.iter().any(|folder| {
+        folder.name == name && matches!(folder.role, Some(Role::Junk | Role::Trash | Role::Drafts))
+    })
+}
+
+async fn keep_folder<S: Session>(
+    connection: &mut S,
+    host: &str,
+    archive: &Mutex<Archive>,
+    name: &str,
+    progress: impl Fn(),
+) -> Result<(), String> {
+    let locked = || archive.lock().expect("archive lock");
+    let failed = |error: rusqlite::Error| error.to_string();
+    let (validity, listing) = connection.listing(host, name).await?;
+    let before = locked().listing(name).map_err(failed)?;
+    if before.is_some_and(|before| before.modseq.is_some() && before.same_mail(&listing)) {
+        return Ok(());
+    }
+    let since = archive::now();
+    let flags = connection.flags(host, name, KEPT).await?;
+    let missing = locked()
+        .reconcile(name, validity, &flags, since)
+        .map_err(failed)?;
+    progress();
+    for (index, batch) in missing.chunks(KEEP_BATCH).enumerate() {
+        let mut fetched = Mailbox {
+            name: name.to_string(),
+            ..Mailbox::default()
+        };
+        connection.fetch_older(host, &mut fetched, batch).await?;
+        locked()
+            .keep(name, validity, fetched.messages.values())
+            .map_err(failed)?;
+        if index % KEEP_SHOWN == KEEP_SHOWN - 1 {
+            progress();
+        }
+    }
+    locked().listed(name, listing).map_err(failed)?;
+    if !missing.is_empty() {
+        progress();
+    }
+    Ok(())
 }
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -1202,6 +1316,9 @@ impl<S: Server> Worker<S> {
                     data.junk_trained = false;
                 }
             }
+        }
+        for account in self.accounts.clone() {
+            self.recall_related(&account.key());
         }
         self.publish();
         for account in self.accounts.clone() {
@@ -1310,6 +1427,8 @@ impl<S: Server> Worker<S> {
                 if let Some(data) = self.data.get_mut(&account) {
                     data.transcribed(&message_id, &text);
                 }
+                let transcripts = BTreeMap::from([(message_id, text)]);
+                self.with_archive(&account, |archive| archive.transcribe(&transcripts));
                 self.save_data(&account);
                 self.publish();
             }
@@ -1431,6 +1550,14 @@ impl<S: Server> Worker<S> {
                     learning.abort();
                 }
                 self.learning_failed.remove(&account);
+                if let Some(keeping) = self.keeping.remove(&account) {
+                    keeping.abort();
+                    let _ = keeping.await;
+                }
+                self.kept.remove(&account);
+                self.archive_trouble.remove(&account);
+                self.archives.remove(&account);
+                archive::delete(&self.archive_path(&account));
                 let _ = self.server.forget_password(&account).await;
                 self.accounts.retain(|known| known.key() != account);
                 self.data.remove(&account);
@@ -1490,13 +1617,25 @@ impl<S: Server> Worker<S> {
                 let _ = reply.send(file);
             }
             Command::Learned { account, learned } => self.learned(&account, learned).await,
+            Command::Recall {
+                scope,
+                wanted,
+                reply,
+            } => {
+                let count = self.recall(&scope, &wanted);
+                if count > 0 {
+                    self.publish();
+                }
+                let _ = reply.send(Ok(count));
+            }
+            Command::Kept { account, kept } => self.kept(&account, kept),
             #[cfg(test)]
             Command::Settle(reply) => {
                 let _ = reply.send(());
             }
             #[cfg(test)]
             Command::Learning(reply) => {
-                let _ = reply.send(!self.learning.is_empty());
+                let _ = reply.send(!self.learning.is_empty() || !self.keeping.is_empty());
             }
         }
     }
@@ -1569,6 +1708,20 @@ impl<S: Server> Worker<S> {
             .values()
             .flat_map(|data| data.written_to.iter().cloned())
             .collect();
+        let older = self
+            .data
+            .iter()
+            .filter_map(|(account, data)| {
+                let archive = self.archives.get(account)?.lock().expect("archive lock");
+                let names: Vec<(String, String)> = data
+                    .mailboxes()
+                    .filter(|mailbox| archive.has_older(mailbox).unwrap_or(false))
+                    .map(|mailbox| (account.clone(), mailbox.name.clone()))
+                    .collect();
+                Some(names)
+            })
+            .flatten()
+            .collect();
         let mut published = self.shared.published.write().expect("published lock");
         *published = Snapshot {
             accounts: self.accounts.clone(),
@@ -1579,6 +1732,7 @@ impl<S: Server> Worker<S> {
             blocked,
             junk_filter: Arc::clone(&self.filter),
             written_to: Arc::new(written_to),
+            older,
         };
         drop(published);
         (self.shared.notify)();
@@ -1670,6 +1824,12 @@ impl<S: Server> Worker<S> {
                 }
                 failures.push(format!("{}: {error}", account.address));
             }
+            if let Some(trouble) = self.archive_trouble.get(&account.key()) {
+                failures.push(format!(
+                    "{}: older mail could not be kept on this computer ({trouble})",
+                    account.address
+                ));
+            }
             self.save_data(&account.key());
             self.publish();
             if !self.arrived.is_empty() {
@@ -1696,6 +1856,7 @@ impl<S: Server> Worker<S> {
             Scope::Mailbox { account: key, name } if *key == account.key() => Some(name.clone()),
             _ => None,
         };
+        let opened = open.clone();
         let owed_changes = settle_changes(&mut connection, &host, &mut data)
             .await
             .err();
@@ -1839,6 +2000,7 @@ impl<S: Server> Worker<S> {
             .collect();
         data.unsent
             .retain(|copy| !in_sent.contains(&copy.message_id));
+        let sent_name = data.sent_name().map(str::to_string);
         let now = Utc::now().timestamp();
         let due = |copy: &UnsentCopy| !copy.saved && now - copy.sent_at >= SENT_GRACE;
         let mut unsaved = None;
@@ -1858,7 +2020,13 @@ impl<S: Server> Worker<S> {
         }
         self.data.insert(account.key(), data);
         if result.is_ok() {
+            let synced: Vec<String> = [Some(INBOX.to_string()), sent_name, opened]
+                .into_iter()
+                .flatten()
+                .collect();
+            self.follow(&account.key(), &synced);
             self.learn(account);
+            self.keep_older(account);
         }
         connection.close().await;
         result.and(match (owed_changes, owed_sends.or(owed_drafts), unsaved) {
@@ -1963,6 +2131,7 @@ impl<S: Server> Worker<S> {
             }
             Learned::Done => {
                 self.learning.remove(key);
+                self.keep_older(&account);
                 return;
             }
             Learned::Failed(error) => {
@@ -2003,10 +2172,301 @@ impl<S: Server> Worker<S> {
             Some(mailbox) => connection.sync(&host, mailbox).await.map(|_| ()),
             None => Ok(()),
         };
+        owed::apply_locally(&mut data);
         data.restore_transcripts();
         self.data.insert(account.key(), data);
         connection.close().await;
+        if result.is_ok() {
+            self.follow(&account.key(), &[name.to_string()]);
+            self.keep_older(account);
+        }
         result
+    }
+
+    fn archive_path(&self, account: &str) -> PathBuf {
+        archive::path_of(&self.data_path(account))
+    }
+
+    fn archive(&mut self, account: &str) -> Result<Arc<Mutex<Archive>>, String> {
+        if let Some(archive) = self.archives.get(account) {
+            return Ok(Arc::clone(archive));
+        }
+        let archive = Arc::new(Mutex::new(Archive::open(&self.archive_path(account))?));
+        self.archives
+            .insert(account.to_string(), Arc::clone(&archive));
+        Ok(archive)
+    }
+
+    /// Runs work on an account's archive. Trouble is kept for the next sync to
+    /// report, and a damaged archive is deleted, so that sync starts a new one.
+    fn with_archive<T>(
+        &mut self,
+        account: &str,
+        work: impl FnOnce(&mut Archive) -> rusqlite::Result<T>,
+    ) -> Option<T> {
+        let trouble = match self.archive(account) {
+            Ok(archive) => {
+                let done = work(&mut archive.lock().expect("archive lock"));
+                match done {
+                    Ok(done) => {
+                        self.archive_trouble.remove(account);
+                        return Some(done);
+                    }
+                    Err(error) => {
+                        if archive::unreadable(&error) {
+                            drop(archive);
+                            self.archives.remove(account);
+                            if let Some(keeping) = self.keeping.remove(account) {
+                                keeping.abort();
+                            }
+                            self.kept.remove(account);
+                            archive::delete(&self.archive_path(account));
+                        }
+                        error.to_string()
+                    }
+                }
+            }
+            Err(error) => error,
+        };
+        self.archive_trouble.insert(account.to_string(), trouble);
+        None
+    }
+
+    /// Brings the archive up to date with mailboxes just synced, and brings
+    /// back the older parts of the conversations they hold.
+    fn follow(&mut self, account: &str, synced: &[String]) {
+        let Some(data) = self.data.remove(account) else {
+            return;
+        };
+        self.with_archive(account, |archive| {
+            archive.keep_only_folders(
+                &data
+                    .folders
+                    .iter()
+                    .map(|folder| folder.name.as_str())
+                    .chain([INBOX])
+                    .collect(),
+            )?;
+            for mailbox in data.mailboxes() {
+                if synced.contains(&mailbox.name)
+                    || archive.validity(&mailbox.name)? != Some(mailbox.uid_validity)
+                {
+                    archive.mirror(mailbox, keeps_older(&data, &mailbox.name))?;
+                }
+            }
+            Ok(())
+        });
+        self.data.insert(account.to_string(), data);
+        self.recall_related(account);
+    }
+
+    fn recall_related(&mut self, account: &str) {
+        self.recall_from(account, |archive, data| {
+            archive.related(
+                data.mailboxes()
+                    .flat_map(|mailbox| mailbox.messages.values())
+                    .chain(&data.unfiled),
+            )
+        });
+    }
+
+    fn recall_from(
+        &mut self,
+        account: &str,
+        find: impl FnOnce(&Archive, &AccountData) -> rusqlite::Result<Vec<Message>>,
+    ) -> usize {
+        let Some(mut data) = self.data.remove(account) else {
+            return 0;
+        };
+        let found = self.with_archive(account, |archive| {
+            let mut current = HashSet::new();
+            for mailbox in data.mailboxes() {
+                if archive.validity(&mailbox.name)? == Some(mailbox.uid_validity) {
+                    current.insert(mailbox.name.clone());
+                }
+            }
+            let mut found = find(archive, &data)?;
+            found.retain(|message| current.contains(&message.mailbox));
+            Ok(found)
+        });
+        let mut count = 0;
+        for message in found.into_iter().flatten() {
+            if let Some(mailbox) = data.mailbox_mut(&message.mailbox.clone())
+                && mailbox.recall(message)
+            {
+                count += 1;
+            }
+        }
+        if count > 0 {
+            owed::apply_locally(&mut data);
+            data.restore_transcripts();
+        }
+        self.data.insert(account.to_string(), data);
+        count
+    }
+
+    fn recall(&mut self, scope: &Scope, wanted: &Recall) -> usize {
+        let places: Vec<(String, String)> = match scope {
+            Scope::AllInboxes => self
+                .accounts
+                .iter()
+                .map(|account| (account.key(), INBOX.to_string()))
+                .collect(),
+            Scope::Mailbox { account, name } => vec![(account.clone(), name.clone())],
+        };
+        let mut total = 0;
+        for (account, name) in places {
+            total += match wanted {
+                Recall::Older => self.recall_from(&account, |archive, data| {
+                    match data.mailboxes().find(|mailbox| mailbox.name == name) {
+                        Some(mailbox) => archive.older(mailbox, OLDER_PAGE),
+                        None => Ok(Vec::new()),
+                    }
+                }),
+                Recall::Matching(text) => {
+                    self.forget_earlier_searches(&account);
+                    let query = Query::new(text);
+                    self.recall_from(&account, |archive, data| {
+                        let mut found = Vec::new();
+                        for mailbox in data.mailboxes().filter(|mailbox| {
+                            mailbox.name == name || data.sent_name() == Some(&mailbox.name)
+                        }) {
+                            found.extend(archive.matching(mailbox, &query, MATCHES_MOST)?);
+                        }
+                        Ok(found)
+                    })
+                }
+            };
+            self.recall_related(&account);
+        }
+        total
+    }
+
+    fn forget_earlier_searches(&mut self, account: &str) {
+        if let Some(data) = self.data.get_mut(account)
+            && data
+                .mailboxes()
+                .map(|mailbox| mailbox.recalled.len())
+                .sum::<usize>()
+                > RECALLED_MOST
+        {
+            data.mailboxes_mut().for_each(Mailbox::drop_recalled);
+        }
+    }
+
+    /// Fills the archive with each folder's older mail and follows what became
+    /// of it on the server, on a connection of its own.
+    fn keep_older(&mut self, account: &Account) {
+        let key = account.key();
+        let Some(data) = self.data.get(&key) else {
+            return;
+        };
+        if self.keeping.contains_key(&key) || self.learning.contains_key(&key) {
+            return;
+        }
+        let names: Vec<String> = data
+            .mailboxes()
+            .filter(|mailbox| mailbox.uid_validity != 0 && keeps_older(data, &mailbox.name))
+            .map(|mailbox| mailbox.name.clone())
+            .collect();
+        if self
+            .kept
+            .get(&key)
+            .is_some_and(|(at, kept)| at.elapsed() < KEEP_EVERY && *kept == names)
+        {
+            return;
+        }
+        let Ok(archive) = self.archive(&key) else {
+            return;
+        };
+        self.kept
+            .insert(key.clone(), (std::time::Instant::now(), names.clone()));
+        let server = Arc::clone(&self.server);
+        let own = self.own.clone();
+        let account = account.clone();
+        let keeping = tokio::spawn(async move {
+            let tell = |kept| {
+                let _ = own.send(Command::Kept {
+                    account: account.key(),
+                    kept,
+                });
+            };
+            let opened = match server.password(&account.key()).await {
+                Ok(password) => server.connect(&account, &password).await,
+                Err(error) => Err(error),
+            };
+            let mut connection = match opened {
+                Ok(connection) => connection,
+                Err(error) => return tell(Kept::Done(Err(error))),
+            };
+            let host = account.imap_host.trim().to_string();
+            let mut result = Ok(());
+            for name in names {
+                let folder = || tell(Kept::Folder(name.clone()));
+                result = keep_folder(&mut connection, &host, &archive, &name, folder).await;
+                if result.is_err() {
+                    break;
+                }
+            }
+            connection.close().await;
+            tell(Kept::Done(result));
+        });
+        self.keeping.insert(key, keeping);
+    }
+
+    fn kept(&mut self, account: &str, kept: Kept) {
+        let Some(known) = self.account(account) else {
+            return;
+        };
+        let name = match kept {
+            Kept::Folder(name) => name,
+            Kept::Done(result) => {
+                self.keeping.remove(account);
+                if let Err(error) = result {
+                    self.kept.remove(account);
+                    self.set_status(Status::Failed(format!(
+                        "{}: older mail could not be fetched ({error}); Zirbe will try again",
+                        known.address
+                    )));
+                }
+                return;
+            }
+        };
+        let Some(mut data) = self.data.remove(account) else {
+            return;
+        };
+        let transcripts = &data.transcripts;
+        let outside: BTreeSet<u32> = data
+            .mailboxes()
+            .filter(|mailbox| mailbox.name == name)
+            .flat_map(|mailbox| mailbox.found.union(&mailbox.recalled))
+            .copied()
+            .collect();
+        let flags = self.with_archive(account, |archive| {
+            archive.transcribe(transcripts)?;
+            archive.flags(&name, &outside)
+        });
+        if let Some(flags) = flags
+            && let Some(mailbox) = data.mailbox_mut(&name)
+        {
+            let mut vanished = std::mem::take(&mut mailbox.recalled);
+            for (uid, seen, flagged) in flags {
+                if vanished.remove(&uid) {
+                    mailbox.recalled.insert(uid);
+                }
+                if let Some(message) = mailbox.messages.get_mut(&uid) {
+                    message.seen = seen;
+                    message.flagged = flagged;
+                }
+            }
+            for uid in vanished {
+                mailbox.messages.remove(&uid);
+            }
+            owed::apply_locally(&mut data);
+        }
+        self.data.insert(account.to_string(), data);
+        self.recall_related(account);
+        self.publish();
     }
 
     async fn send(&mut self, draft: Draft, reply: reply::Sender<Result<(), String>>) {
@@ -2290,6 +2750,7 @@ impl<S: Server> Worker<S> {
                 }
             }
         }
+        let moved = destination.is_some();
         let action = match (&change, destination) {
             (Change::Flag(on), _) => Some(Action::Flag(*on)),
             (Change::Read(on), _) => Some(Action::Read(*on)),
@@ -2298,6 +2759,7 @@ impl<S: Server> Worker<S> {
             (_, Some(Err(to))) => Some(Action::Move { to, create: true }),
             _ => None,
         };
+        let archived = by_mailbox.clone();
         let owed = !data.owed.drafts.is_empty() || (action.is_some() && !by_mailbox.is_empty());
         if let Some(action) = action {
             for (mailbox, uids) in by_mailbox {
@@ -2314,6 +2776,22 @@ impl<S: Server> Worker<S> {
             }
         }
         self.save_data(account);
+        self.with_archive(account, |archive| {
+            for (mailbox, uids) in &archived {
+                match &change {
+                    Change::Flag(on) => archive.flag(mailbox, uids, None, Some(*on))?,
+                    Change::Read(on) => archive.flag(mailbox, uids, Some(*on), None)?,
+                    Change::Archive
+                    | Change::Trash
+                    | Change::Junk
+                    | Change::Delete
+                    | Change::Move(_) => archive.remove(mailbox, uids)?,
+                    Change::NotJunk if moved => archive.remove(mailbox, uids)?,
+                    Change::NotJunk | Change::Pin(_) | Change::Alert(_) => {}
+                }
+            }
+            Ok(())
+        });
         if trained {
             self.save_filter();
         }
@@ -2430,6 +2908,7 @@ impl<S: Server> Worker<S> {
             folder.unread = unread.unwrap_or(0);
         }
         self.save_data(account);
+        self.with_archive(account, |archive| archive.remove_up_to(name, highest));
         self.publish();
         let host = known.imap_host.trim().to_string();
         let result = async {
