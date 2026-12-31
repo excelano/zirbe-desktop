@@ -2,6 +2,8 @@
 // Built with AI assistance (Claude, Anthropic)
 
 use std::collections::BTreeMap;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use zirbe_store::{
@@ -350,27 +352,96 @@ impl Settings {
         std::time::Duration::from_secs(u64::from(self.undo_seconds))
     }
 
-    pub fn load() -> Settings {
-        std::fs::read_to_string(paths::config_dir().join("settings.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+    pub fn load() -> (Settings, Option<String>) {
+        Settings::load_from(&paths::config_dir())
+    }
+
+    fn load_from(dir: &Path) -> (Settings, Option<String>) {
+        let path = dir.join("settings.json");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return (Settings::default(), None);
+            }
+            Err(error) => return Settings::unsaved(&path, &error),
+        };
+        if let Ok(settings) = serde_json::from_slice(&bytes) {
+            return (settings, None);
+        }
+        let copy = match keep_damaged(dir, &bytes) {
+            Ok(copy) => copy,
+            Err(error) => return Settings::unsaved(&path, &error),
+        };
+        let settings = readable_settings(&bytes);
+        settings.save_in(dir);
+        let notice = format!(
+            "Some of your settings couldn't be read and are back to their defaults. The old file is kept as {}",
+            copy.display()
+        );
+        (settings, Some(notice))
+    }
+
+    fn unsaved(path: &Path, error: &std::io::Error) -> (Settings, Option<String>) {
+        let notice = format!(
+            "Your settings in {} couldn't be read ({error}), so changes you make now won't be kept",
+            path.display()
+        );
+        (Settings::ephemeral(), Some(notice))
     }
 
     pub fn save(&self) {
         self.save_in(&paths::config_dir());
     }
 
-    fn save_in(&self, dir: &std::path::Path) {
+    fn save_in(&self, dir: &Path) {
         if self.ephemeral {
             return;
         }
         if std::fs::create_dir_all(dir).is_ok()
             && let Ok(text) = serde_json::to_string_pretty(self)
         {
-            let _ = std::fs::write(dir.join("settings.json"), text);
+            let _ = replace(&dir.join("settings.json"), text.as_bytes());
         }
     }
+}
+
+fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let partial = path.with_extension("partial");
+    let mut file = std::fs::File::create(&partial)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(partial, path)
+}
+
+fn keep_damaged(dir: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let mut number = 1;
+    loop {
+        let name = match number {
+            1 => "settings-damaged.json".to_string(),
+            _ => format!("settings-damaged-{number}.json"),
+        };
+        let path = dir.join(name);
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn readable_settings(bytes: &[u8]) -> Settings {
+    let mut entries: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(bytes).unwrap_or_default();
+    entries.retain(|key, value| {
+        let alone = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+        serde_json::from_value::<Settings>(alone.into()).is_ok()
+    });
+    serde_json::from_value(entries.into()).unwrap_or_default()
 }
 
 fn html_opens<'de, D>(deserializer: D) -> Result<HtmlOpens, D::Error>
@@ -483,6 +554,84 @@ mod tests {
     use zirbe_store::{Alert, Broad, Kind};
 
     use super::{HtmlOpens, ImagesFrom, KnownSender, Settings, Who, matches, site_listed};
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("zirbe-settings-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_first_start_has_default_settings_and_no_notice() {
+        let dir = scratch("first");
+        assert_eq!(Settings::load_from(&dir), (Settings::default(), None));
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_before_anything_is_saved_over_it() {
+        let dir = scratch("damaged");
+        let damaged = r#"{"favorites":["family.example"],"known_sen"#;
+        for copy in ["settings-damaged.json", "settings-damaged-2.json"] {
+            std::fs::write(dir.join("settings.json"), damaged).unwrap();
+            let (settings, notice) = Settings::load_from(&dir);
+            assert_eq!(settings, Settings::default());
+            assert!(notice.unwrap().contains(copy));
+            assert_eq!(std::fs::read_to_string(dir.join(copy)).unwrap(), damaged);
+            assert_eq!(Settings::load_from(&dir), (Settings::default(), None));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn one_setting_that_cannot_be_read_leaves_the_others() {
+        let dir = scratch("partial");
+        let text =
+            r#"{"preview":"many","favorites":["family.example"],"approved_sites":["example.org"]}"#;
+        std::fs::write(dir.join("settings.json"), text).unwrap();
+        let (settings, notice) = Settings::load_from(&dir);
+        assert_eq!(settings.favorites, ["family.example"]);
+        assert_eq!(settings.approved_sites, ["example.org"]);
+        assert_eq!(settings.preview, Settings::default().preview);
+        assert!(notice.is_some());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings-damaged.json")).unwrap(),
+            text
+        );
+        assert_eq!(Settings::load_from(&dir), (settings, None));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_settings_file_stays_a_link() {
+        let dir = scratch("linked");
+        std::fs::write(dir.join("elsewhere.json"), "{}").unwrap();
+        std::os::unix::fs::symlink("elsewhere.json", dir.join("settings.json")).unwrap();
+        let mut settings = Settings::default();
+        settings.favor("family.example").unwrap();
+        settings.save_in(&dir);
+        assert!(dir.join("settings.json").is_symlink());
+        assert_eq!(Settings::load_from(&dir), (settings, None));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settings_that_cannot_be_copied_are_never_written_over() {
+        let dir = scratch("unreadable");
+        let path = dir.join("settings.json");
+        std::fs::create_dir(&path).unwrap();
+        let (mut settings, notice) = Settings::load_from(&dir);
+        assert!(notice.unwrap().contains("won't be kept"));
+        settings.favor("family.example").unwrap();
+        settings.save_in(&dir);
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn an_ephemeral_settings_writes_nothing() {

@@ -582,8 +582,8 @@ pub struct App {
 
 impl App {
     pub fn new(source: Source, palette: Palette, clock: Clock, instance: Option<Instance>) -> App {
-        let settings = match source {
-            Source::Demo(_) => crate::demo::settings(),
+        let (settings, notice) = match source {
+            Source::Demo(_) => (crate::demo::settings(), None),
             Source::Live(_) => Settings::load(),
         };
         App {
@@ -597,7 +597,7 @@ impl App {
             sending: HashMap::new(),
             outgoing: Vec::new(),
             unsent: Vec::new(),
-            notices: Vec::new(),
+            notices: notice.into_iter().collect(),
             fetching: Vec::new(),
             reading: None,
             failures: HashMap::new(),
