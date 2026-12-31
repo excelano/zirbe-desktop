@@ -767,6 +767,7 @@ pub(crate) mod tests {
             date: Utc.with_ymd_and_hms(2026, 11, 9, 12, minute, 0).unwrap(),
             text: String::new(),
             quoted: false,
+            signature: None,
             transcript: None,
             attachments: Vec::new(),
             attachment_types: Vec::new(),

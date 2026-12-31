@@ -151,6 +151,7 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         spam_flag,
         spam_score,
     });
+    let (visible, signature) = content::split(&text);
     Some(Message {
         mailbox: fetched.mailbox.to_string(),
         uid: fetched.uid,
@@ -170,7 +171,8 @@ pub(crate) fn parse(fetched: &Fetched<'_>) -> Option<Message> {
         date,
         quoted: content::folds_quote(&text),
         transcript: None,
-        text: content::reply_part(&text),
+        text: visible,
+        signature,
         calendar_files: content::calendar_files(&listed),
         attachment_types: listed.iter().map(|file| file.mime.clone()).collect(),
         attachments: listed.into_iter().map(|file| file.name).collect(),

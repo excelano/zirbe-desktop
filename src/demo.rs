@@ -56,6 +56,7 @@ struct Line {
     from: Person,
     when: DateTime<Utc>,
     text: &'static str,
+    signature: Option<&'static str>,
     attachments: &'static [&'static str],
     seen: bool,
 }
@@ -65,6 +66,7 @@ fn line(from: Person, when: DateTime<Utc>, text: &'static str) -> Line {
         from,
         when,
         text,
+        signature: None,
         attachments: &[],
         seen: true,
     }
@@ -103,6 +105,7 @@ fn conversation(key: &str, title: &str, members: Vec<Person>, lines: Vec<Line>) 
                 date: line.when,
                 text: line.text.to_string(),
                 quoted: !mine && index > 0,
+                signature: line.signature.map(str::to_string),
                 transcript: None,
                 attachment_types: Vec::new(),
                 calendar_files: Vec::new(),
@@ -675,11 +678,14 @@ impl Demo {
                 "Book club: November",
                 vec![club.clone(), ana.clone()],
                 vec![
-                    line(
-                        club.clone(),
-                        at(9, 18, 0),
-                        "November's pick is The Overstory. We meet on the 24th at mine.",
-                    ),
+                    Line {
+                        signature: Some("Priya Nair\nRiverside Book Club\nEvery last Tuesday"),
+                        ..line(
+                            club.clone(),
+                            at(9, 18, 0),
+                            "November's pick is The Overstory. We meet on the 24th at mine.",
+                        )
+                    },
                     line(
                         ana.clone(),
                         at(9, 18, 40),
@@ -841,6 +847,7 @@ impl MailSource for Demo {
             date: Utc::now(),
             text: draft.body.clone(),
             quoted: false,
+            signature: None,
             transcript: None,
             attachment_types: Vec::new(),
             calendar_files: Vec::new(),

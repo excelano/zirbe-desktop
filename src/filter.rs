@@ -236,6 +236,7 @@ mod tests {
             date: Utc::now(),
             text: String::new(),
             quoted: false,
+            signature: None,
             transcript: None,
             attachments: Vec::new(),
             attachment_types: Vec::new(),

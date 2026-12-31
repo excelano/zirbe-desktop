@@ -114,7 +114,7 @@ impl Listing {
     }
 }
 
-pub(crate) const FORMAT: u32 = 10;
+pub(crate) const FORMAT: u32 = 11;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]

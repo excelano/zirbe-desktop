@@ -481,23 +481,50 @@ fn from_html(html: &str) -> String {
     kept.join("\n").trim().to_string()
 }
 
-pub(crate) fn reply_part(text: &str) -> String {
+/// A message's new text without the history quoted under it, and the signature
+/// cut from its end. A message with nothing else stays whole.
+pub(crate) fn split(text: &str) -> (String, Option<String>) {
     let lines: Vec<&str> = text.lines().collect();
-    let end = (0..lines.len())
-        .find(|&index| lines[index].trim() == "--" || starts_quote(&lines, index))
+    let quote = (0..lines.len())
+        .find(|&index| starts_quote(&lines, index))
         .unwrap_or(lines.len());
-    let kept = lines[..end].join("\n");
+    let written = &lines[..quote];
+    let mark = written
+        .iter()
+        .position(|line| is_delimiter(line) || is_footer(line));
+    let kept = written[..mark.unwrap_or(quote)].join("\n");
     let kept = kept.trim();
     if kept.is_empty() {
-        text.trim().to_string()
-    } else {
-        kept.to_string()
+        return (text.trim().to_string(), None);
     }
+    let signature = mark
+        .map(|mark| {
+            let start = mark + usize::from(is_delimiter(written[mark]));
+            written[start..].join("\n").trim().to_string()
+        })
+        .filter(|signature| !signature.is_empty());
+    (kept.to_string(), signature)
+}
+
+fn is_delimiter(line: &str) -> bool {
+    line.trim() == "--"
+}
+
+/// Whether a line is one a mail program adds by itself, by the same patterns
+/// as Klartext, which reads mail for the iPhone app.
+fn is_footer(line: &str) -> bool {
+    let line = line.trim().to_lowercase();
+    line.starts_with("sent from outlook")
+        || line.starts_with("get outlook for")
+        || line.starts_with("sent via ")
+        || line
+            .strip_prefix("sent from my ")
+            .is_some_and(|device| device.chars().count() <= 30)
 }
 
 pub(crate) fn folds_quote(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().collect();
-    reply_part(text) != text.trim() && (0..lines.len()).any(|index| starts_quote(&lines, index))
+    split(text).0 != text.trim() && (0..lines.len()).any(|index| starts_quote(&lines, index))
 }
 
 fn starts_quote(lines: &[&str], index: usize) -> bool {
@@ -518,7 +545,7 @@ fn starts_quote(lines: &[&str], index: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{attachment, folds_quote, listed_files, reply_part, text_of};
+    use super::{attachment, folds_quote, listed_files, split, text_of};
 
     const WITH_FILES: &[u8] = b"From: a@example.com\r\nSubject: Files\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\nContent-Type: text/plain\r\n\r\nTwo files.\r\n--x\r\nContent-Type: text/plain; name=notes.txt\r\nContent-Disposition: attachment; filename=notes.txt\r\n\r\nfirst\r\n--x\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=data.bin\r\nContent-Transfer-Encoding: base64\r\n\r\nAAEC\r\n--x--\r\n";
 
@@ -640,6 +667,53 @@ mod tests {
             "Done."
         );
         assert_eq!(reply_part("Done.\n-- \nAna Lopez\nExcelano"), "Done.");
+    }
+
+    fn reply_part(text: &str) -> String {
+        split(text).0
+    }
+
+    fn signature(text: &str) -> Option<String> {
+        split(text).1
+    }
+
+    #[test]
+    fn keeps_the_signature_it_cuts() {
+        assert_eq!(
+            signature("Done.\n-- \nAna Lopez\nExcelano\n").as_deref(),
+            Some("Ana Lopez\nExcelano")
+        );
+        assert_eq!(
+            signature("Yes.\n-- \nDavid\n\nOn Monday, Ana wrote:\n> Lunch?").as_deref(),
+            Some("David")
+        );
+        assert_eq!(signature("Done."), None);
+        assert_eq!(signature("Done.\n-- \n"), None);
+    }
+
+    #[test]
+    fn a_footer_a_mail_program_adds_is_a_signature() {
+        for footer in [
+            "Sent from my iPhone",
+            "sent from Outlook for Android",
+            "Get Outlook for iOS",
+            "Sent via the Samsung Galaxy S24",
+        ] {
+            let text = format!("On my way.\n\n{footer}\n\nOn Monday, Ana wrote:\n> Lunch?");
+            assert_eq!(reply_part(&text), "On my way.", "{footer}");
+            assert_eq!(signature(&text).as_deref(), Some(footer));
+        }
+        let long = "It was sent from my old address, sorry.\nSent from my old address before I moved the account over.";
+        assert_eq!(reply_part(long), long);
+    }
+
+    #[test]
+    fn a_message_that_is_only_a_signature_or_a_quote_stays_whole() {
+        assert_eq!(
+            split("Sent from my iPhone"),
+            ("Sent from my iPhone".into(), None)
+        );
+        assert_eq!(split("On Monday, Ana wrote:\n> Lunch?\n-- \nAna").1, None);
     }
 
     #[test]

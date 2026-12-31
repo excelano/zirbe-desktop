@@ -335,6 +335,7 @@ mod tests {
             date: Utc::now(),
             text: String::new(),
             quoted: false,
+            signature: None,
             transcript: None,
             attachments: vec!["invite.ics".into()],
             attachment_types: Vec::new(),

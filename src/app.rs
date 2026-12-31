@@ -5287,6 +5287,7 @@ mod tests {
             date: Utc::now(),
             text: String::new(),
             quoted: false,
+            signature: None,
             transcript: None,
             attachments: Vec::new(),
             attachment_types: Vec::new(),
@@ -5506,6 +5507,78 @@ mod tests {
         ctx.run_ui(window, |ui| app.conversation_pane(ui, &conversations))
             .textures_delta
             .clear();
+    }
+
+    fn drawn_texts(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Rect)> {
+        fn collect(shape: &egui::Shape, found: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, found)),
+                egui::Shape::Text(text) => {
+                    found.push((text.galley.text().to_string(), text.visual_bounding_rect()));
+                }
+                _ => {}
+            }
+        }
+        let conversations = app.source.mail().conversations();
+        let window = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            focused: true,
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(window, |ui| app.conversation_pane(ui, &conversations));
+        output.textures_delta.clear();
+        let mut found = Vec::new();
+        for clipped in &output.shapes {
+            collect(&clipped.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn a_signature_shows_only_after_a_click_on_its_control() {
+        let mut app = demo_app();
+        app.selected = Some("books".into());
+        let ctx = egui::Context::default();
+        let control = |texts: &[(String, egui::Rect)]| {
+            let found: Vec<_> = texts
+                .iter()
+                .filter(|(text, _)| text == "Signature")
+                .collect();
+            assert_eq!(found.len(), 1, "one message is signed");
+            found[0].1.center()
+        };
+        let shown = |texts: &[(String, egui::Rect)]| {
+            texts
+                .iter()
+                .any(|(text, _)| text.contains("Riverside Book Club"))
+        };
+        let click = |app: &mut App| {
+            for _ in 0..3 {
+                drawn_texts(app, &ctx, Vec::new());
+            }
+            let at = control(&drawn_texts(app, &ctx, Vec::new()));
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            drawn_texts(app, &ctx, vec![egui::Event::PointerMoved(at)]);
+            drawn_texts(app, &ctx, vec![button(true)]);
+            drawn_texts(app, &ctx, vec![button(false)]);
+            drawn_texts(app, &ctx, Vec::new())
+        };
+        assert!(!shown(&drawn_texts(&mut app, &ctx, Vec::new())));
+        assert!(shown(&click(&mut app)));
+        assert!(!shown(&click(&mut app)));
     }
 
     fn web_key(app: &App) -> Option<String> {

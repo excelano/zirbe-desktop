@@ -196,6 +196,8 @@ pub struct Message {
     #[serde(default)]
     pub quoted: bool,
     #[serde(default)]
+    pub signature: Option<String>,
+    #[serde(default)]
     pub transcript: Option<String>,
     pub attachments: Vec<String>,
     #[serde(default)]

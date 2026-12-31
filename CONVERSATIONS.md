@@ -208,6 +208,17 @@ of the same `UID` with a summary, the newest, preferring the same group, gives
 the title of every `CANCEL`, `REPLY` and `COUNTER` card. Otherwise the
 prefix is removed, ignoring case, from a `CANCEL` or `REPLY` summary.
 
+## Signatures
+
+A bubble shows a message's own text without the signature under it, and a
+Signature control below the text that opens and closes it. The signature begins
+after the first line above the quoted history that is only `--`, or at the first
+such line a mail program adds by itself: `Sent from my` and at most 30 more
+characters, or a line beginning `Sent from Outlook`, `Get Outlook for` or `Sent
+via`, ignoring case. It ends where the quoted history begins. A message with no
+other text shows whole and has no control, and neither does a signature with no
+text. List previews leave the signature out.
+
 ## Copies
 
 A message filed in more than one folder is one bubble in its conversation, and

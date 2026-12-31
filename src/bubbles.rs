@@ -44,6 +44,7 @@ const SEEN_HEIGHT: f32 = 48.0;
 pub const SHOW_IMAGES: &str = "👁 Show Images";
 const SHOW_QUOTED: &str = "Show quoted text";
 const HIDE_QUOTED: &str = "Hide quoted text";
+const SIGNATURE: &str = "Signature";
 
 pub enum Choice {
     Web { images: bool },
@@ -1498,6 +1499,26 @@ fn bubble(
         0.0
     };
     let fold_width = fold.map_or(0.0, |label| label_width(ui, label, tone));
+    let signature = message
+        .signature
+        .as_ref()
+        .filter(|_| has_text && full.is_none());
+    let signature_id = ui
+        .scope_id()
+        .with(("signature", message.uid, &message.message_id));
+    let signed = signature
+        .filter(|_| ui.data(|data| data.get_temp(signature_id).unwrap_or(false)))
+        .map(|text| {
+            ui.painter()
+                .layout(text.clone(), fonts::written(12.5), tone, inner)
+        });
+    let signed_size = signed.as_ref().map_or(Vec2::ZERO, |signed| signed.size());
+    let signature_width = signature.map_or(0.0, |_| label_width(ui, SIGNATURE, tone));
+    let signature_height = match (&signature, &signed) {
+        (Some(_), Some(_)) => CONTROLS + signed_size.y + 2.0 * CHIP_GAP,
+        (Some(_), None) => CONTROLS + CHIP_GAP,
+        _ => 0.0,
+    };
     let files: Vec<(usize, &String, Verdict)> = message
         .shown_attachments()
         .into_iter()
@@ -1531,8 +1552,10 @@ fn bubble(
             .max(chips_width)
             .max(controls_width)
             .max(fold_width)
+            .max(signature_width)
+            .max(signed_size.x)
             .min(inner),
-        controls_height + text.y + fold_height + chips_height,
+        controls_height + text.y + signature_height + fold_height + chips_height,
     ) + 2.0 * PADDING;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
     let left = if mine {
@@ -1614,6 +1637,19 @@ fn bubble(
             .inner;
         area = area.union(label);
         top += text.y + CHIP_GAP;
+    }
+    if signature.is_some() {
+        let spot = Rect::from_min_size(pos2(inside.left(), top), vec2(signature_width, CONTROLS));
+        if ui.put(spot, control(SIGNATURE)).clicked() {
+            ui.data_mut(|data| data.insert_temp(signature_id, signed.is_none()));
+        }
+        top += CONTROLS + CHIP_GAP;
+    }
+    if let Some(signed) = signed {
+        let spot = Rect::from_min_size(pos2(inside.left(), top), signed_size);
+        let label = ui.put(spot, egui::Label::new(signed).selectable(true));
+        area = area.union(label);
+        top += signed_size.y + CHIP_GAP;
     }
     if let Some(label) = fold {
         let spot = Rect::from_min_size(pos2(inside.left(), top), vec2(fold_width, CONTROLS));
@@ -1708,6 +1744,7 @@ mod tests {
             date: Utc::now(),
             text: text.into(),
             quoted: false,
+            signature: None,
             transcript: None,
             attachments: vec!["invite.ics".into()],
             attachment_types: Vec::new(),
