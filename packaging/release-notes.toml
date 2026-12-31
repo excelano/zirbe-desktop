@@ -4,13 +4,15 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.31.0"
+version = "0.32.0"
 
 [locales."en-us"]
 whats-new = """
-Mail that claims to come from your own domain, but that no one signed in to your mail server sent, now carries a warning, even when that domain is on your Known senders. Zirbe turns this on for an account once it has seen your own mail arrive signed in, so it stays off on servers that don't record sign-ins. Text an email hides between its words, such as zero-size or invisible lettering, is left out when the email is shown as text and when the junk filter reads it. Links to Oracle Cloud storage are marked as a site where anyone can publish.
+A conversation you started can be archived, moved or trashed before anyone answers. Moving a conversation to Trash or Junk cancels a message in it that is still waiting to send and keeps that message in Drafts.
 
-Zirbe learns what junk looks like from your own mail. Junk moves a conversation to your junk folder and teaches the filter, and Not Junk moves it back and teaches it the other way. New mail the filter thinks is junk stays in your inbox marked Likely junk, without a notification or a count on the badge. Mail from people you know or have written to is never marked. The filter learns on each computer from that computer's junk folder and inbox, and nothing about your mail leaves it.
+Mail that claims to come from your own domain, but that no one signed in to your mail server sent, carries a warning, once Zirbe has seen your own mail arrive signed in. Text an email hides between its words is left out when the email is shown as text and when the junk filter reads it.
 
-Pictures in email load by who sent them. Settings has Never, From Known Senders and Always; senders and sites you pick with Always Show Images keep loading under any setting, and People and Sites lists them. Images Zirbe recognizes as trackers, such as a 1-pixel image or one that contains your address, are left out under every setting, and the image bar says how many. An approved site can no longer be a whole domain where anyone can publish, such as google.com; the specific host is offered instead.
+Zirbe learns what junk looks like from your own mail. Junk moves a conversation to your junk folder and teaches the filter, and Not Junk does the reverse. New mail the filter thinks is junk stays in your inbox marked Likely junk, without a notification or a count on the badge. Mail from people you know or have written to is never marked. The filter learns on each computer, and nothing about your mail leaves it.
+
+Pictures in email load by who sent them. Settings has Never, From Known Senders and Always; senders and sites you pick with Always Show Images keep loading under any setting, and People and Sites lists them. Images Zirbe recognizes as trackers are left out under every setting, and the image bar says how many. An approved site can no longer be a whole domain where anyone can publish, such as google.com; the specific host is offered instead.
 """
