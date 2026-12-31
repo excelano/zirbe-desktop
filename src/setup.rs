@@ -143,10 +143,7 @@ fn owned(accounts: &[Account], address: &str) -> bool {
     accounts.iter().any(|account| account.owns(address))
 }
 
-fn distinct<'a>(
-    conversations: &'a [Conversation],
-    wanted: impl Fn(&Message) -> bool,
-) -> Vec<&'a Message> {
+fn distinct(conversations: &[Conversation], wanted: impl Fn(&Message) -> bool) -> Vec<&Message> {
     let mut seen = HashSet::new();
     conversations
         .iter()
