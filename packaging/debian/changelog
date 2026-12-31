@@ -1,3 +1,12 @@
+zirbe (0.32.0) unstable; urgency=medium
+
+  * Say why a message still waiting to send stays in the list when you archive or move it
+  * A waiting message the server refuses is saved to Drafts at a later check for mail if it can't be saved right away, with its Bcc recipients
+  * Moving a conversation to Trash or Junk cancels a message in it that is still waiting to send and keeps that message in Drafts
+  * Trash, archive or move a conversation you started before anyone has answered it, and keep a message still waiting to be sent in the list when it is trashed with others
+
+ -- David M. Anderson <david.anderson@excelano.com>  Wed, 30 Dec 2026 19:26:14 -0600
+
 zirbe (0.31.0) unstable; urgency=medium
 
   * Warn when mail from your own domain wasn't sent by anyone signed in to your mail server, leave hidden text out of text bubbles and the junk filter, and mark Oracle Cloud storage as a host where anyone can publish
