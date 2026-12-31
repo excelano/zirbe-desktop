@@ -10,6 +10,7 @@ use zirbe_store::{
 };
 
 use crate::files;
+use crate::fonts;
 use crate::held::Held;
 use crate::palette::Palette;
 use crate::people;
@@ -312,6 +313,7 @@ impl Composer {
                         ui.label("Subject");
                         ui.add(
                             TextEdit::singleline(&mut self.subject)
+                                .font(fonts::written_body(ui))
                                 .hint_text("Optional")
                                 .desired_width(field),
                         );
@@ -325,6 +327,7 @@ impl Composer {
                 };
                 ui.add(
                     TextEdit::multiline(&mut self.body)
+                        .font(fonts::written_body(ui))
                         .hint_text(hint)
                         .desired_rows(8)
                         .desired_width(width)

@@ -135,7 +135,8 @@ behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,
 host, the facts and warnings about it, Approve Site and the ways to open it),
 `file_panel.rs` the panel a program's or risky attachment's chip opens (what the
 file is, with Save As or Open), `qr.rs` the web addresses read offline from the
-QR codes in a picture, and `page.rs` the Web View: Blitz (`blitz-html`, pinned
+QR codes in a picture, `fonts.rs` the font of anything a person wrote,
+and `page.rs` the Web View: Blitz (`blitz-html`, pinned
 to an exact beta) lays out and paints a message's HTML on its own thread into
 tiles the reading pane draws, after adding a link after each image holding a QR
 code and marking each link that does not open at once, finds the words Find
@@ -154,8 +155,10 @@ need), the Mark of the Web on files written in `src/files.rs`, the empty window
 icon on macOS in `src/main.rs`, and the Windows manifest `build.rs` embeds.
 `src/win32.rs` is the one module that allows unsafe code: it raises the running
 window on a second launch and tells a live process from a dead one. On Windows
-egui takes its symbols from the fonts it bundles (`monochrome_emoji_fonts`),
-because Windows' own fonts draw some of the window's icons as empty boxes.
+what a person wrote is drawn with Segoe UI Emoji, in colour (`src/fonts.rs`),
+while egui takes the window's own symbols from the fonts it bundles
+(`monochrome_emoji_fonts`), because Windows' own fonts draw some of them as
+empty boxes.
 Transcription and the address book are Linux only. Paths come from `dirs`, except
 inside the MSIX package, where `src/paths.rs` takes them from the package's own
 storage so uninstalling removes them.

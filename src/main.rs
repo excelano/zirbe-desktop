@@ -16,6 +16,7 @@ mod demo;
 mod file_panel;
 mod files;
 mod filter;
+mod fonts;
 mod held;
 mod instance;
 mod link;
@@ -116,6 +117,8 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(visuals(dark, &palette));
+            #[cfg(target_os = "windows")]
+            fonts::install(&cc.egui_ctx);
             let source = if demo {
                 Source::Demo(Box::new(demo::Demo::new()))
             } else {

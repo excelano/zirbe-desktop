@@ -8,6 +8,7 @@ use zirbe_store::{Account, Alert, Conversation, Person};
 use crate::bubbles;
 use crate::contacts::Faces;
 use crate::dates;
+use crate::fonts;
 use crate::media;
 use crate::palette::{self, Palette};
 use crate::system::Clock;
@@ -158,11 +159,10 @@ fn snippet(conversation: &Conversation, account: Option<&Account>) -> String {
     } else {
         text
     };
-    let glyph = media::glyph(conversation);
     if mine && !said_by_you {
-        format!("{glyph}You: {text}")
+        format!("You: {text}")
     } else {
-        format!("{glyph}{text}")
+        text
     }
 }
 
@@ -236,7 +236,7 @@ pub fn row(
     let line = |text: String, size: f32, color, top: f32, width: f32| {
         let mut job = egui::text::LayoutJob::single_section(
             text,
-            egui::TextFormat::simple(FontId::proportional(size), color),
+            egui::TextFormat::simple(fonts::written(size), color),
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
@@ -282,8 +282,13 @@ pub fn row(
             palette.secondary
         };
         let mut job = egui::text::LayoutJob::single_section(
-            snippet(conversation, look.account),
+            media::glyph(conversation).into(),
             egui::TextFormat::simple(FontId::proportional(12.5), color),
+        );
+        job.append(
+            &snippet(conversation, look.account),
+            0.0,
+            egui::TextFormat::simple(fonts::written(12.5), color),
         );
         job.wrap = egui::text::TextWrapping {
             max_width: right - left,

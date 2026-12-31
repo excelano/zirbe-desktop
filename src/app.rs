@@ -28,6 +28,7 @@ use crate::demo::Demo;
 use crate::file_panel;
 use crate::files;
 use crate::filter::{self, Filter, View};
+use crate::fonts;
 use crate::held::Held;
 use crate::instance::Instance;
 use crate::link;
@@ -3075,7 +3076,7 @@ impl App {
                     ui.add(
                         egui::Label::new(
                             RichText::new(list::title(&conversation))
-                                .size(16.0)
+                                .font(fonts::written(16.0))
                                 .strong()
                                 .color(palette.text),
                         )
@@ -4118,7 +4119,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("Reacted {}", reacting.emoji))
-                        .size(12.0)
+                        .font(fonts::written(12.0))
                         .color(palette.secondary),
                 );
                 let link =
@@ -4330,6 +4331,7 @@ impl App {
                     ui.add(
                         TextEdit::multiline(draft)
                             .id(editor_id)
+                            .font(fonts::written_body(ui))
                             .hint_text("Message")
                             .desired_rows(1)
                             .desired_width(ui.available_width())

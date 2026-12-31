@@ -20,6 +20,7 @@ use crate::audio::{self, Sound};
 use crate::contacts::Faces;
 use crate::dates;
 use crate::file_panel;
+use crate::fonts;
 use crate::list;
 use crate::media::{is_audio, is_video};
 use crate::page::Marks;
@@ -580,17 +581,13 @@ fn content(
     let body = full.unwrap_or(&message.text).trim();
     let mut add = |text: &str, size: f32, color: Color32, italics: bool| {
         if !job.text.is_empty() {
-            job.append(
-                "\n",
-                0.0,
-                TextFormat::simple(FontId::proportional(size), color),
-            );
+            job.append("\n", 0.0, TextFormat::simple(fonts::written(size), color));
         }
         job.append(
             text,
             0.0,
             TextFormat {
-                font_id: FontId::proportional(size),
+                font_id: fonts::written(size),
                 color,
                 italics,
                 ..TextFormat::default()
@@ -825,7 +822,7 @@ fn badge(ui: &Ui, shape: Rect, mine: bool, emojis: &[String], palette: &Palette)
         .join(" ");
     let galley = ui
         .painter()
-        .layout_no_wrap(text, FontId::proportional(18.0), palette.text);
+        .layout_no_wrap(text, fonts::written(18.0), palette.text);
     let size = galley.size() + vec2(14.0, 6.0);
     let corner = if mine {
         pos2(shape.left() - size.x * 0.4, shape.top() - size.y * 0.55)
@@ -1301,7 +1298,10 @@ fn message_menu(
         if message.message_id.is_some() && message.uid != 0 {
             ui.horizontal(|ui| {
                 for emoji in REACTIONS {
-                    if ui.button(RichText::new(emoji).size(16.0)).clicked() {
+                    if ui
+                        .button(RichText::new(emoji).font(fonts::written(16.0)))
+                        .clicked()
+                    {
                         *chosen = Some(Choice::React(emoji));
                         ui.close();
                     }
