@@ -54,8 +54,11 @@ Above the reply box are the people a reply reaches, any of whom can be left out
 of it, and files can be attached with the paperclip or by dropping them on the
 window. The microphone beside the paperclip records a voice message, which can
 be played back before it goes and is sent as Voice Message.m4a, or as a WAV
-file where ffmpeg is not installed. On Linux, where whisper.cpp is installed, Zirbe
-transcribes the recording on this computer and sends the transcript as the
+file where ffmpeg is not installed. On Linux the camera beside it records a video
+message of up to three minutes with the first camera and the default
+microphone, shown as it films and played back in your video player before it
+goes; it needs ffmpeg. On Linux, where whisper.cpp is installed, Zirbe
+transcribes either recording on this computer and sends the transcript as the
 message's text, as the iPhone app does, so the words reach a recipient in any
 mail program; a voice or video message that arrives with no text is
 transcribed too, its transcript shown in the bubble and found by search.
@@ -75,7 +78,7 @@ archive, move, delete or flag that does not reach the server is tried again at
 every check for mail, and the conversation stays where you put it meanwhile. A
 note between messages says when someone joins or leaves the conversation. Image attachments show as pictures under their message, fetched
 when the message comes into view, and a picture you send shows at once. A
-video shows its first frame and opens in the default player when clicked, and
+video shows its first frame that is not black and opens in the default player when clicked, and
 an audio attachment plays in its bubble, with a bar to move through it. An invitation shows as a card with its time,
 place and organizer, a Join button for Teams, Meet, Zoom and Webex links, and
 Add to Calendar, which hands the invitation to the calendar application; answers
@@ -141,7 +144,8 @@ On Debian and Ubuntu, from the Excelano apt repository:
 curl -fsSL https://excelano.com/apt/setup.sh | sudo sh && sudo apt install zirbe
 ```
 
-ffmpeg, which encodes voice messages and reads received recordings and videos,
+ffmpeg, which encodes voice messages, records video messages and reads received
+recordings and videos,
 comes along as a recommended package. Transcription is optional and needs
 whisper.cpp and its speech model, close to 500 MB, from the same repository:
 
@@ -199,7 +203,8 @@ the site it really goes to, warns when the link's text names a different site
 or the address is numeric or written in look-alike letters, and offers the
 address without its tracking parameters. Apart from those images, the only
 connections are to your own IMAP and SMTP servers. The microphone is open only
-while a voice message is recording, and transcription, on Linux, runs on this
+while a voice or video message is recording, the camera only while a video
+message is, and transcription, on Linux, runs on this
 computer, so a recording and its transcript go nowhere but into the message.
 The junk filter's file, which holds words and addresses from your mail, stays
 on this computer and is deleted when the last account signs out.

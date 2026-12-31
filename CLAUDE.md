@@ -126,8 +126,9 @@ against, rebuilt when the synced list, the settings or the address book change,
 Zirbe per profile (a lock in the cache folder; a second launch raises the
 running window, over the session bus on Linux, and exits), `signin.rs` the
 account form, `audio.rs` the audio player in a bubble (rodio), `media.rs` which
-attachments are audio or video and a video's first frame through ffmpeg,
-`voice.rs` recording a voice message and preparing it to send, `transcribe.rs`
+attachments are audio or video and a video's poster frame through ffmpeg,
+`voice.rs` recording a voice message and preparing it to send, `video.rs` the
+same for a video message, filmed by ffmpeg on Linux, `transcribe.rs`
 running whisper-cli under the calling contract in
 excelano/whisper.cpp-model-small's README, `demo.rs` the sample conversations
 behind `--demo`, `link.rs` reading a list's `mailto:` unsubscribe address,

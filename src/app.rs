@@ -47,6 +47,7 @@ use crate::signin::{Outcome, SignIn};
 use crate::system::Clock;
 use crate::transcribe;
 use crate::trust::{self, Trust};
+use crate::video;
 use crate::voice;
 use crate::web_bubble::{self, Allow, Pressed, Shown, WebBubble};
 
@@ -78,7 +79,7 @@ struct Replying {
     all_recipients: bool,
     attachments: Vec<Outgoing>,
     picking: Option<std::sync::mpsc::Receiver<Vec<Outgoing>>>,
-    voice: Option<VoiceStep>,
+    recording: Option<RecordingStep>,
 }
 
 struct Hearing {
@@ -94,10 +95,35 @@ enum Heard {
     Transcribing(std::sync::mpsc::Receiver<Result<String, String>>),
 }
 
-enum VoiceStep {
-    Recording(voice::Recording),
-    Review(voice::Clip),
-    Preparing(std::sync::mpsc::Receiver<Result<voice::Prepared, String>>),
+enum RecordingStep {
+    Voice(voice::Recording),
+    VoiceReview(voice::Clip),
+    Video(video::Recording, Option<Preview>),
+    VideoReview(video::Clip, Preview),
+    Preparing(
+        &'static str,
+        std::sync::mpsc::Receiver<Result<voice::Prepared, String>>,
+    ),
+}
+
+struct Preview {
+    number: u64,
+    texture: egui::TextureHandle,
+}
+
+impl Preview {
+    fn of(ctx: &egui::Context, frame: &video::Frame) -> Preview {
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(video::PREVIEW, &frame.rgba);
+        Preview {
+            number: frame.number,
+            texture: ctx.load_texture("video message", pixels, egui::TextureOptions::LINEAR),
+        }
+    }
+
+    fn show(&self, ui: &mut Ui) {
+        ui.add(egui::Image::new(&self.texture).corner_radius(10.0));
+        ui.add_space(4.0);
+    }
 }
 
 enum Purpose {
@@ -3962,20 +3988,21 @@ impl App {
         }
     }
 
-    fn voice_bar(&mut self, ui: &mut Ui, key: &str, conversation: &Conversation) -> bool {
+    fn recording_bar(&mut self, ui: &mut Ui, key: &str, conversation: &Conversation) -> bool {
         let palette = self.palette;
         let playback = format!("voice:{key}");
         let Some(step) = self
             .replying
             .get_mut(key)
-            .and_then(|state| state.voice.take())
+            .and_then(|state| state.recording.take())
         else {
             return false;
         };
         let mut send = false;
+        let shown = std::mem::discriminant(&step);
         let next = match step {
-            VoiceStep::Recording(recording) => match recording.finished() {
-                Some(Ok(clip)) => Some(VoiceStep::Review(clip)),
+            RecordingStep::Voice(recording) => match recording.finished() {
+                Some(Ok(clip)) => Some(RecordingStep::VoiceReview(clip)),
                 Some(Err(error)) => {
                     self.failures
                         .insert(key.to_string(), format!("Not recorded: {error}"));
@@ -4000,10 +4027,10 @@ impl App {
                     if stop {
                         recording.stop();
                     }
-                    (!cancel).then_some(VoiceStep::Recording(recording))
+                    (!cancel).then_some(RecordingStep::Voice(recording))
                 }
             },
-            VoiceStep::Review(clip) => {
+            RecordingStep::VoiceReview(clip) => {
                 let playing = self
                     .audio
                     .sound()
@@ -4028,15 +4055,86 @@ impl App {
                     self.audio.stop();
                 }
                 if post {
-                    Some(VoiceStep::Preparing(voice::prepare(
-                        clip.wav.clone(),
-                        transcribe::hints(&conversation.members),
-                    )))
+                    Some(RecordingStep::Preparing(
+                        "Preparing the voice message…",
+                        voice::prepare(clip.wav.clone(), transcribe::hints(&conversation.members)),
+                    ))
                 } else {
-                    (!discard).then_some(VoiceStep::Review(clip))
+                    (!discard).then_some(RecordingStep::VoiceReview(clip))
                 }
             }
-            VoiceStep::Preparing(preparing) => match preparing.try_recv() {
+            RecordingStep::Video(recording, preview) => match recording.finished() {
+                Some(Ok(clip)) => {
+                    let last = Preview::of(ui.ctx(), &clip.last);
+                    Some(RecordingStep::VideoReview(clip, last))
+                }
+                Some(Err(error)) => {
+                    self.failures
+                        .insert(key.to_string(), format!("Not recorded: {error}"));
+                    None
+                }
+                None => {
+                    ui.ctx().request_repaint_after(Duration::from_millis(50));
+                    let shown = preview.as_ref().map_or(0, |preview| preview.number);
+                    let preview = recording
+                        .frame(shown)
+                        .map(|frame| Preview::of(ui.ctx(), &frame))
+                        .or(preview);
+                    if let Some(preview) = &preview {
+                        preview.show(ui);
+                    }
+                    let (mut stop, mut cancel) = (false, false);
+                    ui.horizontal(|ui| {
+                        if let Some(elapsed) = recording.elapsed() {
+                            ui.label(RichText::new("●").color(palette.failure));
+                            ui.label(audio::clock(elapsed));
+                            stop = ui.button("Stop").clicked();
+                        } else {
+                            ui.spinner();
+                            ui.label("Opening the camera…");
+                        }
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                    if stop {
+                        recording.stop();
+                    }
+                    (!cancel).then_some(RecordingStep::Video(recording, preview))
+                }
+            },
+            RecordingStep::VideoReview(clip, last) => {
+                last.show(ui);
+                let (mut play, mut post, mut discard) = (false, false, false);
+                ui.horizontal(|ui| {
+                    play = ui
+                        .button("▶")
+                        .on_hover_text("Watch it in your video player before sending")
+                        .clicked();
+                    ui.label(format!("Video message, {}", audio::clock(clip.length)));
+                    let button = egui::Button::new(RichText::new("Send").color(palette.on_accent))
+                        .fill(palette.accent)
+                        .corner_radius(14.0);
+                    post = ui.add(button).clicked();
+                    discard = ui.button("Discard").clicked();
+                });
+                if play {
+                    self.fetching.push(Fetching {
+                        conversation: key.to_string(),
+                        work: Work::Opening {
+                            reply: (self.file_opener)(video::NAME.into(), clip.mp4.to_vec()),
+                            name: video::NAME.into(),
+                        },
+                    });
+                }
+                if post {
+                    Some(RecordingStep::Preparing(
+                        "Preparing the video message…",
+                        video::prepare(clip.mp4, transcribe::hints(&conversation.members)),
+                    ))
+                } else {
+                    (!discard).then_some(RecordingStep::VideoReview(clip, last))
+                }
+            }
+            RecordingStep::Preparing(doing, preparing) => match preparing.try_recv() {
                 Ok(Ok(prepared)) => {
                     let draft = self.drafts.entry(key.to_string()).or_default();
                     let typed = draft.trim().to_string();
@@ -4060,19 +4158,20 @@ impl App {
                     ui.ctx().request_repaint_after(Duration::from_millis(150));
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(
-                            RichText::new("Preparing the voice message…")
-                                .size(12.0)
-                                .color(palette.secondary),
-                        );
+                        ui.label(RichText::new(doing).size(12.0).color(palette.secondary));
                     });
-                    Some(VoiceStep::Preparing(preparing))
+                    Some(RecordingStep::Preparing(doing, preparing))
                 }
                 Err(TryRecvError::Disconnected) => None,
             },
         };
+        if next.as_ref().map(std::mem::discriminant) != Some(shown) {
+            ui.ctx()
+                .request_discard("the recording moved to its next step");
+            ui.ctx().request_repaint();
+        }
         if let Some(state) = self.replying.get_mut(key) {
-            state.voice = next;
+            state.recording = next;
         }
         send
     }
@@ -4279,13 +4378,14 @@ impl App {
         }
         let mut send = false;
         let mut record = false;
+        let mut film = false;
         let mut pick = false;
         if self
             .replying
             .get(&key)
-            .is_some_and(|state| state.voice.is_some())
+            .is_some_and(|state| state.recording.is_some())
         {
-            send = self.voice_bar(ui, &key, conversation);
+            send = self.recording_bar(ui, &key, conversation);
         } else {
             let editor_id = egui::Id::unique(("composer", &key));
             let focused = ui.ctx().memory(|memory| memory.has_focus(editor_id));
@@ -4324,6 +4424,12 @@ impl App {
                         .add_enabled(!sending && account.is_some(), egui::Button::new("🎤"))
                         .on_hover_text("Record a voice message")
                         .clicked();
+                    if cfg!(target_os = "linux") {
+                        film = ui
+                            .add_enabled(!sending && account.is_some(), egui::Button::new("🎥"))
+                            .on_hover_text("Record a video message")
+                            .clicked();
+                    }
                     pick = ui
                         .button("📎")
                         .on_hover_text("Attach files, or drop them on the window")
@@ -4358,7 +4464,16 @@ impl App {
             state.picking = Some(files::pick());
         }
         if record {
-            state.voice = Some(VoiceStep::Recording(voice::Recording::start()));
+            state.recording = Some(RecordingStep::Voice(voice::Recording::start()));
+        }
+        if film {
+            match video::Recording::start() {
+                Ok(recording) => state.recording = Some(RecordingStep::Video(recording, None)),
+                Err(error) => {
+                    self.failures
+                        .insert(key.clone(), format!("Not recorded: {error}"));
+                }
+            }
         }
         if send && let Some(account) = account {
             let body = self.drafts.get(&key).cloned().unwrap_or_default();
@@ -5579,6 +5694,25 @@ mod tests {
         assert!(!shown(&drawn_texts(&mut app, &ctx, Vec::new())));
         assert!(shown(&click(&mut app)));
         assert!(!shown(&click(&mut app)));
+    }
+
+    #[test]
+    fn a_recording_step_that_ends_gives_way_in_the_same_frame() {
+        let mut app = demo_app();
+        app.selected = Some("books".into());
+        let ctx = egui::Context::default();
+        let (sender, preparing) = std::sync::mpsc::channel();
+        app.replying.entry("books".into()).or_default().recording =
+            Some(super::RecordingStep::Preparing("Preparing…", preparing));
+        let has = |texts: &[(String, egui::Rect)], wanted: &str| {
+            texts.iter().any(|(text, _)| text == wanted)
+        };
+        assert!(has(&drawn_texts(&mut app, &ctx, Vec::new()), "Preparing…"));
+        sender.send(Err("no room".into())).expect("a listener");
+        let after = drawn_texts(&mut app, &ctx, Vec::new());
+        assert!(has(&after, "Not sent: no room"));
+        assert!(ctx.has_requested_repaint());
+        assert!(has(&drawn_texts(&mut app, &ctx, Vec::new()), "Send"));
     }
 
     fn web_key(app: &App) -> Option<String> {

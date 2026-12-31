@@ -44,14 +44,16 @@ new-mail notifications and the launcher's unread count there.
 On Windows, Zirbe reads no address book, and posts its notifications and the
 taskbar's unread count through the Windows notification platform.
 
-The default microphone is opened only while the user records a voice message.
+The default microphone is opened only while the user records a voice or video
+message, and the first camera, on Linux, only while the user records a video
+message.
 Recording, encoding and transcription stay on the computer: Zirbe runs
 `ffmpeg` to encode a recording and to read received recordings and videos, and
 on Linux `whisper-cli` from whisper.cpp to transcribe them, both as separate programs
 reading files from Zirbe's private runtime folder, and neither reaches the
 network. Zirbe never downloads a speech model; transcription works only once
 the user has installed one. A received recording or video is untrusted input:
-ffmpeg parses it when Zirbe draws a video's first frame or transcribes it, and
+ffmpeg parses it when Zirbe draws a frame of a video or transcribes it, and
 `symphonia` decodes audio inside Zirbe when it plays.
 
 ## What Zirbe stores
@@ -70,7 +72,7 @@ from, is one file in the same folder, deleted when the last account signs out.
 An attachment the user opens is written to a private folder under
 `$XDG_RUNTIME_DIR/zirbe`, which Zirbe empties each time it starts and the
 system clears at logout. A recording being encoded or transcribed, and a video
-whose first frame is being drawn, sit in the same folder until the work is
+whose frame is being drawn, sit in the same folder until the work is
 done. On Windows the same files sit in the package's own storage,
 `%LOCALAPPDATA%\Packages\Excelano.Zirbe_nbxmgv0sk86m4`: the settings in
 `LocalCache\Roaming\zirbe`, the synced mail in `LocalCache\Local\zirbe` and

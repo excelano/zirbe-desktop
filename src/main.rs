@@ -39,6 +39,7 @@ mod signin;
 mod system;
 mod transcribe;
 mod trust;
+mod video;
 mod voice;
 mod web_bubble;
 #[cfg(target_os = "windows")]
