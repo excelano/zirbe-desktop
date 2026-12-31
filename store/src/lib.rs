@@ -821,6 +821,12 @@ impl MailSource for Store {
                 }
                 let Some(touched) = actions::touched(conversation, scope, &change, &own, &folders)
                 else {
+                    if change.leaves() && actions::waiting(conversation).next().is_some() {
+                        self.shared.notice(format!(
+                            "“{}” stays: it is still waiting to send",
+                            conversation.title
+                        ));
+                    }
                     continue;
                 };
                 keys.push(conversation.key.clone());

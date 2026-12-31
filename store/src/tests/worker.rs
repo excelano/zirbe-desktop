@@ -414,6 +414,7 @@ fn archiving_a_conversation_lets_its_waiting_reply_go() {
         .store
         .change(&lunch, &Scope::AllInboxes, Change::Archive);
     harness.settle();
+    assert!(harness.store.notices().is_empty());
     recover(&harness);
     assert_eq!(harness.server.state().sent.len(), 1);
     assert!(harness.server.uids(DRAFTS).is_empty());
@@ -531,6 +532,22 @@ fn a_waiting_message_archived_with_another_conversation_stays_listed() {
         .change(&both, &Scope::AllInboxes, Change::Archive);
     harness.settle();
     assert_eq!(harness.titles(&Scope::AllInboxes), ["Plans"]);
+}
+
+#[test]
+fn archiving_or_moving_a_waiting_message_says_why_it_stays() {
+    for change in [Change::Archive, Change::Move("Projects".into())] {
+        let harness = signed_in(|_| {});
+        queue(&harness, draft(&harness));
+        let plans = harness.held(&Scope::AllInboxes);
+        harness.store.change(&plans, &Scope::AllInboxes, change);
+        harness.settle();
+        assert_eq!(
+            harness.store.notices(),
+            ["“Plans” stays: it is still waiting to send"]
+        );
+        assert_eq!(harness.titles(&Scope::AllInboxes), ["Plans"]);
+    }
 }
 
 #[test]
