@@ -4,17 +4,9 @@
 # since the last one sent to the Store, since apt takes releases the Store
 # skips.
 
-version = "0.33.0"
+version = "0.33.1"
 
 [locales."en-us"]
 whats-new = """
-A guided setup suggests people you know, organizations that write often and likely spam, and changes nothing until you finish. A message's signature folds behind a small Signature control. Find in Conversation searches designed emails as they are drawn and scrolls to the first match. Emoji show in color. Zirbe keeps the newest 5,000 messages of each folder for search, with Show Older Mail at the end of the list. An account stays signed in when its mail server has too many connections open.
-
-Zirbe learns what junk looks like from your own mail. New mail the filter thinks is junk stays in your inbox marked Likely junk, without a notification. Mail from people you know or have written to is never marked, and nothing about your mail leaves your computer.
-
-Mail that claims to come from your own domain, but that no one signed in to your mail server sent, carries a warning.
-
-Pictures in email load by who sent them: never, from known senders, or always. Images Zirbe recognizes as trackers are left out under every setting.
-
-A conversation you started can be archived, moved or trashed before anyone answers. Moving one to Trash or Junk keeps a message still waiting to send in Drafts.
+A security update to the database Zirbe keeps your mail in. Nothing changes in how the app looks or works.
 """
