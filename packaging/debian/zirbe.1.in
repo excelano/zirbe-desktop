@@ -23,6 +23,12 @@ needs a name, which becomes its subject.
 .TP
 .B \-\-demo
 Show sample conversations instead of the accounts signed in.
+.TP
+.B \-h ", " \-\-help
+Print a summary and open no window.
+.TP
+.B \-V ", " \-\-version
+Print the version and open no window.
 .SH KEYS
 .TP
 .B Enter

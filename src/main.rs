@@ -9,6 +9,7 @@ mod activation;
 mod app;
 mod audio;
 mod bubbles;
+mod command_line;
 mod composer;
 mod contacts;
 mod dates;
@@ -74,6 +75,7 @@ fn visuals(dark: bool, palette: &Palette) -> Visuals {
 }
 
 fn main() -> eframe::Result {
+    command_line::answer();
     let demo = std::env::args().any(|argument| argument == "--demo");
     let instance = if demo {
         None
